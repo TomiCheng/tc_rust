@@ -158,8 +158,6 @@ and the crates that remain here depend on the published version.
   Bouncy Castle's `Org.BouncyCastle.Security`: digests, ciphers, MACs, key
   wrap, key and key pair generation, agreements, KDFs, PBE, KEMs and signers,
   wired to the published crates above
-- [`crypto/tc_cfrg_curves`](crypto/tc_cfrg_curves) — X25519, X448, Ed25519 and
-  Ed448 in one crate
 - [`crypto/agreement`](crypto/agreement) and [`signer`](signer) — key
   agreement (ECDH) and signers (RSA, DSA, ECDSA) over the published EC keys
 - [`asn1`](asn1) — PKCS, X.509, X9 and CMS structures over the published
@@ -282,12 +280,6 @@ cargo build -p tc_misc_digest --features haraka --locked
 `cargo test` always uses Rust's standard-library test harness. Use `cargo build`
 with the feature combinations above to verify the library's actual `no_std`
 configuration.
-
-Benchmarks are available in the algorithm crates:
-
-```bash
-cargo bench -p tc_cfrg_curves --bench agreement
-```
 
 ## Reference and license
 
