@@ -9,7 +9,7 @@
 #![cfg_attr(feature = "cfrg-curves", doc = include_str!("../docs/EdDSA.md"))]
 #![cfg_attr(feature = "ml-dsa", doc = include_str!("../docs/MlDsa.md"))]
 #![cfg_attr(feature = "slh-dsa", doc = include_str!("../docs/SlhDsa.md"))]
-#![cfg_attr(all(feature = "ecdsa", feature = "fp-custom", feature = "sha"), doc = include_str!("../docs/Ec.md"))]
+#![cfg_attr(all(feature = "ec-signer", feature = "fp-custom", feature = "sha"), doc = include_str!("../docs/Ec.md"))]
 
 mod algo;
 mod default_key_generator_provider;

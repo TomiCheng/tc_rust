@@ -764,10 +764,8 @@ dependencies = [
  "tc_ec_agreement",
  "tc_ec_core",
  "tc_ec_key",
+ "tc_ec_signer",
  "tc_ecdh_kek",
- "tc_ecdsa_v2",
- "tc_ecgost3410",
- "tc_ecnr",
  "tc_elgamal",
  "tc_f2m_curve",
  "tc_f2m_custom",
@@ -1477,6 +1475,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_ec_signer"
+version = "0.1.0"
+dependencies = [
+ "num-traits",
+ "rand",
+ "tc_asym_cipher",
+ "tc_bigint",
+ "tc_digest",
+ "tc_dsa",
+ "tc_ec_core",
+ "tc_ec_key",
+ "tc_f2m_curve",
+ "tc_f2m_custom",
+ "tc_fp_curve",
+ "tc_fp_custom",
+ "tc_gost3411",
+ "tc_modular",
+ "tc_sha",
+ "tc_signer",
+ "tc_zeroize",
+]
+
+[[package]]
 name = "tc_ecdh_kek"
 version = "0.1.0"
 dependencies = [
@@ -1495,63 +1516,6 @@ dependencies = [
  "tc_fp_curve",
  "tc_kdf",
  "tc_sha",
- "tc_zeroize",
-]
-
-[[package]]
-name = "tc_ecdsa_v2"
-version = "0.1.0"
-dependencies = [
- "rand",
- "tc_asym_cipher",
- "tc_bigint",
- "tc_digest",
- "tc_dsa",
- "tc_ec_core",
- "tc_ec_key",
- "tc_f2m_curve",
- "tc_f2m_custom",
- "tc_fp_curve",
- "tc_fp_custom",
- "tc_modular",
- "tc_sha",
- "tc_signer",
- "tc_zeroize",
-]
-
-[[package]]
-name = "tc_ecgost3410"
-version = "0.1.0"
-dependencies = [
- "num-traits",
- "rand",
- "tc_asym_cipher",
- "tc_bigint",
- "tc_digest",
- "tc_dsa",
- "tc_ec_core",
- "tc_ec_key",
- "tc_fp_curve",
- "tc_gost3411",
- "tc_modular",
- "tc_signer",
- "tc_zeroize",
-]
-
-[[package]]
-name = "tc_ecnr"
-version = "0.1.0"
-dependencies = [
- "rand",
- "tc_asym_cipher",
- "tc_bigint",
- "tc_dsa",
- "tc_ec_core",
- "tc_ec_key",
- "tc_fp_curve",
- "tc_modular",
- "tc_sha",
- "tc_signer",
  "tc_zeroize",
 ]
 

@@ -1,4 +1,4 @@
-use crate::EcdsaError;
+use crate::ecdsa::EcdsaError;
 use alloc::vec;
 use tc_bigint::{ArrayEncoding, PaddedBigUint};
 use tc_dsa::{Dsa, DsaInit, DsaKCalculator};

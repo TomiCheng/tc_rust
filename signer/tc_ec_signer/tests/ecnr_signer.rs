@@ -5,7 +5,7 @@ use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 use tc_bigint::{ArrayEncoding, PaddedBigUint};
 use tc_dsa::{Dsa, DsaDigestSigner, DsaInit, DsaKCalculator, RandomDsaKCalculator};
 use tc_ec_key::{EcKeyGenerationParams, EcKeyPairGenerator, EcPrivateKey, EcPublicKey};
-use tc_ecnr::{EcnrError, EcnrSigner};
+use tc_ec_signer::{EcnrError, EcnrSigner};
 use tc_fp_curve::named_curves::SECP256R1;
 use tc_fp_curve::{FpCtCurve, FpField};
 use tc_sha::Sha256Digest;
@@ -100,9 +100,7 @@ fn key_pair<'a>(
 ) -> (EcPublicKey<Curve<'a>>, EcPrivateKey<Curve<'a>>) {
     let mut rng = rand::rng();
     let mut generator = EcKeyPairGenerator::<Curve<'_>, _>::new(&mut rng);
-    generator
-        .init(&EcKeyGenerationParams::new(g))
-        .unwrap();
+    generator.init(&EcKeyGenerationParams::new(g)).unwrap();
     generator.generate_key_pair().unwrap()
 }
 

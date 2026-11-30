@@ -1,4 +1,8 @@
-//! ECDSA; a rewrite of `tc_ecdsa` on `tc_ec_core`.
+//! The elliptic-curve signatures of Bouncy Castle that sign a hash with `tc_dsa`'s `Dsa`:
+//! [`EcdsaSigner`] (ECDSA), [`EcGost3410Signer`] (GOST R 34.10-2001 and -2012) and
+//! [`EcnrSigner`] (ECNR, IEEE P1363). Keys come from `tc_ec_key`, and `tc_dsa`'s digest
+//! signers sign whole messages.
+//!
 //!
 //! Alice signs a message with her private key, and anyone with her public key can check it:
 //!
@@ -7,7 +11,7 @@
 //! use tc_digest::Digest;
 //! use tc_dsa::{Dsa, DsaInit, HMacDsaKCalculator};
 //! use tc_ec_key::{EcKeyGenerationParams, EcKeyPairGenerator};
-//! use tc_ecdsa_v2::EcdsaSigner;
+//! use tc_ec_signer::EcdsaSigner;
 //! use tc_fp_curve::FpCtCurve;
 //! use tc_fp_curve::named_curves::SECP256R1;
 //! use tc_sha::Sha256Digest;
@@ -45,7 +49,7 @@
 //! use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 //! use tc_dsa::{DsaDigestSigner, HMacDsaKCalculator};
 //! use tc_ec_key::{EcKeyGenerationParams, EcKeyPairGenerator};
-//! use tc_ecdsa_v2::EcdsaSigner;
+//! use tc_ec_signer::EcdsaSigner;
 //! use tc_fp_curve::FpCtCurve;
 //! use tc_fp_curve::named_curves::SECP256R1;
 //! use tc_sha::Sha256Digest;
@@ -78,8 +82,10 @@
 
 extern crate alloc;
 
-mod error;
-mod signer;
+mod ecdsa;
+mod ecgost3410;
+mod ecnr;
 
-pub use error::EcdsaError;
-pub use signer::EcdsaSigner;
+pub use ecdsa::{EcdsaError, EcdsaSigner};
+pub use ecgost3410::{EcGost3410Error, EcGost3410Signer};
+pub use ecnr::{EcnrError, EcnrSigner};

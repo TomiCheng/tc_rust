@@ -78,9 +78,7 @@ fp-custom = ["ec-key", "dep:tc_fp_custom"]
 fp-curve = ["ec-key", "dep:tc_fp_curve"]
 f2m-custom = ["ec-key", "dep:tc_f2m_custom"]
 f2m-curve = ["ec-key", "dep:tc_f2m_curve"]
-ecdsa = ["ec-key", "dep:tc_dsa", "dep:tc_ecdsa_v2"]
-ecnr = ["ec-key", "dep:tc_dsa", "dep:tc_ecnr"]
-ecgost3410 = ["ec-key", "dep:tc_dsa", "dep:tc_ecgost3410", "dep:tc_gost3411"]
+ec-signer = ["ec-key", "dep:tc_dsa", "dep:tc_ec_signer", "dep:tc_gost3411"]
 sm2 = ["fp-custom", "dep:tc_sm2", "dep:tc_dsa"]
 ec-agreement = ["ec-key", "dep:tc_ec_agreement", "dep:tc_ecdh_kek"]
 
@@ -168,9 +166,7 @@ tc_rsa = { version = "0.2.0", optional = true }
 tc_rsa_signer = { version = "0.1.0", path = "../../signer/tc_rsa_signer", optional = true }
 tc_signer = "0.1.0"
 tc_dsa = { version = "0.1.0", optional = true }
-tc_ecdsa_v2 = { version = "0.1.0", path = "../../signer/tc_ecdsa_v2", optional = true }
-tc_ecnr = { version = "0.1.0", path = "../../signer/tc_ecnr", optional = true }
-tc_ecgost3410 = { version = "0.1.0", path = "../../signer/tc_ecgost3410", optional = true }
+tc_ec_signer = { version = "0.1.0", path = "../../signer/tc_ec_signer", optional = true }
 tc_dsa_signer = { version = "0.1.0", optional = true }
 tc_gost3410 = { version = "0.1.0", path = "../../signer/tc_gost3410", optional = true }
 tc_cfrg_curves = { version = "0.1.0", path = "../tc_cfrg_curves", optional = true }

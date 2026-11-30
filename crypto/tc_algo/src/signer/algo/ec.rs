@@ -1,5 +1,5 @@
 #[cfg(all(
-    feature = "ecgost3410",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -10,53 +10,31 @@
 use std::sync::Arc;
 
 use tc_bigint::PaddedBigUint;
-#[cfg(any(
-    all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
+#[cfg(all(
+    feature = "ec-signer",
+    any(
+        feature = "fp-custom",
+        feature = "fp-curve",
+        feature = "f2m-custom",
+        feature = "f2m-curve"
     )
 ))]
 use tc_dsa::DsaDigestSigner;
 use tc_ec_core::Curve;
 use tc_ec_key::{EcPrivateKey, EcPublicKey};
 
-#[cfg(any(
-    all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
+#[cfg(all(
+    feature = "ec-signer",
+    any(
+        feature = "fp-custom",
+        feature = "fp-curve",
+        feature = "f2m-custom",
+        feature = "f2m-curve"
     )
 ))]
 use super::digest_dsa::{Spec, k, row};
 #[cfg(all(
-    feature = "ecgost3410",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -65,30 +43,19 @@ use super::digest_dsa::{Spec, k, row};
     )
 ))]
 use super::row::Row;
-#[cfg(any(
-    all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
+#[cfg(all(
+    feature = "ec-signer",
+    any(
+        feature = "fp-custom",
+        feature = "fp-curve",
+        feature = "f2m-custom",
+        feature = "f2m-curve"
     )
 ))]
 use super::row::digests;
 use super::row::{Inner, keyed};
 #[cfg(all(
-    feature = "ecgost3410",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -97,24 +64,13 @@ use super::row::{Inner, keyed};
     )
 ))]
 use crate::ErrorKind;
-#[cfg(any(
-    all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
+#[cfg(all(
+    feature = "ec-signer",
+    any(
+        feature = "fp-custom",
+        feature = "fp-curve",
+        feature = "f2m-custom",
+        feature = "f2m-curve"
     )
 ))]
 use crate::digest::RowDigest;
@@ -127,7 +83,7 @@ use crate::params::ec_curves::ct_curves as curves;
 
 // The OIDs of Bouncy Castle's SignerUtilities, by the name of the row
 #[cfg(all(
-    feature = "ecdsa",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -174,29 +130,18 @@ pub(super) fn ec(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
     let rand: Rand = context.rand();
     #[allow(unused_mut, reason = "empty when no scheme is on")]
     let mut rows: Vec<Box<dyn SignerEntry>> = Vec::new();
-    #[cfg(any(
-        all(
-            feature = "ecdsa",
-            any(
-                feature = "fp-custom",
-                feature = "fp-curve",
-                feature = "f2m-custom",
-                feature = "f2m-curve"
-            )
-        ),
-        all(
-            feature = "ecnr",
-            any(
-                feature = "fp-custom",
-                feature = "fp-curve",
-                feature = "f2m-custom",
-                feature = "f2m-curve"
-            )
+    #[cfg(all(
+        feature = "ec-signer",
+        any(
+            feature = "fp-custom",
+            feature = "fp-curve",
+            feature = "f2m-custom",
+            feature = "f2m-curve"
         )
     ))]
     for digest in digests(context) {
         #[cfg(all(
-            feature = "ecdsa",
+            feature = "ec-signer",
             any(
                 feature = "fp-custom",
                 feature = "fp-curve",
@@ -232,7 +177,7 @@ pub(super) fn ec(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
             ));
         }
         #[cfg(all(
-            feature = "ecnr",
+            feature = "ec-signer",
             any(
                 feature = "fp-custom",
                 feature = "fp-curve",
@@ -243,7 +188,7 @@ pub(super) fn ec(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
         rows.push(row(&digest, "ECNR", curves!(ecnr), &[], &[], rand));
     }
     #[cfg(all(
-        feature = "ecgost3410",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",
@@ -288,7 +233,7 @@ macro_rules! keyed_by {
 }
 
 #[cfg(all(
-    feature = "ecdsa",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -304,7 +249,7 @@ where
         keyed_by!(
             key,
             DsaDigestSigner::new(
-                tc_ecdsa_v2::EcdsaSigner::<C, _>::new(k(spec)),
+                tc_ec_signer::EcdsaSigner::<C, _>::new(k(spec)),
                 RowDigest::new(spec.digest.clone()),
             )
         )
@@ -312,7 +257,7 @@ where
 }
 
 #[cfg(all(
-    feature = "ecdsa",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -328,7 +273,7 @@ where
         keyed_by!(
             key,
             DsaDigestSigner::with_encoding(
-                tc_ecdsa_v2::EcdsaSigner::<C, _>::new(k(spec)),
+                tc_ec_signer::EcdsaSigner::<C, _>::new(k(spec)),
                 RowDigest::new(spec.digest.clone()),
                 tc_dsa::PlainDsaEncoding,
             )
@@ -337,7 +282,7 @@ where
 }
 
 #[cfg(all(
-    feature = "ecnr",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -353,7 +298,7 @@ where
         keyed_by!(
             key,
             DsaDigestSigner::new(
-                tc_ecnr::EcnrSigner::<C, _>::new(k(spec)),
+                tc_ec_signer::EcnrSigner::<C, _>::new(k(spec)),
                 RowDigest::new(spec.digest.clone()),
             )
         )
@@ -364,7 +309,7 @@ where
 // 512 bits, with the names, aliases and OIDs of Bouncy Castle's SignerUtilities. The digest is the
 // scheme's, so the rows need no digest feature
 #[cfg(all(
-    feature = "ecgost3410",
+    feature = "ec-signer",
     any(
         feature = "fp-custom",
         feature = "fp-curve",
@@ -386,7 +331,7 @@ fn ecgost3410(rand: Rand) -> Vec<Box<dyn SignerEntry>> {
     {
         on::<C, _>(params, |key| {
             let signer = tc_dsa::Gost3410DigestSigner::new(
-                tc_ecgost3410::EcGost3410Signer::<C, _>::new(tc_dsa::RandomDsaKCalculator::new(
+                tc_ec_signer::EcGost3410Signer::<C, _>::new(tc_dsa::RandomDsaKCalculator::new(
                     rand(),
                 )),
                 digest,
@@ -484,14 +429,11 @@ fn ecgost3410(rand: Rand) -> Vec<Box<dyn SignerEntry>> {
 
 #[cfg(all(
     test,
-    feature = "ecdsa",
-    any(
-        feature = "fp-custom",
-        feature = "fp-curve",
-        feature = "f2m-custom",
-        feature = "f2m-curve"
-    ),
-    feature = "ecnr",
+    feature = "ec-signer",
+    feature = "fp-custom",
+    feature = "fp-curve",
+    feature = "f2m-custom",
+    feature = "f2m-curve",
     feature = "sha"
 ))]
 mod tests {
@@ -610,13 +552,11 @@ mod tests {
 
 #[cfg(all(
     test,
-    feature = "ecgost3410",
-    any(
-        feature = "fp-custom",
-        feature = "fp-curve",
-        feature = "f2m-custom",
-        feature = "f2m-curve"
-    )
+    feature = "ec-signer",
+    feature = "fp-custom",
+    feature = "fp-curve",
+    feature = "f2m-custom",
+    feature = "f2m-curve"
 ))]
 mod gost_tests {
     use crate::params::generate::EcKeyGenParams;

@@ -3,7 +3,7 @@ use tc_digest::Digest;
 use tc_dsa::{Dsa, DsaInit, HMacDsaKCalculator};
 use tc_ec_core::Curve;
 use tc_ec_key::{EcPrivateKey, EcPublicKey};
-use tc_ecdsa_v2::EcdsaSigner;
+use tc_ec_signer::EcdsaSigner;
 use tc_f2m_curve::F2mCtCurve;
 use tc_f2m_curve::named_curves as generic;
 use tc_f2m_custom::named_curves::{

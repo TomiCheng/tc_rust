@@ -10,7 +10,7 @@ use tc_dsa::{
 };
 use tc_ec_core::Curve;
 use tc_ec_key::{EcPrivateKey, EcPublicKey};
-use tc_ecgost3410::{EcGost3410Error, EcGost3410Signer};
+use tc_ec_signer::{EcGost3410Error, EcGost3410Signer};
 use tc_fp_curve::{FpCtCurve, FpField};
 use tc_gost3411::{Gost3411_2012_256Digest, Gost3411Digest};
 use tc_signer::{Signer, SignerInit};

@@ -1,12 +1,13 @@
-const METHODS: [&str; 8] = [
+const METHODS: [&str; 9] = [
     "fmt",
     "init",
+    "init_key",
     "order",
     "generate_signature",
     "verify_signature",
-    "init_key",
-    "little_endian",
+    "message_integer",
     "field_to_integer",
+    "little_endian",
 ];
 
 fn checked(line: &str) -> bool {
@@ -57,8 +58,18 @@ fn missing_timing_docs(source: &str) -> (usize, Vec<String>) {
 #[test]
 fn every_public_method_and_helper_states_constant_or_variable_time() {
     for (name, source, minimum) in [
-        ("signer.rs", include_str!("../src/signer.rs"), 10),
-        ("error.rs", include_str!("../src/error.rs"), 1),
+        (
+            "ecgost3410/signer.rs",
+            include_str!("../src/ecgost3410/signer.rs"),
+            10,
+        ),
+        (
+            "ecgost3410/error.rs",
+            include_str!("../src/ecgost3410/error.rs"),
+            1,
+        ),
+        ("ecnr/signer.rs", include_str!("../src/ecnr/signer.rs"), 10),
+        ("ecnr/error.rs", include_str!("../src/ecnr/error.rs"), 1),
     ] {
         let (count, missing) = missing_timing_docs(source);
         assert!(count >= minimum, "only {count} methods scanned in {name}");

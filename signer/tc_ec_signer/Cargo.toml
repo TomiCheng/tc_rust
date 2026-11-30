@@ -1,6 +1,6 @@
 [package]
-name = "tc_ecnr"
-description = "ECNR, the elliptic-curve Nyberg-Rueppel signature, ported from Bouncy Castle C#."
+name = "tc_ec_signer"
+description = "ECDSA, ECGOST3410 and ECNR signatures over short-Weierstrass curves, ported from Bouncy Castle C#."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.85"
@@ -16,8 +16,14 @@ tc_modular = { version = "0.1.0", features = ["alloc"] }
 tc_zeroize = "0.1.0"
 
 [dev-dependencies]
+num-traits = { version = "0.2.19", default-features = false }
 rand = { workspace = true }
 tc_asym_cipher = "0.2.0"
+tc_digest = "0.1.0"
+tc_f2m_curve = "0.1.0"
+tc_f2m_custom = "0.1.0"
 tc_fp_curve = "0.1.0"
+tc_fp_custom = { version = "0.1.0", features = ["small-curves"] }
+tc_gost3411 = "0.1.0"
 tc_sha = "0.1.1"
 tc_signer = "0.1.0"

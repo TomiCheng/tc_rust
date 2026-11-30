@@ -1,16 +1,7 @@
 #[cfg(any(
     feature = "dsa",
     all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",
@@ -22,33 +13,13 @@
 mod digest_dsa;
 #[cfg(feature = "dsa")]
 mod dsa;
-#[cfg(any(
-    all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecgost3410",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
+#[cfg(all(
+    feature = "ec-signer",
+    any(
+        feature = "fp-custom",
+        feature = "fp-curve",
+        feature = "f2m-custom",
+        feature = "f2m-curve"
     )
 ))]
 mod ec;
@@ -62,25 +33,7 @@ mod pqc;
     feature = "rsa",
     feature = "dsa",
     all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecgost3410",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",
@@ -110,33 +63,13 @@ pub(crate) const BUILT_IN: &[CreateRows] = &[
     rsa::rsa,
     #[cfg(feature = "dsa")]
     dsa::dsa,
-    #[cfg(any(
-        all(
-            feature = "ecdsa",
-            any(
-                feature = "fp-custom",
-                feature = "fp-curve",
-                feature = "f2m-custom",
-                feature = "f2m-curve"
-            )
-        ),
-        all(
-            feature = "ecnr",
-            any(
-                feature = "fp-custom",
-                feature = "fp-curve",
-                feature = "f2m-custom",
-                feature = "f2m-curve"
-            )
-        ),
-        all(
-            feature = "ecgost3410",
-            any(
-                feature = "fp-custom",
-                feature = "fp-curve",
-                feature = "f2m-custom",
-                feature = "f2m-curve"
-            )
+    #[cfg(all(
+        feature = "ec-signer",
+        any(
+            feature = "fp-custom",
+            feature = "fp-curve",
+            feature = "f2m-custom",
+            feature = "f2m-curve"
         )
     ))]
     ec::ec,

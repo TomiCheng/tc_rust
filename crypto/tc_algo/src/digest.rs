@@ -27,16 +27,7 @@ mod empty_digest_provider;
     feature = "rsa",
     feature = "dsa",
     all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",
@@ -60,16 +51,7 @@ pub(crate) use empty_digest_provider::EmptyDigestProvider;
     feature = "rsa",
     feature = "dsa",
     all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",

@@ -107,42 +107,42 @@ fn main() -> Result<(), AlgoError> {
 ### Algorithms
 
 The names and OIDs are those of Bouncy Castle's `SignerUtilities`, and the case of a name does not
-matter. Each row needs the scheme's feature and the digest's, as `ecdsa` and `sha`.
+matter. Each row needs the scheme's feature and the digest's, as `ec-signer` and `sha`.
 
 | Name | Aliases | OIDs | Features |
 |---|---|---|---|
-| `SHA-1withECDSA` | `ECDSA` | `1.2.840.10045.4.1`, `1.3.36.3.3.2.1` | `ecdsa` and `sha` |
-| `SHA-224withECDSA` |  | `1.2.840.10045.4.3.1` | `ecdsa` and `sha` |
-| `SHA-256withECDSA` |  | `1.2.840.10045.4.3.2` | `ecdsa` and `sha` |
-| `SHA-384withECDSA` |  | `1.2.840.10045.4.3.3` | `ecdsa` and `sha` |
-| `SHA-512withECDSA` |  | `1.2.840.10045.4.3.4` | `ecdsa` and `sha` |
-| `RIPEMD160withECDSA` |  | `1.3.36.3.3.2.2` | `ecdsa` and `ripemd` |
-| `SHA3-224withECDSA` |  | `2.16.840.1.101.3.4.3.9` | `ecdsa` and `keccak` |
-| `SHA3-256withECDSA` |  | `2.16.840.1.101.3.4.3.10` | `ecdsa` and `keccak` |
-| `SHA3-384withECDSA` |  | `2.16.840.1.101.3.4.3.11` | `ecdsa` and `keccak` |
-| `SHA3-512withECDSA` |  | `2.16.840.1.101.3.4.3.12` | `ecdsa` and `keccak` |
-| `SHA-1withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.1` | `ecdsa` and `sha` |
-| `SHA-224withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.2` | `ecdsa` and `sha` |
-| `SHA-256withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.3` | `ecdsa` and `sha` |
-| `SHA-384withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.4` | `ecdsa` and `sha` |
-| `SHA-512withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.5` | `ecdsa` and `sha` |
-| `RIPEMD160withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.6` | `ecdsa` and `ripemd` |
-| `SHA3-224withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.8` | `ecdsa` and `keccak` |
-| `SHA3-256withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.9` | `ecdsa` and `keccak` |
-| `SHA3-384withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.10` | `ecdsa` and `keccak` |
-| `SHA3-512withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.11` | `ecdsa` and `keccak` |
-| `SHA-1withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.1` | `ecdsa` and `sha` |
-| `SHA-224withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.2` | `ecdsa` and `sha` |
-| `SHA-256withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.3` | `ecdsa` and `sha` |
-| `SHA-384withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.4` | `ecdsa` and `sha` |
-| `SHA-512withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.5` | `ecdsa` and `sha` |
-| `<DIGEST>withECDSA`, for every other digest | `<DIGEST>/ECDSA`, `ECDSAWITH<DIGEST>` |  | `ecdsa` and the digest's |
-| `<DIGEST>withPLAIN-ECDSA`, for every other digest | `<DIGEST>/PLAIN-ECDSA`, `PLAIN-ECDSAWITH<DIGEST>` |  | `ecdsa` and the digest's |
-| `<DIGEST>withCVC-ECDSA`, for every other digest | `<DIGEST>/CVC-ECDSA`, `CVC-ECDSAWITH<DIGEST>` |  | `ecdsa` and the digest's |
-| `<DIGEST>withECNR`, for every digest | `<DIGEST>/ECNR`, `ECNRWITH<DIGEST>` |  | `ecnr` and the digest's |
-| `ECGOST3410` | `ECGOST-3410`, `GOST-3410-2001`, `GOST3411WITHECGOST3410`, `GOST3411/ECGOST3410` | `1.2.643.2.2.3` | `ecgost3410` |
-| `ECGOST3410-2012-256` | `GOST-3410-2012-256`, `GOST3411-2012-256WITHECGOST3410`, `GOST3411-2012-256/ECGOST3410` and the like | `1.2.643.7.1.1.3.2` | `ecgost3410` |
-| `ECGOST3410-2012-512` | `GOST-3410-2012-512`, `GOST3411-2012-512WITHECGOST3410`, `GOST3411-2012-512/ECGOST3410` and the like | `1.2.643.7.1.1.3.3` | `ecgost3410` |
+| `SHA-1withECDSA` | `ECDSA` | `1.2.840.10045.4.1`, `1.3.36.3.3.2.1` | `ec-signer` and `sha` |
+| `SHA-224withECDSA` |  | `1.2.840.10045.4.3.1` | `ec-signer` and `sha` |
+| `SHA-256withECDSA` |  | `1.2.840.10045.4.3.2` | `ec-signer` and `sha` |
+| `SHA-384withECDSA` |  | `1.2.840.10045.4.3.3` | `ec-signer` and `sha` |
+| `SHA-512withECDSA` |  | `1.2.840.10045.4.3.4` | `ec-signer` and `sha` |
+| `RIPEMD160withECDSA` |  | `1.3.36.3.3.2.2` | `ec-signer` and `ripemd` |
+| `SHA3-224withECDSA` |  | `2.16.840.1.101.3.4.3.9` | `ec-signer` and `keccak` |
+| `SHA3-256withECDSA` |  | `2.16.840.1.101.3.4.3.10` | `ec-signer` and `keccak` |
+| `SHA3-384withECDSA` |  | `2.16.840.1.101.3.4.3.11` | `ec-signer` and `keccak` |
+| `SHA3-512withECDSA` |  | `2.16.840.1.101.3.4.3.12` | `ec-signer` and `keccak` |
+| `SHA-1withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.1` | `ec-signer` and `sha` |
+| `SHA-224withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.2` | `ec-signer` and `sha` |
+| `SHA-256withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.3` | `ec-signer` and `sha` |
+| `SHA-384withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.4` | `ec-signer` and `sha` |
+| `SHA-512withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.5` | `ec-signer` and `sha` |
+| `RIPEMD160withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.6` | `ec-signer` and `ripemd` |
+| `SHA3-224withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.8` | `ec-signer` and `keccak` |
+| `SHA3-256withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.9` | `ec-signer` and `keccak` |
+| `SHA3-384withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.10` | `ec-signer` and `keccak` |
+| `SHA3-512withPLAIN-ECDSA` |  | `0.4.0.127.0.7.1.1.4.1.11` | `ec-signer` and `keccak` |
+| `SHA-1withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.1` | `ec-signer` and `sha` |
+| `SHA-224withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.2` | `ec-signer` and `sha` |
+| `SHA-256withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.3` | `ec-signer` and `sha` |
+| `SHA-384withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.4` | `ec-signer` and `sha` |
+| `SHA-512withCVC-ECDSA` |  | `0.4.0.127.0.7.2.2.2.2.5` | `ec-signer` and `sha` |
+| `<DIGEST>withECDSA`, for every other digest | `<DIGEST>/ECDSA`, `ECDSAWITH<DIGEST>` |  | `ec-signer` and the digest's |
+| `<DIGEST>withPLAIN-ECDSA`, for every other digest | `<DIGEST>/PLAIN-ECDSA`, `PLAIN-ECDSAWITH<DIGEST>` |  | `ec-signer` and the digest's |
+| `<DIGEST>withCVC-ECDSA`, for every other digest | `<DIGEST>/CVC-ECDSA`, `CVC-ECDSAWITH<DIGEST>` |  | `ec-signer` and the digest's |
+| `<DIGEST>withECNR`, for every digest | `<DIGEST>/ECNR`, `ECNRWITH<DIGEST>` |  | `ec-signer` and the digest's |
+| `ECGOST3410` | `ECGOST-3410`, `GOST-3410-2001`, `GOST3411WITHECGOST3410`, `GOST3411/ECGOST3410` | `1.2.643.2.2.3` | `ec-signer` |
+| `ECGOST3410-2012-256` | `GOST-3410-2012-256`, `GOST3411-2012-256WITHECGOST3410`, `GOST3411-2012-256/ECGOST3410` and the like | `1.2.643.7.1.1.3.2` | `ec-signer` |
+| `ECGOST3410-2012-512` | `GOST-3410-2012-512`, `GOST3411-2012-512WITHECGOST3410`, `GOST3411-2012-512/ECGOST3410` and the like | `1.2.643.7.1.1.3.3` | `ec-signer` |
 
 `<DIGEST>` is any name of the digest, so every row is also `SHA256withECDSA`, `SHA-256/ECDSA` and
 `ECDSAWITHSHA-256`, after the pattern of the last rows. `NONE`, always there with the scheme, signs

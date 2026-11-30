@@ -1,4 +1,4 @@
-#![cfg_attr(all(feature = "ecdsa", feature = "fp-custom", feature = "sha"),
+#![cfg_attr(all(feature = "ec-signer", feature = "fp-custom", feature = "sha"),
     doc = include_str!("../docs/Signer.md")
 )]
 

@@ -4,7 +4,7 @@ A signature is made with a private key, and anyone with the public key can check
 the message was not changed and that it came from the holder of the private key. Unlike a MAC, the
 two sides do not share a secret.
 
-From a new pair to a verified signature, with ECDSA over SHA-256 on P-256. The `ecdsa`, `fp-custom`
+From a new pair to a verified signature, with ECDSA over SHA-256 on P-256. The `ec-signer`, `fp-custom`
 and `sha` features of `tc_algo` have the row.
 
 ```rust
@@ -40,17 +40,17 @@ fn main() -> Result<(), AlgoError> {
 
 The names and OIDs are those of Bouncy Castle's `SignerUtilities`, and the case of a name does not
 matter. Most rows pair a scheme with a digest, named as `SHA-256withECDSA`, and need the feature of
-the scheme and of the digest, as `ecdsa` and `sha`.
+the scheme and of the digest, as `ec-signer` and `sha`.
 
 - **[RSA](Rsa.md#signing)**: PKCS#1 v1.5, PSS, X9.31 and ISO 9796-2, with the `rsa` feature.
-- **[EC](Ec.md#signing)**: ECDSA, with its signature in DER or plain, with the `ecdsa` feature, and
-  ECNR, with the `ecnr` feature.
+- **[EC](Ec.md#signing)**: ECDSA, with its signature in DER or plain, with the `ec-signer` feature, and
+  ECNR, with the `ec-signer` feature.
 - **[SM2](Sm2.md#signing)**: over SM3 or SHA-256, with the `sm2` feature.
 - **[EdDSA](EdDSA.md#signing)**: Ed25519 and Ed448, with the `cfrg-curves` feature.
 - **[ML-DSA](MlDsa.md#signing)** and **[SLH-DSA](SlhDsa.md#signing)**: the signatures of FIPS 204
   and 205, made to resist a quantum computer, with the `ml-dsa` and `slh-dsa` features.
 - **[DSA](Dsa.md#signing)**, with the `dsa` feature, **[GOST R 34.10-94](Gost3410.md#signing)**, with
-  the `gost3410` feature, and GOST R 34.10-2001 and -2012 over EC keys, with the `ecgost3410`
+  the `gost3410` feature, and GOST R 34.10-2001 and -2012 over EC keys, with the `ec-signer`
   feature: for old data and the formats that name them.
 
 DSTU 4145 is not here: Bouncy Castle's `SignerUtilities` does not name it.

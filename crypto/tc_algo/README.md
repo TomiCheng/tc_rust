@@ -24,7 +24,7 @@ are `KEY`, a secret key of any length, and the `NONE` digest, which are always o
 A feature is a crate the algorithms come from, named as the crate without `tc_`: `sha` turns on
 SHA-1 and SHA-2, `aes` AES in every mode, `keccak` SHA-3 and SHAKE. A row built of more than one,
 as HMAC over SHA-256 or ECDSA on P-256, is there when each feature is on: `macs` and `sha`, or
-`ecdsa`, `fp-custom` and `sha`.
+`ec-signer`, `fp-custom` and `sha`.
 
 ## Algorithms
 

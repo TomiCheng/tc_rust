@@ -225,25 +225,7 @@ pub(super) fn oids_of<'a>(table: &[(&str, &'a [&'a str])], name: &str) -> &'a [&
 #[cfg(any(
     feature = "dsa",
     all(
-        feature = "ecdsa",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecnr",
-        any(
-            feature = "fp-custom",
-            feature = "fp-curve",
-            feature = "f2m-custom",
-            feature = "f2m-curve"
-        )
-    ),
-    all(
-        feature = "ecgost3410",
+        feature = "ec-signer",
         any(
             feature = "fp-custom",
             feature = "fp-curve",

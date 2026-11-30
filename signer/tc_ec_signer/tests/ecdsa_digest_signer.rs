@@ -8,7 +8,7 @@ use tc_dsa::{
 };
 use tc_ec_core::Curve;
 use tc_ec_key::{EcPrivateKey, EcPublicKey};
-use tc_ecdsa_v2::EcdsaSigner;
+use tc_ec_signer::EcdsaSigner;
 use tc_fp_custom::named_curves::SECP256R1;
 use tc_fp_custom::{SecP256R1FieldElement, SecPCtCurve};
 use tc_sha::Sha256Digest;
