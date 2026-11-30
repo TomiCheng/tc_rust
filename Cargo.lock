@@ -1398,25 +1398,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tc_dstu4145"
-version = "0.1.0"
-dependencies = [
- "rand",
- "rand_core",
- "tc_asym_cipher",
- "tc_bigint",
- "tc_digest",
- "tc_dsa",
- "tc_ec_core",
- "tc_ec_key",
- "tc_f2m_curve",
- "tc_modular",
- "tc_sha",
- "tc_signer",
- "tc_zeroize",
-]
-
-[[package]]
 name = "tc_dstu7564"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1608,15 +1589,14 @@ dependencies = [
 [[package]]
 name = "tc_gost3410"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "116d873d56afd9f65d8eacdb4d32603d26cbbd6666359e79e9ef68e915dd0902"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_bigint",
  "tc_dsa",
- "tc_gost3411",
  "tc_modular",
- "tc_signer",
  "tc_zeroize",
 ]
 
