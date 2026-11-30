@@ -166,7 +166,7 @@ tc_rsa = { version = "0.2.0", optional = true }
 tc_rsa_signer = { version = "0.1.0", path = "../../signer/tc_rsa_signer", optional = true }
 tc_signer = "0.1.0"
 tc_dsa = { version = "0.1.0", optional = true }
-tc_ec_signer = { version = "0.1.0", path = "../../signer/tc_ec_signer", optional = true }
+tc_ec_signer = { version = "0.1.0", optional = true }
 tc_dsa_signer = { version = "0.1.0", optional = true }
 tc_gost3410 = { version = "0.1.0", path = "../../signer/tc_gost3410", optional = true }
 tc_cfrg_curves = { version = "0.1.0", path = "../tc_cfrg_curves", optional = true }

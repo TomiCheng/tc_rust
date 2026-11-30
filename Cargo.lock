@@ -1477,23 +1477,14 @@ dependencies = [
 [[package]]
 name = "tc_ec_signer"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be84c7712ea99c783551993ff3f821e432497bf8468817bd933f1a5e66667afb"
 dependencies = [
- "num-traits",
- "rand",
- "tc_asym_cipher",
  "tc_bigint",
- "tc_digest",
  "tc_dsa",
  "tc_ec_core",
  "tc_ec_key",
- "tc_f2m_curve",
- "tc_f2m_custom",
- "tc_fp_curve",
- "tc_fp_custom",
- "tc_gost3411",
  "tc_modular",
- "tc_sha",
- "tc_signer",
  "tc_zeroize",
 ]
 
