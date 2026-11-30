@@ -75,7 +75,10 @@ mod tests {
 
         let mut reader = Asn1Reader::new(message.as_slice(), DecodingOptions::default());
         let mut parser = ContentInfoParser::new(reader.read_sequence().unwrap().unwrap()).unwrap();
-        assert_eq!(ContentType::from_oid(parser.content_type()), Some(ContentType::DATA));
+        assert_eq!(
+            ContentType::from_oid(parser.content_type()),
+            Some(ContentType::DATA)
+        );
 
         let mut content = parser.content().unwrap().unwrap();
         let mut octets = content.read_octet().unwrap().unwrap();

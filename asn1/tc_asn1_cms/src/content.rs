@@ -13,6 +13,8 @@ mod digested_data;
 mod encrypted_content_info;
 mod encrypted_data;
 mod enveloped_data;
+#[cfg(feature = "std")]
+mod octet_string;
 mod originator_info;
 mod other_certificate_format;
 mod other_revocation_info_format;
@@ -32,6 +34,8 @@ pub use digested_data::DigestedData;
 pub use encrypted_content_info::EncryptedContentInfo;
 pub use encrypted_data::EncryptedData;
 pub use enveloped_data::EnvelopedData;
+#[cfg(feature = "std")]
+pub use octet_string::copy_octet_string;
 pub use originator_info::OriginatorInfo;
 pub use other_certificate_format::OtherCertificateFormat;
 pub use other_revocation_info_format::OtherRevocationInfoFormat;
