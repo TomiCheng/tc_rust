@@ -6,6 +6,8 @@ mod authenticated_data;
 mod certificate_choices;
 mod compressed_data;
 mod content_info;
+#[cfg(feature = "std")]
+mod content_info_parser;
 mod content_type;
 mod digested_data;
 mod encrypted_content_info;
@@ -23,6 +25,8 @@ pub use authenticated_data::AuthenticatedData;
 pub use certificate_choices::CertificateChoices;
 pub use compressed_data::CompressedData;
 pub use content_info::ContentInfo;
+#[cfg(feature = "std")]
+pub use content_info_parser::ContentInfoParser;
 pub use content_type::ContentType;
 pub use digested_data::DigestedData;
 pub use encrypted_content_info::EncryptedContentInfo;

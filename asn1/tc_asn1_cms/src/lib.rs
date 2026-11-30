@@ -11,6 +11,8 @@
 //! - [`tsd`]: RFC 5544 time-stamped data.
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod content;
 pub mod ecc;
