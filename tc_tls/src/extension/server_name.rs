@@ -1,7 +1,8 @@
 use std::io::{self, Read, Write};
 use std::net::IpAddr;
 
-use crate::{NameType, TlsRead, TlsWrite};
+use super::NameType;
+use crate::{TlsRead, TlsWrite};
 
 /// One name in a TLS server_name extension (RFC 6066, Section 3).
 #[derive(Clone, Debug, Eq, PartialEq)]

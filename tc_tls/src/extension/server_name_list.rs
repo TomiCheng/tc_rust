@@ -1,6 +1,7 @@
 use std::io::{self, Read, Write};
 
-use crate::{ServerName, TlsRead, TlsWrite};
+use super::ServerName;
+use crate::{TlsRead, TlsWrite};
 
 /// The value of the server_name extension in a ClientHello (RFC 6066, Section 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
