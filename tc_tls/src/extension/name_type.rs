@@ -1,7 +1,7 @@
 use core::fmt;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
-use crate::TlsWrite;
+use crate::{TlsRead, TlsWrite};
 
 /// A one-byte name identifier in a TLS server_name extension.
 ///
@@ -27,6 +27,14 @@ impl NameType {
 impl TlsWrite for NameType {
     fn encode<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         writer.write_all(&[self.as_u8()])
+    }
+}
+
+impl TlsRead for NameType {
+    fn decode<R: Read>(reader: &mut R) -> io::Result<Self> {
+        let mut byte = [0];
+        reader.read_exact(&mut byte)?;
+        Ok(Self::from_u8(byte[0]))
     }
 }
 

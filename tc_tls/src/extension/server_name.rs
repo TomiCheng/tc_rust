@@ -1,7 +1,7 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::IpAddr;
 
-use crate::{NameType, TlsWrite};
+use crate::{NameType, TlsRead, TlsWrite};
 
 /// One name in a TLS server_name extension (RFC 6066, Section 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,9 +79,51 @@ impl TlsWrite for ServerName {
     }
 }
 
+impl TlsRead for ServerName {
+    fn decode<R: Read>(reader: &mut R) -> io::Result<Self> {
+        let name_type = NameType::decode(reader)?;
+        let mut length = [0; 2];
+        reader.read_exact(&mut length)?;
+        let length = u16::from_be_bytes(length);
+        if length == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "server name data must not be empty",
+            ));
+        }
+
+        let mut name_data = vec![0; usize::from(length)];
+        reader.read_exact(&mut name_data)?;
+        Ok(Self {
+            name_type,
+            name_data,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_one_server_name() -> io::Result<()> {
+        let mut input = &b"\x2A\x00\x02\xFF\xAB\xCC"[..];
+        let name = ServerName::decode(&mut input)?;
+        assert_eq!(name.name_type(), NameType::from_u8(0x2A));
+        assert_eq!(name.name_data(), &[0xFF, 0xAB]);
+        assert_eq!(input, &[0xCC]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_malformed_server_name() {
+        for (mut input, expected) in [
+            (&b"\x00\x00\x00"[..], io::ErrorKind::InvalidData),
+            (&b"\x00\x00\x02\xAB"[..], io::ErrorKind::UnexpectedEof),
+        ] {
+            assert_eq!(ServerName::decode(&mut input).unwrap_err().kind(), expected);
+        }
+    }
 
     #[test]
     fn encodes_host_name() -> io::Result<()> {
