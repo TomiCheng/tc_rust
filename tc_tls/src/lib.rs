@@ -8,7 +8,7 @@ mod traits;
 
 pub use cipher_suite::CipherSuite;
 pub use client_hello::{ClientHello, ClientHelloExtension};
-pub use extension::{ExtensionType, NameType};
+pub use extension::{ExtensionType, NameType, ServerName};
 pub use protocol_version::ProtocolVersion;
 pub use traits::TlsWrite;
 
