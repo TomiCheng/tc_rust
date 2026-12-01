@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use crate::{CipherSuite, ExtensionType, ProtocolVersion, TlsWrite};
+use crate::{CipherSuite, ClientHelloExtension, ExtensionType, ProtocolVersion, TlsWrite};
 
 /// A TLS ClientHello handshake message body.
 ///
@@ -37,21 +37,12 @@ impl ClientHello {
             legacy_session_id: Vec::new(),
             cipher_suites,
             legacy_compression_methods: vec![0],
-            extensions: Some(vec![ClientHelloExtension {
+            extensions: Some(vec![ClientHelloExtension::Raw {
                 extension_type: ExtensionType::SUPPORTED_VERSIONS,
                 data: vec![2, version[0], version[1]],
             }]),
         }
     }
-}
-
-/// One extension entry in a ClientHello.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClientHelloExtension {
-    /// The wire identifier of the extension.
-    pub extension_type: ExtensionType,
-    /// The extension payload, excluding the type and length fields.
-    pub data: Vec<u8>,
 }
 
 impl TlsWrite for ClientHello {
@@ -88,14 +79,15 @@ impl TlsWrite for ClientHello {
         let mut extensions_len = 0;
         if let Some(extensions) = &self.extensions {
             for extension in extensions {
+                let data_len = extension.data_len();
                 let remaining = usize::from(u16::MAX) - extensions_len;
-                if remaining < 4 || extension.data.len() > remaining - 4 {
+                if remaining < 4 || data_len > remaining - 4 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "ClientHello extension block exceeds 65535 bytes",
                     ));
                 }
-                extensions_len += 4 + extension.data.len();
+                extensions_len += 4 + data_len;
             }
         }
 
@@ -112,11 +104,34 @@ impl TlsWrite for ClientHello {
         if let Some(extensions) = &self.extensions {
             writer.write_all(&(extensions_len as u16).to_be_bytes())?;
             for extension in extensions {
-                writer.write_all(&extension.extension_type.to_be_bytes())?;
-                writer.write_all(&(extension.data.len() as u16).to_be_bytes())?;
-                writer.write_all(&extension.data)?;
+                extension.encode(writer)?;
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ServerName, ServerNameList};
+
+    #[test]
+    fn encodes_typed_server_name_and_raw_supported_versions() -> io::Result<()> {
+        let mut hello = ClientHello::tls1_3([0; 32], vec![CipherSuite::TLS_AES_128_GCM_SHA256]);
+        let names = ServerNameList::new(vec![ServerName::with_str("example.com")?])?;
+        hello
+            .extensions
+            .as_mut()
+            .unwrap()
+            .push(ClientHelloExtension::ServerName(names));
+
+        let mut encoded = Vec::new();
+        hello.encode(&mut encoded)?;
+        assert_eq!(
+            &encoded[41..],
+            b"\x00\x1B\x00\x2B\x00\x03\x02\x03\x04\x00\x00\x00\x10\x00\x0E\x00\x00\x0Bexample.com"
+        );
         Ok(())
     }
 }
