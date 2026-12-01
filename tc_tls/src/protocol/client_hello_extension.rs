@@ -12,6 +12,8 @@ pub enum ClientHelloExtension {
     Alpn(ProtocolNameList),
     /// A proposed maximum TLS plaintext fragment length.
     MaxFragmentLength(MaxFragmentLength),
+    /// Indicates support for sending a CertificateURL handshake message (RFC 6066, Section 5).
+    ClientCertificateUrl,
     /// An extension with an opaque payload.
     Raw {
         extension_type: ExtensionType,
@@ -26,6 +28,7 @@ impl ClientHelloExtension {
             Self::ServerName(_) => ExtensionType::SERVER_NAME,
             Self::Alpn(_) => ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             Self::MaxFragmentLength(_) => ExtensionType::MAX_FRAGMENT_LENGTH,
+            Self::ClientCertificateUrl => ExtensionType::CLIENT_CERTIFICATE_URL,
             Self::Raw { extension_type, .. } => *extension_type,
         }
     }
@@ -35,6 +38,7 @@ impl ClientHelloExtension {
             Self::ServerName(names) => names.encoded_len(),
             Self::Alpn(names) => names.encoded_len(),
             Self::MaxFragmentLength(_) => 1,
+            Self::ClientCertificateUrl => 0,
             Self::Raw { data, .. } => data.len(),
         }
     }
@@ -55,6 +59,7 @@ impl TlsWrite for ClientHelloExtension {
             Self::ServerName(names) => names.encode(writer),
             Self::Alpn(names) => names.encode(writer),
             Self::MaxFragmentLength(length) => length.encode(writer),
+            Self::ClientCertificateUrl => Ok(()),
             Self::Raw { data, .. } => writer.write_all(data),
         }
     }
@@ -74,6 +79,7 @@ impl TlsRead for ClientHelloExtension {
             ExtensionType::MAX_FRAGMENT_LENGTH => {
                 Self::MaxFragmentLength(MaxFragmentLength::decode(&mut payload)?)
             }
+            ExtensionType::CLIENT_CERTIFICATE_URL => Self::ClientCertificateUrl,
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION => {
                 Self::Alpn(ProtocolNameList::decode(&mut payload)?)
             }
@@ -115,6 +121,10 @@ mod tests {
                     ProtocolName::HTTP_1_1,
                 ])?),
                 &b"\x00\x10\x00\x0E\x00\x0C\x02h2\x08http/1.1"[..],
+            ),
+            (
+                ClientHelloExtension::ClientCertificateUrl,
+                &b"\x00\x02\x00\x00"[..],
             ),
             (
                 ClientHelloExtension::Raw {
@@ -192,6 +202,15 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn rejects_nonempty_client_certificate_url() {
+        let mut input = &b"\x00\x02\x00\x01\x00"[..];
+        assert_eq!(
+            ClientHelloExtension::decode(&mut input).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
