@@ -1,6 +1,6 @@
 use std::io::{self, Read, Write};
 
-use super::{ExtensionType, ServerNameList};
+use super::{ExtensionType, ProtocolNameList, ServerNameList};
 use crate::{TlsRead, TlsWrite};
 
 /// One extension entry in a ClientHello.
@@ -8,6 +8,8 @@ use crate::{TlsRead, TlsWrite};
 pub enum ClientHelloExtension {
     /// A server_name extension with a list of server names.
     ServerName(ServerNameList),
+    /// An ALPN extension with a list of offered protocols.
+    Alpn(ProtocolNameList),
     /// An extension with an opaque payload.
     Raw {
         extension_type: ExtensionType,
@@ -20,6 +22,7 @@ impl ClientHelloExtension {
     pub fn extension_type(&self) -> ExtensionType {
         match self {
             Self::ServerName(_) => ExtensionType::SERVER_NAME,
+            Self::Alpn(_) => ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             Self::Raw { extension_type, .. } => *extension_type,
         }
     }
@@ -27,6 +30,7 @@ impl ClientHelloExtension {
     pub(crate) fn data_len(&self) -> usize {
         match self {
             Self::ServerName(names) => names.encoded_len(),
+            Self::Alpn(names) => names.encoded_len(),
             Self::Raw { data, .. } => data.len(),
         }
     }
@@ -45,44 +49,49 @@ impl TlsWrite for ClientHelloExtension {
         writer.write_all(&length.to_be_bytes())?;
         match self {
             Self::ServerName(names) => names.encode(writer),
+            Self::Alpn(names) => names.encode(writer),
             Self::Raw { data, .. } => writer.write_all(data),
         }
     }
 }
 
 impl TlsRead for ClientHelloExtension {
-    /// Reads one extension, interpreting server_name as a ServerNameList.
+    /// Reads one extension and decodes its payload when the type is supported.
     fn decode<R: Read>(reader: &mut R) -> io::Result<Self> {
         let mut header = [0; 4];
         reader.read_exact(&mut header)?;
         let extension_type = ExtensionType::from_be_bytes([header[0], header[1]]);
         let length = u16::from_be_bytes([header[2], header[3]]);
 
-        if extension_type == ExtensionType::SERVER_NAME {
-            let mut payload = reader.take(u64::from(length));
-            let names = ServerNameList::decode(&mut payload)?;
-            if payload.limit() != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "server_name list does not fill the extension payload",
-                ));
+        let mut payload = reader.take(u64::from(length));
+        let extension = match extension_type {
+            ExtensionType::SERVER_NAME => Self::ServerName(ServerNameList::decode(&mut payload)?),
+            ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION => {
+                Self::Alpn(ProtocolNameList::decode(&mut payload)?)
             }
-            return Ok(Self::ServerName(names));
+            _ => {
+                let mut data = vec![0; usize::from(length)];
+                payload.read_exact(&mut data)?;
+                Self::Raw {
+                    extension_type,
+                    data,
+                }
+            }
+        };
+        if payload.limit() != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "extension data does not fill the declared payload",
+            ));
         }
-
-        let mut data = vec![0; usize::from(length)];
-        reader.read_exact(&mut data)?;
-        Ok(Self::Raw {
-            extension_type,
-            data,
-        })
+        Ok(extension)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::ServerName;
+    use crate::protocol::{ProtocolName, ServerName};
 
     #[test]
     fn round_trips_each_extension_variant() -> io::Result<()> {
@@ -91,6 +100,13 @@ mod tests {
             (
                 ClientHelloExtension::ServerName(names),
                 &b"\x00\x00\x00\x10\x00\x0E\x00\x00\x0Bexample.com"[..],
+            ),
+            (
+                ClientHelloExtension::Alpn(ProtocolNameList::new(vec![
+                    ProtocolName::HTTP_2_TLS,
+                    ProtocolName::HTTP_1_1,
+                ])?),
+                &b"\x00\x10\x00\x0E\x00\x0C\x02h2\x08http/1.1"[..],
             ),
             (
                 ClientHelloExtension::Raw {
@@ -120,6 +136,19 @@ mod tests {
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(input, b"a");
+    }
+
+    #[test]
+    fn rejects_empty_alpn_and_length_mismatches() {
+        for mut input in [
+            &b"\x00\x10\x00\x02\x00\x00"[..],
+            &b"\x00\x10\x00\x06\x00\x03\x02h2\x00"[..],
+        ] {
+            assert_eq!(
+                ClientHelloExtension::decode(&mut input).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
     }
 
     #[test]
