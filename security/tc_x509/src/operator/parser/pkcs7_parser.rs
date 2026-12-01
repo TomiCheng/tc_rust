@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::vec;
 
-use tc_asn1::io::Asn1Reader;
+use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{Asn1Error, Decode, DecodingOptions};
 use tc_asn1_cms::content::{CertificateChoices, ContentInfo, ContentType, RevocationInfoChoice};
 use tc_asn1_pkcs::SignedData;

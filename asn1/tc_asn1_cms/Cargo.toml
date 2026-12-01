@@ -11,6 +11,6 @@ repository.workspace = true
 std = ["tc_asn1/std"]
 
 [dependencies]
-tc_asn1 = "0.1.4"
-tc_asn1_x500 = "0.1.0"
-tc_asn1_x509 = "0.1.0"
+tc_asn1 = "0.2.0"
+tc_asn1_x500 = "0.2.0"
+tc_asn1_x509 = "0.2.0"

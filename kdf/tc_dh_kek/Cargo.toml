@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_asn1 = "0.1.2"
+tc_asn1 = "0.2.0"
 tc_asn1_x9 = { version = "0.1.0", path = "../../asn1/tc_asn1_x9" }
 tc_digest = "0.1.0"
 tc_kdf = "0.1.0"

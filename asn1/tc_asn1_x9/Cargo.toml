@@ -8,5 +8,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_asn1 = { version = "0.1.2", features = ["zeroize"] }
+tc_asn1 = { version = "0.2.0", features = ["zeroize"] }
 tc_zeroize = "0.1.0"

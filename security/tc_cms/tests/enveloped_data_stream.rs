@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tc_algo::Params;
 use tc_algo::params::key::KeyOwned;
 use tc_asn1::{Decode, DecodingOptions};
+use tc_asn1_cms::content::{EncryptedContentInfo, EnvelopedData};
 use tc_asn1_pkcs::PrivateKeyInfo;
 use tc_cms::enveloped::{
     CmsEnvelopedData, CmsEnvelopedDataGenerator, KekRecipientInfoGenerator,
@@ -130,4 +131,34 @@ fn no_matching_recipient_is_refused() {
         &mut std::io::sink(),
     );
     assert!(matches!(result, Err(CmsError::WrongRecipientKey)));
+}
+
+#[test]
+fn an_absent_encrypted_content_field_reports_unexpected_eof() {
+    let oper = DefaultCmsOperatorBuilder::default().build();
+    let mut generator = CmsEnvelopedDataGenerator::new();
+    generator.add_recipient(KekRecipientInfoGenerator::new(b"kek", &[9; 32]));
+    let encoded = stream(oper.as_ref(), &generator, CONTENT);
+    let original = CmsEnvelopedData::decode(&encoded).unwrap();
+    let content = EncryptedContentInfo::new(
+        original.content_type().clone(),
+        original.content_encryption_algorithm().clone(),
+    );
+    let absent = CmsEnvelopedData::new(EnvelopedData::new(
+        original.enveloped_data().recipient_infos().to_vec(),
+        content,
+    ))
+    .encode()
+    .unwrap();
+
+    let result = oper.enveloped_data().decrypt_stream(
+        &mut absent.as_slice(),
+        &|_| true,
+        &KeyOwned::new(vec![9; 32]),
+        &mut std::io::sink(),
+    );
+    assert!(matches!(
+        result,
+        Err(CmsError::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
+    ));
 }

@@ -16,10 +16,10 @@ tc_constant_time = "0.1.0"
 tc_buffered_cipher = "0.2.0"
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rand_core = "0.10"
-tc_asn1 = { version = "0.1.4", features = ["std"] }
+tc_asn1 = { version = "0.2.0", features = ["std"] }
 tc_asn1_cms = { version = "0.1.0", path = "../../asn1/tc_asn1_cms" }
 tc_asn1_pkcs = { version = "0.1.0", path = "../../asn1/tc_asn1_pkcs" }
-tc_asn1_x509 = "0.1.0"
+tc_asn1_x509 = "0.2.0"
 tc_asn1_x9 = { version = "0.1.0", path = "../../asn1/tc_asn1_x9" }
 tc_asym_cipher = "0.2.0"
 tc_bigint = "0.1.0"

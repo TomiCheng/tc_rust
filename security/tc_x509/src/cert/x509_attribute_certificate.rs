@@ -1,6 +1,6 @@
 use std::io::{self, Read, Write};
 
-use tc_asn1::io::Asn1Reader;
+use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{
     Asn1BitString, Asn1Error, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Decode, DecodingOptions,
     Encode, EncodingOptions,

@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::sync::OnceLock;
 
-use tc_asn1::io::Asn1Reader;
+use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{
     Asn1Error, Asn1Integer, Decode, DecodingContext, DecodingOptions, Encode, EncodingOptions,
 };

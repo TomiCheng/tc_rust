@@ -2,7 +2,7 @@ use std::io::{self, BufReader, Read, Write};
 
 use tc_algo::Algo;
 use tc_algo::digest::Digest;
-use tc_asn1::io::Asn1Reader;
+use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{Asn1Any, Asn1Integer, Asn1Oid, Asn1SetOf, Encode, EncodingOptions};
 use tc_asn1_cms::content::{ContentType, SignedData};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -10,7 +10,7 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 use crate::CmsError;
 use crate::der::{decode_all, length};
 use crate::signed::CmsSignedData;
-use crate::stream::{copy_octets, options, required};
+use crate::stream::{copy_octets, enter, enter_optional, options, required};
 
 // BC 的 CmsSignedDataParser：內容邊讀邊寫到 content 並算摘要，其餘的小欄位讀進記憶體。給出的
 // CmsSignedData 沒有內容，帶著算好的摘要，verify 由摘要驗證；不帶 signed attributes 的簽署者
@@ -22,28 +22,16 @@ pub(crate) fn parse(
     detached: Option<&mut dyn Read>,
 ) -> Result<CmsSignedData, CmsError> {
     let mut reader = Asn1Reader::new(BufReader::new(input), options());
-    let mut info = reader
-        .read_sequence()
-        .map_err(CmsError::Io)?
-        .ok_or(CmsError::UnexpectedContentType)?;
-    let content_type: Asn1Oid = info
-        .read_value()
-        .map_err(CmsError::Io)?
-        .ok_or(CmsError::UnexpectedContentType)?;
+    enter(&mut reader, 0x30)?;
+    let content_type: Asn1Oid = required(reader.read_value())?;
     if ContentType::SIGNED_DATA != content_type {
         return Err(CmsError::UnexpectedContentType);
     }
-    let mut explicit = info
-        .read_constructed(&[0xa0])
-        .map_err(CmsError::Io)?
-        .ok_or(CmsError::UnexpectedContentType)?;
-    let mut signed = explicit
-        .read_sequence()
-        .map_err(CmsError::Io)?
-        .ok_or(CmsError::UnexpectedContentType)?;
+    enter(&mut reader, 0xa0)?;
+    enter(&mut reader, 0x30)?;
 
-    let version: Asn1Integer = required(signed.read_value())?;
-    let algorithms: Asn1SetOf<AlgorithmIdentifier> = required(signed.read_value())?;
+    let version: Asn1Integer = required(reader.read_value())?;
+    let algorithms: Asn1SetOf<AlgorithmIdentifier> = required(reader.read_value())?;
     let mut digests = Vec::new();
     for algorithm in algorithms.members() {
         let oid = algorithm.algorithm();
@@ -57,20 +45,19 @@ pub(crate) fn parse(
 
     let encapsulated_type: Asn1Oid;
     {
-        let mut encapsulated = signed
-            .read_sequence()
-            .map_err(CmsError::Io)?
-            .ok_or(CmsError::UnexpectedContentType)?;
-        encapsulated_type = required(encapsulated.read_value())?;
+        enter(&mut reader, 0x30)?;
+        encapsulated_type = required(reader.read_value())?;
         let mut sink = DigestingSink {
             digests: &mut digests,
             content,
         };
-        if let Some(mut explicit) = encapsulated
-            .read_constructed(&[0xa0])
-            .map_err(CmsError::Io)?
-        {
-            copy_octets(&mut explicit, &mut sink)?;
+        if enter_optional(&mut reader, 0xa0)? {
+            copy_octets(&mut reader, &[0x24], &mut sink)?;
+            if reader.read_header().map_err(CmsError::Io)?.is_some()
+                || reader.read_header().map_err(CmsError::Io)?.is_some()
+            {
+                return Err(tc_asn1::Asn1Error::UnexpectedTag.into());
+            }
         }
         if let Some(detached) = detached {
             io::copy(detached, &mut sink).map_err(CmsError::Io)?;
@@ -79,7 +66,7 @@ pub(crate) fn parse(
 
     // 剩下的 certificates、crls 與 signerInfos 整個讀進來
     let mut tail = Vec::new();
-    while let Some(element) = signed.read_value::<Asn1Any>().map_err(CmsError::Io)? {
+    while let Some(element) = reader.read_value::<Asn1Any>().map_err(CmsError::Io)? {
         tail.extend_from_slice(element.raw());
     }
 

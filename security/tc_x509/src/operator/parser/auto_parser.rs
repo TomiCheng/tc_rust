@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::vec;
 
-use tc_asn1::io::Asn1Reader;
+use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{Asn1Any, Asn1Error, Decode, DecodingOptions};
 use tc_asn1_cms::content::ContentInfo;
 use tc_pem::PemReader;
