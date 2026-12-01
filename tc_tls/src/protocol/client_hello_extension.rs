@@ -1,6 +1,6 @@
 use std::io::{self, Read, Write};
 
-use super::{ExtensionType, ProtocolNameList, ServerNameList};
+use super::{ExtensionType, MaxFragmentLength, ProtocolNameList, ServerNameList};
 use crate::{TlsRead, TlsWrite};
 
 /// One extension entry in a ClientHello.
@@ -10,6 +10,8 @@ pub enum ClientHelloExtension {
     ServerName(ServerNameList),
     /// An ALPN extension with a list of offered protocols.
     Alpn(ProtocolNameList),
+    /// A proposed maximum TLS plaintext fragment length.
+    MaxFragmentLength(MaxFragmentLength),
     /// An extension with an opaque payload.
     Raw {
         extension_type: ExtensionType,
@@ -23,6 +25,7 @@ impl ClientHelloExtension {
         match self {
             Self::ServerName(_) => ExtensionType::SERVER_NAME,
             Self::Alpn(_) => ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
+            Self::MaxFragmentLength(_) => ExtensionType::MAX_FRAGMENT_LENGTH,
             Self::Raw { extension_type, .. } => *extension_type,
         }
     }
@@ -31,6 +34,7 @@ impl ClientHelloExtension {
         match self {
             Self::ServerName(names) => names.encoded_len(),
             Self::Alpn(names) => names.encoded_len(),
+            Self::MaxFragmentLength(_) => 1,
             Self::Raw { data, .. } => data.len(),
         }
     }
@@ -50,6 +54,7 @@ impl TlsWrite for ClientHelloExtension {
         match self {
             Self::ServerName(names) => names.encode(writer),
             Self::Alpn(names) => names.encode(writer),
+            Self::MaxFragmentLength(length) => length.encode(writer),
             Self::Raw { data, .. } => writer.write_all(data),
         }
     }
@@ -66,6 +71,9 @@ impl TlsRead for ClientHelloExtension {
         let mut payload = reader.take(u64::from(length));
         let extension = match extension_type {
             ExtensionType::SERVER_NAME => Self::ServerName(ServerNameList::decode(&mut payload)?),
+            ExtensionType::MAX_FRAGMENT_LENGTH => {
+                Self::MaxFragmentLength(MaxFragmentLength::decode(&mut payload)?)
+            }
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION => {
                 Self::Alpn(ProtocolNameList::decode(&mut payload)?)
             }
@@ -147,6 +155,41 @@ mod tests {
             assert_eq!(
                 ClientHelloExtension::decode(&mut input).unwrap_err().kind(),
                 io::ErrorKind::InvalidData
+            );
+        }
+    }
+
+    #[test]
+    fn round_trips_max_fragment_lengths() -> io::Result<()> {
+        for (code, length, bytes) in [
+            (1, MaxFragmentLength::Bytes512, 512),
+            (2, MaxFragmentLength::Bytes1024, 1024),
+            (3, MaxFragmentLength::Bytes2048, 2048),
+            (4, MaxFragmentLength::Bytes4096, 4096),
+        ] {
+            assert_eq!(length.fragment_length(), bytes);
+            let extension = ClientHelloExtension::MaxFragmentLength(length);
+            let mut encoded = Vec::new();
+            extension.encode(&mut encoded)?;
+            assert_eq!(encoded, [0x00, 0x01, 0x00, 0x01, code]);
+            assert_eq!(
+                ClientHelloExtension::decode(&mut encoded.as_slice())?,
+                extension
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_max_fragment_length_extensions() {
+        for (mut input, expected) in [
+            (&b"\x00\x01\x00\x00"[..], io::ErrorKind::UnexpectedEof),
+            (&b"\x00\x01\x00\x01\x05"[..], io::ErrorKind::InvalidData),
+            (&b"\x00\x01\x00\x02\x01\x00"[..], io::ErrorKind::InvalidData),
+        ] {
+            assert_eq!(
+                ClientHelloExtension::decode(&mut input).unwrap_err().kind(),
+                expected
             );
         }
     }
