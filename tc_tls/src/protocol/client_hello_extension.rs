@@ -82,7 +82,7 @@ impl TlsRead for ClientHelloExtension {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::ServerName;
+    use crate::protocol::ServerName;
 
     #[test]
     fn round_trips_each_extension_variant() -> io::Result<()> {

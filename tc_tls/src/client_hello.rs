@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use crate::extension::{ClientHelloExtension, ExtensionType};
+use crate::protocol::{ClientHelloExtension, ExtensionType};
 use crate::{CipherSuite, ProtocolVersion, TlsWrite};
 
 /// A TLS ClientHello handshake message body.
@@ -115,7 +115,7 @@ impl TlsWrite for ClientHello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::{ServerName, ServerNameList};
+    use crate::protocol::{ServerName, ServerNameList};
 
     #[test]
     fn encodes_typed_server_name_and_raw_supported_versions() -> io::Result<()> {

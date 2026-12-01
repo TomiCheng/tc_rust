@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 
 mod cipher_suite;
 mod client_hello;
-pub mod extension;
+pub mod protocol;
 mod protocol_version;
 mod traits;
 
