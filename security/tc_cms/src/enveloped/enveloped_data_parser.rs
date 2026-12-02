@@ -30,7 +30,7 @@ pub(crate) fn decrypt(
     {
         return Err(CmsError::UnexpectedContentType);
     }
-    let mut enveloped = wrapper.content_enveloped_data().map_err(CmsError::Io)?;
+    let enveloped = wrapper.content_enveloped_data().map_err(CmsError::Io)?;
     enveloped.begin().map_err(CmsError::Io)?;
     enveloped.read_version().map_err(CmsError::Io)?;
     enveloped.read_originator_info().map_err(CmsError::Io)?;
@@ -46,7 +46,7 @@ pub(crate) fn decrypt(
     let recipient = recipient.ok_or(CmsError::WrongRecipientKey)?;
     let content_key = oper.content_key(&recipient, key)?;
 
-    let mut info = enveloped.encrypted_content_info().map_err(CmsError::Io)?;
+    let info = enveloped.encrypted_content_info().map_err(CmsError::Io)?;
     info.begin().map_err(CmsError::Io)?;
     info.content_type().map_err(CmsError::Io)?;
     let algorithm = info
@@ -65,8 +65,9 @@ pub(crate) fn decrypt(
             cipher: &mut cipher,
             output: &mut *output,
         };
-        let mut octets = info.content_octet().map_err(octet_error)?;
-        io::copy(&mut octets, &mut sink).map_err(octet_error)?;
+        let octets = info.content_octet().map_err(octet_error)?;
+        io::copy(octets, &mut sink).map_err(octet_error)?;
+        octets.end().map_err(octet_error)?;
     }
     info.end().map_err(CmsError::Io)?;
     enveloped.read_unprotected_attrs().map_err(CmsError::Io)?;

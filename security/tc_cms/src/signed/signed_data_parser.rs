@@ -29,7 +29,7 @@ pub(crate) fn parse(
     {
         return Err(CmsError::UnexpectedContentType);
     }
-    let mut signed = wrapper.content_signed_data().map_err(CmsError::Io)?;
+    let signed = wrapper.content_signed_data().map_err(CmsError::Io)?;
     signed.begin().map_err(CmsError::Io)?;
     let version = signed.read_version().map_err(CmsError::Io)?;
     let algorithms = signed.read_digest_algorithms().map_err(CmsError::Io)?;
@@ -45,7 +45,7 @@ pub(crate) fn parse(
     }
 
     let encapsulated = {
-        let mut encapsulated = signed.encap_content_info().map_err(CmsError::Io)?;
+        let encapsulated = signed.encap_content_info().map_err(CmsError::Io)?;
         encapsulated.begin().map_err(CmsError::Io)?;
         let oid = encapsulated.content_type().map_err(CmsError::Io)?;
         let mut sink = DigestingSink {
@@ -53,8 +53,9 @@ pub(crate) fn parse(
             content,
         };
         if encapsulated.has_content().map_err(CmsError::Io)? {
-            let mut octets = encapsulated.content_octet().map_err(CmsError::Io)?;
-            io::copy(&mut octets, &mut sink).map_err(CmsError::Io)?;
+            let octets = encapsulated.content_octet().map_err(CmsError::Io)?;
+            io::copy(octets, &mut sink).map_err(CmsError::Io)?;
+            octets.end().map_err(CmsError::Io)?;
         }
         if let Some(detached) = detached {
             io::copy(detached, &mut sink).map_err(CmsError::Io)?;
