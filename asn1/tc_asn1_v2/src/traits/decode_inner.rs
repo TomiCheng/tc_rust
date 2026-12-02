@@ -1,6 +1,7 @@
 use std::io::{self, Read};
 
-use crate::{Asn1Reader, DecodingContext};
+use super::encode_tagged::length_octets;
+use crate::{Asn1Length, Asn1Reader, DecodingContext};
 
 pub trait DecodeInner: Sized {
     fn decode_inner(buff: &[u8], context: &mut DecodingContext) -> io::Result<(usize, Self)> {
@@ -23,9 +24,29 @@ pub(crate) fn read_node<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn expect_tag<R: Read>(reader: &Asn1Reader<R>, tag: &[u8]) -> io::Result<()> {
-    if !reader.header().starts_with(tag) {
+pub(crate) fn expect_tag<R: Read>(
+    reader: &Asn1Reader<R>,
+    tag: &[u8],
+    context: &DecodingContext,
+) -> io::Result<()> {
+    let header = reader.header();
+    if !header.starts_with(tag) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected tag"));
+    }
+    // DER 的長度一定是定長且最短形式（X.690 §10.1）
+    if context.is_der() {
+        let shortest = match reader.length() {
+            Some(Asn1Length::Definite(len)) => {
+                (header.len() - tag.len()) as u64 == length_octets(len)
+            }
+            _ => false,
+        };
+        if !shortest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "length not in the shortest definite form under DER",
+            ));
+        }
     }
     Ok(())
 }

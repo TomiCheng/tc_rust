@@ -74,7 +74,7 @@ impl DecodeInner for Asn1Boolean {
         reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
     ) -> io::Result<Self> {
-        crate::traits::decode_inner::expect_tag(reader, Self::TAG)?;
+        crate::traits::decode_inner::expect_tag(reader, Self::TAG, context)?;
         Self::decode_content_from_reader(reader, context)
     }
 }

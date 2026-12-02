@@ -37,6 +37,10 @@ impl<T: DecodeInner> DecodeContent for Asn1SequenceOf<T> {
         let mut reader = Asn1Reader::new(value, context.options().clone());
         let mut elements = Vec::new();
         while reader.read()?.is_some() {
+            // 元素在這個 reader 的頂層，reader 不計數，這裡自己數
+            if elements.len() == context.options().max_children() {
+                return Err(invalid("too many children"));
+            }
             elements.push(T::decode_inner_from_reader(&mut reader, context)?);
         }
         Ok(Self::new(elements))
@@ -78,7 +82,7 @@ impl<T: DecodeInner> DecodeInner for Asn1SequenceOf<T> {
         reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
     ) -> io::Result<Self> {
-        expect_tag(reader, Self::TAG)?;
+        expect_tag(reader, Self::TAG, context)?;
         Self::decode_content_from_reader(reader, context)
     }
 }
@@ -244,6 +248,13 @@ mod tests {
         assert!(
             Asn1SequenceOf::<Asn1Integer>::decode(&wire, &DecodingOptions::new(8, 64, 2)).is_err()
         );
+    }
+
+    #[test]
+    fn the_children_limit_applies_to_the_contents_alone_too() {
+        let contents = [0x02, 0x01, 0x01].repeat(3);
+        let mut context = DecodingContext::new(DecodingOptions::new(8, 64, 2));
+        assert!(Asn1SequenceOf::<Asn1Integer>::decode_content(&contents, &mut context).is_err());
     }
 
     #[test]

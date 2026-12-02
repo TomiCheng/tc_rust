@@ -32,7 +32,7 @@ pub trait Decode: DecodeInner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::universal::Asn1Boolean;
+    use crate::universal::{Asn1Boolean, Asn1Integer, Asn1SequenceOf};
 
     #[test]
     fn decode_is_lenient_and_decode_der_is_strict() {
@@ -44,6 +44,18 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         let (_, value) = Asn1Boolean::decode_der(&[0x01, 0x01, 0xFF], &options).unwrap();
         assert!(value.is_true());
+    }
+
+    #[test]
+    fn a_long_form_length_where_the_short_form_fits_is_not_der() {
+        let options = DecodingOptions::default();
+        let wire = [0x02, 0x81, 0x01, 0x05];
+        assert!(Asn1Integer::decode(&wire, &options).is_ok());
+        let error = Asn1Integer::decode_der(&wire, &options).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let nested = [0x30, 0x81, 0x03, 0x02, 0x01, 0x05];
+        assert!(Asn1SequenceOf::<Asn1Integer>::decode(&nested, &options).is_ok());
+        assert!(Asn1SequenceOf::<Asn1Integer>::decode_der(&nested, &options).is_err());
     }
 
     #[test]

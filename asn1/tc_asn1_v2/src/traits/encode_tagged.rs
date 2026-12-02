@@ -85,7 +85,7 @@ fn indefinite(tag: &[u8], rules: &EncodingOptions) -> bool {
         )
 }
 
-fn length_octets(len: u64) -> u64 {
+pub(crate) fn length_octets(len: u64) -> u64 {
     if len < 0x80 {
         1
     } else {
