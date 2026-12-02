@@ -21,6 +21,42 @@ enum Step {
     Ended,
 }
 
+/// ```
+/// use std::io::Write;
+///
+/// use tc_asn1::io::Asn1Writer;
+/// use tc_asn1::{Asn1Integer, EncodingOptions};
+/// use tc_asn1_cms::content::ContentType;
+/// use tc_asn1_cms::io::ContentInfoWriter;
+/// use tc_asn1_x509::alg::AlgorithmIdentifier;
+///
+/// let sha256 = AlgorithmIdentifier::new("2.16.840.1.101.3.4.2.1".parse()?);
+/// let mut cursor = Asn1Writer::new(Vec::new(), EncodingOptions::BER);
+///
+/// let mut info = ContentInfoWriter::new(&mut cursor);
+/// info.begin()?;
+/// info.write_content_type(&ContentType::SIGNED_DATA.oid())?;
+///
+/// let mut signed = info.content_signed_data()?;
+/// signed.begin()?;
+/// signed.write_version(&Asn1Integer::from(1))?;
+/// signed.write_digest_algorithms(&[sha256])?;
+///
+/// let mut encap = signed.encap_content_info()?;
+/// encap.begin()?;
+/// encap.write_content_type(&ContentType::DATA.oid())?;
+/// let mut content = encap.content_octet()?;
+/// content.write_all(b"hello")?;
+/// content.finish()?;
+/// encap.end()?;
+///
+/// // 這裡依序 write_certificate、write_crl、write_signer_info
+/// signed.end()?;
+/// info.end()?;
+///
+/// let encoding: Vec<u8> = cursor.finish()?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct SignedDataWriter<'a, T: Asn1Write> {
     writer: &'a mut T,
     step: Step,

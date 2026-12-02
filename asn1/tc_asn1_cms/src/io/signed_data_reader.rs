@@ -31,6 +31,70 @@ const SETS: [(u8, Step, Step); 3] = [
     (0x31, Step::SignerInfos, Step::SignerInfosEnded),
 ];
 
+/// ```
+/// use std::io::Read;
+///
+/// use tc_asn1::DecodingOptions;
+/// use tc_asn1::io::Asn1Reader;
+/// use tc_asn1_cms::io::{Asn1PeekReader, ContentInfoReader};
+/// # use std::io::Write;
+/// # use tc_asn1::io::Asn1Writer;
+/// # use tc_asn1::{Asn1Integer, EncodingOptions};
+/// # use tc_asn1_cms::content::ContentType;
+/// # use tc_asn1_cms::io::ContentInfoWriter;
+/// # use tc_asn1_x509::alg::AlgorithmIdentifier;
+/// # let mut cursor = Asn1Writer::new(Vec::new(), EncodingOptions::BER);
+/// # let mut info = ContentInfoWriter::new(&mut cursor);
+/// # info.begin()?;
+/// # info.write_content_type(&ContentType::SIGNED_DATA.oid())?;
+/// # let mut signed = info.content_signed_data()?;
+/// # signed.begin()?;
+/// # signed.write_version(&Asn1Integer::from(1))?;
+/// # signed.write_digest_algorithms(&[AlgorithmIdentifier::new("2.16.840.1.101.3.4.2.1".parse()?)])?;
+/// # let mut encap = signed.encap_content_info()?;
+/// # encap.begin()?;
+/// # encap.write_content_type(&ContentType::DATA.oid())?;
+/// # let mut content = encap.content_octet()?;
+/// # content.write_all(b"hello")?;
+/// # content.finish()?;
+/// # encap.end()?;
+/// # signed.end()?;
+/// # info.end()?;
+/// # let input = cursor.finish()?;
+///
+/// // input：一個 ContentInfo 包著的 SignedData
+/// let mut cursor = Asn1PeekReader::new(Asn1Reader::new(&input[..], DecodingOptions::default()));
+///
+/// let mut info = ContentInfoReader::new(&mut cursor);
+/// info.begin()?;
+/// info.content_type()?;
+/// if info.has_content()? {
+///     let mut signed = info.content_signed_data()?;
+///     signed.begin()?;
+///     let version = signed.read_version()?;
+///     let digest_algorithms = signed.read_digest_algorithms()?;
+///
+///     let mut encap = signed.encap_content_info()?;
+///     encap.begin()?;
+///     encap.content_type()?;
+///     if encap.has_content()? {
+///         let mut data = Vec::new();
+///         encap.content_octet()?.read_to_end(&mut data)?;
+///         println!("{}", String::from_utf8_lossy(&data));
+///     }
+///     encap.end()?;
+///
+///     while let Some(certificate) = signed.next_certificate()? {
+///         // 收集憑證
+///     }
+///     while let Some(signer_info) = signed.next_signer_info()? {
+///         // 用憑證驗證每個簽章者
+///     }
+///     signed.end()?;
+/// }
+/// info.end()?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct SignedDataReader<'a, T: Asn1PeekRead> {
     reader: &'a mut T,
     step: Step,
