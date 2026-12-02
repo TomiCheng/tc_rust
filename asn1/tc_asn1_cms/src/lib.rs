@@ -24,6 +24,4 @@ mod octet_string;
 pub mod params;
 pub mod recipient;
 pub mod signed;
-#[cfg(feature = "std")]
-pub mod stream;
 pub mod tsd;
