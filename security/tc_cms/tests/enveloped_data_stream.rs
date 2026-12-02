@@ -134,7 +134,7 @@ fn no_matching_recipient_is_refused() {
 }
 
 #[test]
-fn an_absent_encrypted_content_field_reports_unexpected_eof() {
+fn an_absent_encrypted_content_field_is_missing_content() {
     let oper = DefaultCmsOperatorBuilder::default().build();
     let mut generator = CmsEnvelopedDataGenerator::new();
     generator.add_recipient(KekRecipientInfoGenerator::new(b"kek", &[9; 32]));
@@ -153,6 +153,23 @@ fn an_absent_encrypted_content_field_reports_unexpected_eof() {
 
     let result = oper.enveloped_data().decrypt_stream(
         &mut absent.as_slice(),
+        &|_| true,
+        &KeyOwned::new(vec![9; 32]),
+        &mut std::io::sink(),
+    );
+    assert!(matches!(result, Err(CmsError::MissingContent)));
+}
+
+#[test]
+fn input_cut_short_inside_the_encrypted_content_stays_an_unexpected_end() {
+    let oper = DefaultCmsOperatorBuilder::default().build();
+    let mut generator = CmsEnvelopedDataGenerator::new();
+    generator.add_recipient(KekRecipientInfoGenerator::new(b"kek", &[9; 32]));
+    let encoded = stream(oper.as_ref(), &generator, CONTENT);
+    let cut = &encoded[..encoded.len() - 20];
+
+    let result = oper.enveloped_data().decrypt_stream(
+        &mut &cut[..],
         &|_| true,
         &KeyOwned::new(vec![9; 32]),
         &mut std::io::sink(),

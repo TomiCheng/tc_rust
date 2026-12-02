@@ -62,7 +62,17 @@ pub(crate) fn decrypt(
         cipher: &mut cipher,
         output,
     };
-    copy_octets(&mut reader, &[0xa0], &mut sink)?;
+    if let Err(error) = copy_octets(&mut reader, &[0xa0], &mut sink) {
+        // 沒有 encryptedContent 時 SEQUENCE 在此結束，reader 仍可續讀；輸入被截斷則 reader 已失敗
+        return Err(match error {
+            CmsError::Io(inner)
+                if inner.kind() == io::ErrorKind::UnexpectedEof && reader.read_header().is_ok() =>
+            {
+                CmsError::MissingContent
+            }
+            other => other,
+        });
+    }
     let last = cipher.finalize()?;
     output.write_all(&last).map_err(CmsError::Io)?;
     output.flush().map_err(CmsError::Io)
