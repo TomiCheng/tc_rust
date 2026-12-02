@@ -269,6 +269,15 @@ impl Encode for Asn1Integer {
     }
 }
 
+#[cfg(feature = "zeroize")]
+impl tc_zeroize::Zeroize for Asn1Integer {
+    // 清除後留下 00，維持「至少一個位元組」的不變式，值變成 0
+    fn zeroize(&mut self) {
+        tc_zeroize::Zeroize::zeroize(&mut self.value);
+        self.value.push(0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +409,14 @@ mod tests {
         let wire = modulus.encode_to_vec(&der()).unwrap();
         assert_eq!(wire[..5], [0x02, 0x82, 0x01, 0x01, 0x00]); // 257 個內容位元組
         assert_eq!(wire.len(), 261);
+    }
+
+    #[cfg(feature = "zeroize")]
+    #[test]
+    fn zeroize_leaves_a_valid_zero() {
+        let mut value = Asn1Integer::from(-12345);
+        tc_zeroize::Zeroize::zeroize(&mut value);
+        assert_eq!(value, Asn1Integer::from(0));
+        assert_eq!(value.encode_to_vec(&der()).unwrap(), [0x02, 0x01, 0x00]);
     }
 }

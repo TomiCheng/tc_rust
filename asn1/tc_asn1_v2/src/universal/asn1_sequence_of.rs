@@ -145,6 +145,13 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+#[cfg(feature = "zeroize")]
+impl<T: tc_zeroize::Zeroize> tc_zeroize::Zeroize for Asn1SequenceOf<T> {
+    fn zeroize(&mut self) {
+        tc_zeroize::Zeroize::zeroize(&mut self.elements);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

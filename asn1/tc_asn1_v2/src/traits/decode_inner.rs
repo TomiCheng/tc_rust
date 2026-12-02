@@ -1,6 +1,7 @@
 use std::io::{self, Read};
 
 use super::encode_tagged::length_octets;
+use crate::asn1_error::Asn1Error;
 use crate::{Asn1Length, Asn1Reader, DecodingContext};
 
 pub trait DecodeInner: Sized {
@@ -31,7 +32,7 @@ pub(crate) fn expect_tag<R: Read>(
 ) -> io::Result<()> {
     let header = reader.header();
     if !header.starts_with(tag) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected tag"));
+        return Err(Asn1Error::UnexpectedTag.into());
     }
     // DER 的長度一定是定長且最短形式（X.690 §10.1）
     if context.is_der() {

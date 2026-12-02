@@ -8,4 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+zeroize = ["dep:tc_zeroize"]
+chrono = ["dep:chrono"]
+
 [dependencies]
+chrono = { version = "0.4.38", default-features = false, optional = true }
+tc_zeroize = { version = "0.1.0", features = ["alloc"], optional = true }

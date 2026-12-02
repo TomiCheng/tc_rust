@@ -78,6 +78,11 @@ impl Display for Asn1Null {
     }
 }
 
+#[cfg(feature = "zeroize")]
+impl tc_zeroize::Zeroize for Asn1Null {
+    fn zeroize(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

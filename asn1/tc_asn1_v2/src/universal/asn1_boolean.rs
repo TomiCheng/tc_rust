@@ -101,6 +101,13 @@ impl Encode for Asn1Boolean {
     }
 }
 
+#[cfg(feature = "zeroize")]
+impl tc_zeroize::Zeroize for Asn1Boolean {
+    fn zeroize(&mut self) {
+        tc_zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

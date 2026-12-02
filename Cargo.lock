@@ -698,6 +698,10 @@ dependencies = [
 [[package]]
 name = "tc_asn1_v2"
 version = "0.3.0"
+dependencies = [
+ "chrono",
+ "tc_zeroize",
+]
 
 [[package]]
 name = "tc_asn1_x500"
