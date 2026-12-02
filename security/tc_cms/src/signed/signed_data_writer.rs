@@ -2,22 +2,24 @@ use std::io::{self, Write};
 
 use tc_algo::Algo;
 use tc_algo::digest::Digest;
-use tc_asn1::{Asn1Integer, Asn1Oid, Asn1SetOf};
+use tc_asn1::{Asn1Integer, Asn1Oid};
 use tc_asn1_cms::content::{CertificateChoices, ContentType};
-use tc_asn1_cms::signed::SignerIdentifier;
+use tc_asn1_cms::signed::{SignerIdentifier, SignerInfo};
+use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_x509::operator::{BlockResult, StreamCalculator};
 
 use crate::signed::CmsSignedDataGenerator;
 use crate::signed::default_signed_data_provider::{finish_signer_info, sign_digest};
 use crate::{CmsError, CmsStreamOutput};
-use tc_asn1_cms::stream::SignedDataMessageWriter;
+use tc_asn1_cms::io::{ContentInfoWriter, EncapsulatedContentInfoWriter};
 
 type Calculator = Box<dyn StreamCalculator<Box<dyn BlockResult>>>;
 
 // BC 的 CmsSignedDataStreamGenerator.Open 給的串流：寫進來的內容邊算摘要，封裝時以 BER 不定長度
 // 分段寫出，finish 時寫出簽署者並收尾。沒有呼叫 finish 就丟掉，輸出是不完整的
 pub struct SignedDataWriter<'a> {
-    output: SignedDataMessageWriter<'a, dyn CmsStreamOutput + 'a>,
+    output: ContentInfoWriter<'a, dyn CmsStreamOutput + 'a>,
+    encapsulate: bool,
     generator: &'a CmsSignedDataGenerator,
     digests: Vec<(Asn1Oid, Box<dyn Digest>)>,
     // 不帶 signed attributes 的簽署者直接簽內容，依簽署者的順序
@@ -55,10 +57,11 @@ impl<'a> SignedDataWriter<'a> {
                 }
                 unique
             });
-        let output = SignedDataMessageWriter::new(
-            output,
+        let mut output = ContentInfoWriter::new(output);
+        open_content(
+            &mut output,
             &Asn1Integer::from(version(generator)),
-            &Asn1SetOf::new(algorithms),
+            &algorithms,
             &generator.content_type,
             encapsulate,
         )
@@ -66,6 +69,7 @@ impl<'a> SignedDataWriter<'a> {
 
         Ok(Self {
             output,
+            encapsulate,
             generator,
             digests,
             direct,
@@ -101,9 +105,36 @@ impl<'a> SignedDataWriter<'a> {
             };
             signer_infos.push(info);
         }
-        self.output
-            .finish(&certificates, &signer_infos)
+        self.close(&certificates, &signer_infos)
             .map_err(CmsError::Io)
+    }
+
+    fn encap(
+        &mut self,
+    ) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, dyn CmsStreamOutput + 'a>> {
+        self.output.content_signed_data()?.encap_content_info()
+    }
+
+    fn close(
+        &mut self,
+        certificates: &[CertificateChoices],
+        signer_infos: &[SignerInfo],
+    ) -> io::Result<()> {
+        let encapsulate = self.encapsulate;
+        let encap = self.encap()?;
+        if encapsulate {
+            encap.content_octet()?.end()?;
+        }
+        encap.end()?;
+        let signed = self.output.content_signed_data()?;
+        for certificate in certificates {
+            signed.write_certificate(certificate)?;
+        }
+        for signer_info in signer_infos {
+            signed.write_signer_info(signer_info)?;
+        }
+        signed.end()?;
+        self.output.end()
     }
 }
 
@@ -115,12 +146,17 @@ impl Write for SignedDataWriter<'_> {
         for calculator in self.direct.iter_mut().flatten() {
             calculator.write_all(buf)?;
         }
-        self.output.write_all(buf)?;
+        if self.encapsulate {
+            self.encap()?.content_octet()?.write_all(buf)?;
+        }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.output.flush()
+        if self.encapsulate {
+            self.encap()?.content_octet()?.flush()?;
+        }
+        Ok(())
     }
 }
 
@@ -135,4 +171,27 @@ fn version(generator: &CmsSignedDataGenerator) -> u64 {
     } else {
         1
     }
+}
+
+// 摘要演算法與內容型別寫在內容之前；封裝時開啟 eContent 等內容寫入
+fn open_content(
+    output: &mut ContentInfoWriter<'_, dyn CmsStreamOutput + '_>,
+    version: &Asn1Integer,
+    algorithms: &[AlgorithmIdentifier],
+    content_type: &Asn1Oid,
+    encapsulate: bool,
+) -> io::Result<()> {
+    output.begin()?;
+    output.write_content_type(&ContentType::SIGNED_DATA.oid())?;
+    let signed = output.content_signed_data()?;
+    signed.begin()?;
+    signed.write_version(version)?;
+    signed.write_digest_algorithms(algorithms)?;
+    let encap = signed.encap_content_info()?;
+    encap.begin()?;
+    encap.write_content_type(content_type)?;
+    if encapsulate {
+        encap.content_octet()?;
+    }
+    Ok(())
 }
