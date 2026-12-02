@@ -4,7 +4,7 @@
 //! ContentInfo ::= SEQUENCE {                        -- begin
 //!     contentType ContentType,                      -- write_content_type
 //!     content [0] EXPLICIT ANY DEFINED BY contentType OPTIONAL }
-//!                                                   -- content_signed_data／content_octet／content，或不寫
+//!                                                   -- content_xxx／content_octet／content，或不寫
 //!                                                   -- end
 //! ```
 
@@ -13,7 +13,10 @@ use std::io;
 use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
 
-use super::SignedDataWriter;
+use super::{
+    AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter, DigestedDataWriter,
+    EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter, TimeStampedDataWriter,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -81,6 +84,41 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_signed_data(&mut self) -> io::Result<SignedDataWriter<'_, T>> {
         self.open_content("content_signed_data after write_content_type, once")?;
         Ok(SignedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_enveloped_data(&mut self) -> io::Result<EnvelopedDataWriter<'_, T>> {
+        self.open_content("content_enveloped_data after write_content_type, once")?;
+        Ok(EnvelopedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_digested_data(&mut self) -> io::Result<DigestedDataWriter<'_, T>> {
+        self.open_content("content_digested_data after write_content_type, once")?;
+        Ok(DigestedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_encrypted_data(&mut self) -> io::Result<EncryptedDataWriter<'_, T>> {
+        self.open_content("content_encrypted_data after write_content_type, once")?;
+        Ok(EncryptedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_authenticated_data(&mut self) -> io::Result<AuthenticatedDataWriter<'_, T>> {
+        self.open_content("content_authenticated_data after write_content_type, once")?;
+        Ok(AuthenticatedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_compressed_data(&mut self) -> io::Result<CompressedDataWriter<'_, T>> {
+        self.open_content("content_compressed_data after write_content_type, once")?;
+        Ok(CompressedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_auth_enveloped_data(&mut self) -> io::Result<AuthEnvelopedDataWriter<'_, T>> {
+        self.open_content("content_auth_enveloped_data after write_content_type, once")?;
+        Ok(AuthEnvelopedDataWriter::new(&mut *self.writer))
+    }
+
+    pub fn content_timestamped_data(&mut self) -> io::Result<TimeStampedDataWriter<'_, T>> {
+        self.open_content("content_timestamped_data after write_content_type, once")?;
+        Ok(TimeStampedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {

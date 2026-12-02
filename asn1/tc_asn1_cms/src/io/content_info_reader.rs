@@ -4,7 +4,7 @@
 //! ContentInfo ::= SEQUENCE {                        -- begin
 //!     contentType ContentType,                      -- content_type
 //!     content [0] EXPLICIT ANY DEFINED BY contentType OPTIONAL }
-//!                                                   -- has_content，再 content_signed_data／content_octet／content
+//!                                                   -- has_content，再 content_xxx／content_octet／content
 //!                                                   -- end
 //! ```
 
@@ -13,7 +13,11 @@ use std::io;
 use tc_asn1::io::Asn1OctetReader;
 use tc_asn1::{Asn1Error, Asn1Oid};
 
-use super::{Asn1PeekRead, SignedDataReader};
+use super::{
+    Asn1PeekRead, AuthEnvelopedDataReader, AuthenticatedDataReader, CompressedDataReader,
+    DigestedDataReader, EncryptedDataReader, EnvelopedDataReader, SignedDataReader,
+    TimeStampedDataReader,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -107,39 +111,61 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
     }
 
     pub fn content_signed_data(&mut self) -> io::Result<SignedDataReader<'_, T>> {
-        self.expect(
-            Step::HasContent,
-            Step::HasContent,
-            "content_signed_data after has_content gives true",
-        )?;
-        self.reader.read_header()?;
-        self.reader.read_len()?;
-        self.step = Step::InContent;
+        self.open_content("content_signed_data after has_content gives true")?;
         Ok(SignedDataReader::new(&mut *self.reader))
     }
 
+    pub fn content_enveloped_data(&mut self) -> io::Result<EnvelopedDataReader<'_, T>> {
+        self.open_content("content_enveloped_data after has_content gives true")?;
+        Ok(EnvelopedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_digested_data(&mut self) -> io::Result<DigestedDataReader<'_, T>> {
+        self.open_content("content_digested_data after has_content gives true")?;
+        Ok(DigestedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_encrypted_data(&mut self) -> io::Result<EncryptedDataReader<'_, T>> {
+        self.open_content("content_encrypted_data after has_content gives true")?;
+        Ok(EncryptedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_authenticated_data(&mut self) -> io::Result<AuthenticatedDataReader<'_, T>> {
+        self.open_content("content_authenticated_data after has_content gives true")?;
+        Ok(AuthenticatedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_compressed_data(&mut self) -> io::Result<CompressedDataReader<'_, T>> {
+        self.open_content("content_compressed_data after has_content gives true")?;
+        Ok(CompressedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_auth_enveloped_data(&mut self) -> io::Result<AuthEnvelopedDataReader<'_, T>> {
+        self.open_content("content_auth_enveloped_data after has_content gives true")?;
+        Ok(AuthEnvelopedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_timestamped_data(&mut self) -> io::Result<TimeStampedDataReader<'_, T>> {
+        self.open_content("content_timestamped_data after has_content gives true")?;
+        Ok(TimeStampedDataReader::new(&mut *self.reader))
+    }
+
     pub fn content(&mut self) -> io::Result<&mut T> {
-        self.expect(
-            Step::HasContent,
-            Step::HasContent,
-            "content after has_content gives true",
-        )?;
-        self.reader.read_header()?;
-        self.reader.read_len()?;
-        self.step = Step::InContent;
+        self.open_content("content after has_content gives true")?;
         Ok(&mut *self.reader)
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
-        self.expect(
-            Step::HasContent,
-            Step::HasContent,
-            "content_octet after has_content gives true",
-        )?;
+        self.open_content("content_octet after has_content gives true")?;
+        Asn1OctetReader::new(&mut *self.reader, &[0x24])
+    }
+
+    fn open_content(&mut self, message: &'static str) -> io::Result<()> {
+        self.expect(Step::HasContent, Step::HasContent, message)?;
         self.reader.read_header()?;
         self.reader.read_len()?;
         self.step = Step::InContent;
-        Asn1OctetReader::new(&mut *self.reader, &[0x24])
+        Ok(())
     }
 
     pub fn end(&mut self) -> io::Result<()> {

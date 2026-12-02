@@ -1,0 +1,80 @@
+use std::io;
+
+use tc_asn1::io::Asn1Read;
+use tc_asn1::{Asn1Any, Asn1Error, Decode, DecodeContent, DecodingContext};
+
+use super::Asn1PeekRead;
+
+pub(super) fn misuse(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+pub(super) fn invalid(error: Asn1Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+pub(super) fn peek_is<T: Asn1PeekRead>(reader: &mut T, tags: &[u8]) -> io::Result<bool> {
+    Ok(
+        matches!(reader.peek_header()?, Some(tag) if tag.as_bytes().len() == 1 && tags.contains(&tag.as_bytes()[0])),
+    )
+}
+
+// 讀下一個 header，必須是 tags 之一；不讀長度，值留給下一次 read_header 略過
+pub(super) fn read_tag<T: Asn1Read>(reader: &mut T, tags: &[u8]) -> io::Result<()> {
+    let read = reader
+        .read_header()?
+        .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+    if read.as_bytes().len() != 1 || !tags.contains(&read.as_bytes()[0]) {
+        return Err(invalid(Asn1Error::UnexpectedTag));
+    }
+    Ok(())
+}
+
+pub(super) fn enter<T: Asn1Read>(reader: &mut T, tag: u8) -> io::Result<()> {
+    read_tag(reader, &[tag])?;
+    reader.read_len()?;
+    Ok(())
+}
+
+// 只讀 header，值留給下一次 read_header 略過
+pub(super) fn skip_if<T: Asn1PeekRead>(reader: &mut T, tags: &[u8]) -> io::Result<()> {
+    if peek_is(reader, tags)? {
+        reader.read_header()?;
+    }
+    Ok(())
+}
+
+pub(super) fn read_required<V: Decode, T: Asn1Read>(reader: &mut T) -> io::Result<V> {
+    reader
+        .read_value::<V>()?
+        .ok_or_else(|| invalid(Asn1Error::MalformedValue))
+}
+
+pub(super) fn read_opt<V: Decode, T: Asn1PeekRead>(
+    reader: &mut T,
+    tags: &[u8],
+) -> io::Result<Option<V>> {
+    if !peek_is(reader, tags)? {
+        return Ok(None);
+    }
+    reader.read_value::<V>()
+}
+
+pub(super) fn read_implicit_opt<V: DecodeContent, T: Asn1PeekRead>(
+    reader: &mut T,
+    tag: u8,
+) -> io::Result<Option<V>> {
+    if !peek_is(reader, &[tag])? {
+        return Ok(None);
+    }
+    let any: Asn1Any = read_required(reader)?;
+    let mut context = DecodingContext::new(reader.options().clone());
+    V::decode_content(any.as_ref().value(), &mut context)
+        .map(Some)
+        .map_err(invalid)
+}
+
+pub(super) fn drain<T: Asn1Read>(reader: &mut T) -> io::Result<()> {
+    while reader.read_header()?.is_some() {}
+    Ok(())
+}

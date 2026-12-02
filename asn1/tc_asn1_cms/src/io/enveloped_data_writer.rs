@@ -4,42 +4,46 @@
 //! EnvelopedData ::= SEQUENCE {                      -- begin
 //!     version CMSVersion,                           -- write_version
 //!     originatorInfo [0] IMPLICIT OriginatorInfo OPTIONAL,
-//!                                                   -- （未實作）
-//!     recipientInfos RecipientInfos,                -- （未實作）
-//!     encryptedContentInfo EncryptedContentInfo,    -- （未實作）
+//!                                                   -- write_originator_info，或不寫
+//!     recipientInfos RecipientInfos,                -- write_recipient_info，至少一次
+//!     encryptedContentInfo EncryptedContentInfo,    -- encrypted_content_info
 //!     unprotectedAttrs [1] IMPLICIT UnprotectedAttributes OPTIONAL }
-//!                                                   -- （未實作）
+//!                                                   -- write_unprotected_attrs，或不寫
 //!                                                   -- end
 //! RecipientInfos ::= SET SIZE (1..MAX) OF RecipientInfo
 //! UnprotectedAttributes ::= SET SIZE (1..MAX) OF Attribute
 //! ```
 
-use std::io::{self, Write};
+use std::io;
 
-use tc_asn1::io::{Asn1Length, Asn1Write, Asn1Writer};
-use tc_asn1::{Asn1Integer, EncodingOptions};
+use tc_asn1::io::{Asn1Length, Asn1Write};
+use tc_asn1::{Asn1Integer, Asn1SetOf, Implicit};
+use tc_asn1_x500::Attribute;
+
+use super::EncryptedContentInfoWriter;
+use super::field::misuse;
+use crate::content::OriginatorInfo;
+use crate::recipient::RecipientInfo;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Start,
     Begun,
     Version,
+    OriginatorInfo,
+    RecipientInfos,
+    EncryptedContentInfo,
+    UnprotectedAttrs,
     Ended,
 }
 
-pub struct EnvelopedDataWriter<T: Asn1Write> {
-    writer: T,
+pub struct EnvelopedDataWriter<'a, T: Asn1Write> {
+    writer: &'a mut T,
     step: Step,
 }
 
-impl<W: Write> EnvelopedDataWriter<Asn1Writer<W>> {
-    pub fn from_write(inner: W, options: EncodingOptions) -> Self {
-        Self::new(Asn1Writer::new(inner, options))
-    }
-}
-
-impl<T: Asn1Write> EnvelopedDataWriter<T> {
-    pub fn new(writer: T) -> Self {
+impl<'a, T: Asn1Write> EnvelopedDataWriter<'a, T> {
+    pub fn new(writer: &'a mut T) -> Self {
         Self {
             writer,
             step: Step::Start,
@@ -61,24 +65,69 @@ impl<T: Asn1Write> EnvelopedDataWriter<T> {
         Ok(())
     }
 
-    pub fn end(&mut self) -> io::Result<()> {
+    pub fn write_originator_info(&mut self, originator_info: &OriginatorInfo) -> io::Result<()> {
         self.expect(
             Step::Version,
             Step::Version,
-            "end after every required field",
+            "write_originator_info right after write_version",
+        )?;
+        self.writer
+            .write_value(&Implicit::new(&[0xA0], originator_info))?;
+        self.step = Step::OriginatorInfo;
+        Ok(())
+    }
+
+    pub fn write_recipient_info(&mut self, recipient_info: &RecipientInfo) -> io::Result<()> {
+        self.expect(
+            Step::Version,
+            Step::RecipientInfos,
+            "write_recipient_info after write_version, before encrypted_content_info",
+        )?;
+        if self.step != Step::RecipientInfos {
+            self.writer.write_header(&[0x31])?;
+            self.writer.write_len(Asn1Length::Indefinite)?;
+            self.step = Step::RecipientInfos;
+        }
+        self.writer.write_value(recipient_info)
+    }
+
+    pub fn encrypted_content_info(&mut self) -> io::Result<EncryptedContentInfoWriter<'_, T>> {
+        self.expect(
+            Step::RecipientInfos,
+            Step::RecipientInfos,
+            "encrypted_content_info after write_recipient_info, once",
+        )?;
+        self.writer.write_foot()?;
+        self.step = Step::EncryptedContentInfo;
+        Ok(EncryptedContentInfoWriter::new(&mut *self.writer))
+    }
+
+    pub fn write_unprotected_attrs(&mut self, attrs: &[Attribute]) -> io::Result<()> {
+        self.expect(
+            Step::EncryptedContentInfo,
+            Step::EncryptedContentInfo,
+            "write_unprotected_attrs after encrypted_content_info, once",
+        )?;
+        let attrs = Asn1SetOf::new(attrs.to_vec());
+        self.writer.write_value(&Implicit::new(&[0xA1], &attrs))?;
+        self.step = Step::UnprotectedAttrs;
+        Ok(())
+    }
+
+    pub fn end(&mut self) -> io::Result<()> {
+        self.expect(
+            Step::EncryptedContentInfo,
+            Step::UnprotectedAttrs,
+            "end after encrypted_content_info, once",
         )?;
         self.writer.write_foot()?;
         self.step = Step::Ended;
         Ok(())
     }
 
-    pub fn into_inner(self) -> T {
-        self.writer
-    }
-
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {
         if self.step < from || self.step > to {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+            return Err(misuse(message));
         }
         Ok(())
     }
