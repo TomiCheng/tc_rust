@@ -43,6 +43,30 @@ impl<R: Read> Asn1Reader<R> {
         self.length
     }
 
+    pub fn value(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.header.first().is_some_and(|first| first & 0x20 == 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "value only after read gives Primitive",
+            ));
+        }
+        let max = buf.len().min(usize::try_from(self.pending).unwrap_or(usize::MAX));
+        if max == 0 {
+            return Ok(0);
+        }
+        let count = loop {
+            match self.inner.read(&mut buf[..max]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(count) => break count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        };
+        self.pending -= count as u64;
+        self.position += count as u64;
+        Ok(count)
+    }
+
     pub fn read(&mut self) -> io::Result<Option<Kind>> {
         let result = self.read_node();
         if result.is_err() {
@@ -220,6 +244,27 @@ mod tests {
         }
         assert_eq!(headers, [vec![0x30, 0x80], vec![0x02, 0x01], vec![]]);
         assert!(reader.header().is_empty());
+    }
+
+    #[test]
+    fn value_reads_the_primitive_contents_in_pieces_and_refuses_after_begin() {
+        let input = [0x30, 0x05, 0x04, 0x03, 0x0A, 0x0B, 0x0C];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        let mut buf = [0u8; 2];
+
+        assert_eq!(reader.read().unwrap(), Some(Kind::Begin));
+        let error = reader.value(&mut buf).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+        assert_eq!(reader.read().unwrap(), Some(Kind::Primitive));
+        assert_eq!(reader.value(&mut buf).unwrap(), 2);
+        assert_eq!(buf, [0x0A, 0x0B]);
+        assert_eq!(reader.value(&mut buf).unwrap(), 1);
+        assert_eq!(buf[0], 0x0C);
+        assert_eq!(reader.value(&mut buf).unwrap(), 0);
+
+        assert_eq!(reader.read().unwrap(), Some(Kind::End));
+        assert_eq!(reader.read().unwrap(), None);
     }
 
     #[test]
