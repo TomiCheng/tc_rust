@@ -83,6 +83,18 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
         Ok(SignedDataReader::new(&mut *self.reader))
     }
 
+    pub fn content(&mut self) -> io::Result<&mut T> {
+        self.expect(
+            Step::HasContent,
+            Step::HasContent,
+            "content after has_content gives true",
+        )?;
+        self.reader.read_header()?;
+        self.reader.read_len()?;
+        self.step = Step::InContent;
+        Ok(&mut *self.reader)
+    }
+
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
         self.expect(
             Step::HasContent,
