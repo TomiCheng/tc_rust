@@ -1,7 +1,7 @@
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 
-use crate::{Asn1Writer, EncodeContent, EncodeTagged, EncodingOptions};
+use crate::{Asn1Writer, Encode, EncodeContent, EncodeTagged, EncodingOptions};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Asn1Null;
@@ -26,8 +26,31 @@ impl EncodeContent for Asn1Null {
 
 impl EncodeTagged for Asn1Null {}
 
+impl Encode for Asn1Null {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
+        self.encoded_len_tagged(Self::TAG, rules)
+    }
+
+    fn encode<W: Write>(&self, rules: &EncodingOptions, out: &mut Asn1Writer<W>) -> io::Result<()> {
+        self.encode_tagged(Self::TAG, rules, out)
+    }
+}
+
 impl Display for Asn1Null {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str("NULL")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn null_encodes_as_its_own_tag_and_an_empty_value() {
+        let out = Asn1Null.encode_to_vec(&EncodingOptions::DER).unwrap();
+        assert_eq!(out, [0x05, 0x00]);
+        assert_eq!(Asn1Null.encoded_len(&EncodingOptions::DER), 2);
+        assert_eq!(Asn1Null.to_string(), "NULL");
     }
 }
