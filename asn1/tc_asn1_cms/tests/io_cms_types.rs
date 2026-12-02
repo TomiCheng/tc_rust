@@ -77,7 +77,7 @@ fn write_encap(
     if let Some(content) = info.content() {
         let mut octets = encap.content_octet()?;
         octets.write_all(content.as_ref().value())?;
-        octets.finish()?;
+        octets.end()?;
     }
     encap.end()
 }
@@ -104,7 +104,7 @@ fn write_encrypted(
     if let Some(content) = info.encrypted_content() {
         let mut octets = encrypted.content_octet()?;
         octets.write_all(content.as_bytes())?;
-        octets.finish()?;
+        octets.end()?;
     }
     encrypted.end()
 }
@@ -612,7 +612,7 @@ fn write_time_stamped(
     if let Some(content) = value.content() {
         let mut octets = stamped.content_octet()?;
         octets.write_all(content.as_bytes())?;
-        octets.finish()?;
+        octets.end()?;
     }
     stamped.write_temporal_evidence(value.temporal_evidence())?;
     stamped.end()

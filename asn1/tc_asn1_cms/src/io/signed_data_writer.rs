@@ -67,7 +67,7 @@ enum Step {
 /// encap.write_content_type(&ContentType::DATA.oid())?;
 /// let mut content = encap.content_octet()?;
 /// content.write_all(b"hello")?;
-/// content.finish()?;
+/// content.end()?;
 /// encap.end()?;
 ///
 /// // 這裡依序 write_certificate、write_crl、write_signer_info

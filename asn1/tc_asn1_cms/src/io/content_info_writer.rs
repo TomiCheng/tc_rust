@@ -15,8 +15,9 @@ use tc_asn1::io::{Asn1Length, Asn1Write};
 
 use super::field::failed;
 use super::{
-    Asn1OctetWriter, AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter, DigestedDataWriter,
-    EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter, TimeStampedDataWriter,
+    Asn1OctetWriter, AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter,
+    DigestedDataWriter, EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter,
+    TimeStampedDataWriter,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,7 +182,11 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     ) -> io::Result<&mut AuthenticatedDataWriter<'a, T>> {
         self.child(
             "content_authenticated_data after write_content_type",
-            |writer| Ok(Content::AuthenticatedData(AuthenticatedDataWriter::new(writer))),
+            |writer| {
+                Ok(Content::AuthenticatedData(AuthenticatedDataWriter::new(
+                    writer,
+                )))
+            },
             |child| match child {
                 Content::AuthenticatedData(child) => Some(child),
                 _ => None,
@@ -205,7 +210,11 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     ) -> io::Result<&mut AuthEnvelopedDataWriter<'a, T>> {
         self.child(
             "content_auth_enveloped_data after write_content_type",
-            |writer| Ok(Content::AuthEnvelopedData(AuthEnvelopedDataWriter::new(writer))),
+            |writer| {
+                Ok(Content::AuthEnvelopedData(AuthEnvelopedDataWriter::new(
+                    writer,
+                )))
+            },
             |child| match child {
                 Content::AuthEnvelopedData(child) => Some(child),
                 _ => None,

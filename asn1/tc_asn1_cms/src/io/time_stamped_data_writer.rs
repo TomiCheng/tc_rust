@@ -12,7 +12,9 @@
 
 use std::io;
 
-use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
+use tc_asn1::io::{Asn1Length, Asn1Write};
+
+use super::Asn1OctetWriter;
 use tc_asn1::{Asn1Ia5String, Asn1Integer};
 
 use super::field::{failed, misuse};

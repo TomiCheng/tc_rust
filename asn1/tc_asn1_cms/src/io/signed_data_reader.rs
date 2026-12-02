@@ -76,7 +76,7 @@ const SETS: [(u8, Step, Step); 3] = [
 /// # encap.write_content_type(&ContentType::DATA.oid())?;
 /// # let mut content = encap.content_octet()?;
 /// # content.write_all(b"hello")?;
-/// # content.finish()?;
+/// # content.end()?;
 /// # encap.end()?;
 /// # signed.end()?;
 /// # info.end()?;
