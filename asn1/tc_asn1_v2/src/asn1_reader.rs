@@ -35,6 +35,16 @@ impl<R: Read> Asn1Reader<R> {
         &self.header
     }
 
+    pub fn kind(&self) -> Option<Kind> {
+        self.header.first().map(|&first| {
+            if first & 0x20 != 0 {
+                Kind::Begin
+            } else {
+                Kind::Primitive
+            }
+        })
+    }
+
     pub fn class(&self) -> Option<Asn1Class> {
         self.header.first().map(|&first| Asn1Class::of(first))
     }
@@ -252,11 +262,14 @@ mod tests {
         let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
         let mut buf = [0u8; 2];
 
+        assert_eq!(reader.kind(), None);
         assert_eq!(reader.read().unwrap(), Some(Kind::Begin));
+        assert_eq!(reader.kind(), Some(Kind::Begin));
         let error = reader.value(&mut buf).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 
         assert_eq!(reader.read().unwrap(), Some(Kind::Primitive));
+        assert_eq!(reader.kind(), Some(Kind::Primitive));
         assert_eq!(reader.value(&mut buf).unwrap(), 2);
         assert_eq!(buf, [0x0A, 0x0B]);
         assert_eq!(reader.value(&mut buf).unwrap(), 1);
@@ -264,6 +277,7 @@ mod tests {
         assert_eq!(reader.value(&mut buf).unwrap(), 0);
 
         assert_eq!(reader.read().unwrap(), Some(Kind::End));
+        assert_eq!(reader.kind(), None);
         assert_eq!(reader.read().unwrap(), None);
     }
 
