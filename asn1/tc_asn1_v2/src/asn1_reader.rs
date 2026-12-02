@@ -8,6 +8,7 @@ const MAX_TAG_LEN: usize = 6;
 struct Level {
     end: Option<u64>,
     limit: u64,
+    children: usize,
 }
 
 pub struct Asn1Reader<R: Read> {
@@ -166,6 +167,13 @@ impl<R: Read> Asn1Reader<R> {
             }
         }
 
+        if let Some(level) = self.levels.last_mut() {
+            level.children += 1;
+            if level.children > self.options.max_children() {
+                return Err(invalid("too many children"));
+            }
+        }
+
         self.length = Some(len.map_or(Asn1Length::Indefinite, Asn1Length::Definite));
         if self.header[0] & 0x20 != 0 {
             if self.levels.len() >= self.options.depth() as usize {
@@ -173,7 +181,11 @@ impl<R: Read> Asn1Reader<R> {
             }
             let end = len.map(|len| self.position + len);
             let limit = end.unwrap_or(self.position.saturating_add(max));
-            self.levels.push(Level { end, limit });
+            self.levels.push(Level {
+                end,
+                limit,
+                children: 0,
+            });
             Ok(Some(Kind::Begin))
         } else {
             self.pending = len.ok_or_else(|| invalid("primitive value with indefinite length"))?;
@@ -356,6 +368,26 @@ mod tests {
         while reader.read().unwrap().is_some() {}
 
         let mut reader = Asn1Reader::new(&over[..], options);
+        let error = loop {
+            match reader.read() {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("read past the limit"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_constructed_value_with_more_children_than_the_limit_is_rejected() {
+        let options = DecodingOptions::new(32, 1024, 2);
+        let two = [0x30, 0x04, 0x05, 0x00, 0x05, 0x00];
+        let three = [0x30, 0x80, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00];
+
+        let mut reader = Asn1Reader::new(&two[..], options.clone());
+        while reader.read().unwrap().is_some() {}
+
+        let mut reader = Asn1Reader::new(&three[..], options);
         let error = loop {
             match reader.read() {
                 Ok(Some(_)) => {}
