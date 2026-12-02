@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 
-use crate::{DecodingOptions, Kind};
+use crate::{Asn1Class, DecodingOptions, Kind};
 
 const MAX_TAG_LEN: usize = 6;
 
@@ -29,7 +29,24 @@ impl<R: Read> Asn1Reader<R> {
         self.inner
     }
 
+    pub fn header(&self) -> &[u8] {
+        &self.header
+    }
+
+    pub fn class(&self) -> Option<Asn1Class> {
+        self.header.first().map(|&first| Asn1Class::of(first))
+    }
+
     pub fn read(&mut self) -> io::Result<Option<Kind>> {
+        let result = self.read_node();
+        if result.is_err() {
+            self.header.clear();
+        }
+        result
+    }
+
+    fn read_node(&mut self) -> io::Result<Option<Kind>> {
+        self.header.clear();
         self.skip_pending()?;
         if let Some(&Some(end)) = self.levels.last() {
             if self.position == end {
@@ -37,7 +54,6 @@ impl<R: Read> Asn1Reader<R> {
                 return Ok(Some(Kind::End));
             }
         }
-        self.header.clear();
         let first = if self.levels.is_empty() {
             match self.read_first()? {
                 Some(first) => first,
@@ -53,6 +69,7 @@ impl<R: Read> Asn1Reader<R> {
             if self.levels.last() != Some(&None) {
                 return Err(invalid("end-of-contents outside an indefinite length"));
             }
+            self.header.clear();
             self.levels.pop();
             return Ok(Some(Kind::End));
         }
@@ -182,5 +199,25 @@ mod tests {
             kinds(&indefinite).unwrap(),
             [Begin, Primitive, Begin, Primitive, End, End]
         );
+    }
+
+    #[test]
+    fn header_is_the_tag_and_length_just_read_and_empty_after_end() {
+        let input = [0x30, 0x80, 0x02, 0x01, 0x01, 0x00, 0x00];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        let mut headers = Vec::new();
+        while reader.read().unwrap().is_some() {
+            headers.push(reader.header().to_vec());
+        }
+        assert_eq!(headers, [vec![0x30, 0x80], vec![0x02, 0x01], vec![]]);
+        assert!(reader.header().is_empty());
+    }
+
+    #[test]
+    fn header_is_empty_after_an_error() {
+        let input = [0x30, 0x82, 0x01];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        assert!(reader.read().is_err());
+        assert!(reader.header().is_empty());
     }
 }
