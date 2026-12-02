@@ -63,6 +63,14 @@ impl<'a, T: Asn1Write> AuthenticatedDataWriter<'a, T> {
         }
     }
 
+    pub(crate) fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    pub(crate) fn into_writer(self) -> &'a mut T {
+        self.writer
+    }
+
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;

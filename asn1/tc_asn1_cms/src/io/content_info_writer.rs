@@ -51,23 +51,66 @@ enum Step {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub struct ContentInfoWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    writer: Option<&'a mut T>,
     step: Step,
+    child: Option<Content<'a, T>>,
+}
+
+// 開啟後 &mut T 移到子 writer，子 writer end 之後才在 end 收回
+enum Content<'a, T: Asn1Write> {
+    SignedData(SignedDataWriter<'a, T>),
+    EnvelopedData(EnvelopedDataWriter<'a, T>),
+    DigestedData(DigestedDataWriter<'a, T>),
+    EncryptedData(EncryptedDataWriter<'a, T>),
+    AuthenticatedData(AuthenticatedDataWriter<'a, T>),
+    CompressedData(CompressedDataWriter<'a, T>),
+    AuthEnvelopedData(AuthEnvelopedDataWriter<'a, T>),
+    TimeStampedData(TimeStampedDataWriter<'a, T>),
+}
+
+impl<'a, T: Asn1Write> Content<'a, T> {
+    fn is_ended(&self) -> bool {
+        match self {
+            Self::SignedData(child) => child.is_ended(),
+            Self::EnvelopedData(child) => child.is_ended(),
+            Self::DigestedData(child) => child.is_ended(),
+            Self::EncryptedData(child) => child.is_ended(),
+            Self::AuthenticatedData(child) => child.is_ended(),
+            Self::CompressedData(child) => child.is_ended(),
+            Self::AuthEnvelopedData(child) => child.is_ended(),
+            Self::TimeStampedData(child) => child.is_ended(),
+        }
+    }
+
+    fn into_writer(self) -> &'a mut T {
+        match self {
+            Self::SignedData(child) => child.into_writer(),
+            Self::EnvelopedData(child) => child.into_writer(),
+            Self::DigestedData(child) => child.into_writer(),
+            Self::EncryptedData(child) => child.into_writer(),
+            Self::AuthenticatedData(child) => child.into_writer(),
+            Self::CompressedData(child) => child.into_writer(),
+            Self::AuthEnvelopedData(child) => child.into_writer(),
+            Self::TimeStampedData(child) => child.into_writer(),
+        }
+    }
 }
 
 impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            writer: Some(writer),
             step: Step::Start,
+            child: None,
         }
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            let writer = this.writer()?;
+            writer.write_header(&[0x30])?;
+            writer.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -76,7 +119,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn write_content_type(&mut self, content_type: &Asn1Oid) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, "write_content_type right after begin")?;
-            this.writer.write_value(content_type)?;
+            this.writer()?.write_value(content_type)?;
             this.step = Step::ContentType;
             Ok(())
         })
@@ -84,66 +127,107 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
 
     pub fn content(&mut self) -> io::Result<&mut T> {
         self.guard(|this| this.open_content("content after write_content_type, once"))?;
-        Ok(&mut *self.writer)
+        self.writer()
     }
 
-    pub fn content_signed_data(&mut self) -> io::Result<SignedDataWriter<'_, T>> {
-        self.guard(|this| this.open_content("content_signed_data after write_content_type, once"))?;
-        Ok(SignedDataWriter::new(&mut *self.writer))
+    pub fn content_signed_data(&mut self) -> io::Result<&mut SignedDataWriter<'a, T>> {
+        self.child(
+            "content_signed_data after write_content_type",
+            |writer| Content::SignedData(SignedDataWriter::new(writer)),
+            |child| match child {
+                Content::SignedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_enveloped_data(&mut self) -> io::Result<EnvelopedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_enveloped_data after write_content_type, once")
-        })?;
-        Ok(EnvelopedDataWriter::new(&mut *self.writer))
+    pub fn content_enveloped_data(&mut self) -> io::Result<&mut EnvelopedDataWriter<'a, T>> {
+        self.child(
+            "content_enveloped_data after write_content_type",
+            |writer| Content::EnvelopedData(EnvelopedDataWriter::new(writer)),
+            |child| match child {
+                Content::EnvelopedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_digested_data(&mut self) -> io::Result<DigestedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_digested_data after write_content_type, once")
-        })?;
-        Ok(DigestedDataWriter::new(&mut *self.writer))
+    pub fn content_digested_data(&mut self) -> io::Result<&mut DigestedDataWriter<'a, T>> {
+        self.child(
+            "content_digested_data after write_content_type",
+            |writer| Content::DigestedData(DigestedDataWriter::new(writer)),
+            |child| match child {
+                Content::DigestedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_encrypted_data(&mut self) -> io::Result<EncryptedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_encrypted_data after write_content_type, once")
-        })?;
-        Ok(EncryptedDataWriter::new(&mut *self.writer))
+    pub fn content_encrypted_data(&mut self) -> io::Result<&mut EncryptedDataWriter<'a, T>> {
+        self.child(
+            "content_encrypted_data after write_content_type",
+            |writer| Content::EncryptedData(EncryptedDataWriter::new(writer)),
+            |child| match child {
+                Content::EncryptedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_authenticated_data(&mut self) -> io::Result<AuthenticatedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_authenticated_data after write_content_type, once")
-        })?;
-        Ok(AuthenticatedDataWriter::new(&mut *self.writer))
+    pub fn content_authenticated_data(
+        &mut self,
+    ) -> io::Result<&mut AuthenticatedDataWriter<'a, T>> {
+        self.child(
+            "content_authenticated_data after write_content_type",
+            |writer| Content::AuthenticatedData(AuthenticatedDataWriter::new(writer)),
+            |child| match child {
+                Content::AuthenticatedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_compressed_data(&mut self) -> io::Result<CompressedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_compressed_data after write_content_type, once")
-        })?;
-        Ok(CompressedDataWriter::new(&mut *self.writer))
+    pub fn content_compressed_data(&mut self) -> io::Result<&mut CompressedDataWriter<'a, T>> {
+        self.child(
+            "content_compressed_data after write_content_type",
+            |writer| Content::CompressedData(CompressedDataWriter::new(writer)),
+            |child| match child {
+                Content::CompressedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_auth_enveloped_data(&mut self) -> io::Result<AuthEnvelopedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_auth_enveloped_data after write_content_type, once")
-        })?;
-        Ok(AuthEnvelopedDataWriter::new(&mut *self.writer))
+    pub fn content_auth_enveloped_data(
+        &mut self,
+    ) -> io::Result<&mut AuthEnvelopedDataWriter<'a, T>> {
+        self.child(
+            "content_auth_enveloped_data after write_content_type",
+            |writer| Content::AuthEnvelopedData(AuthEnvelopedDataWriter::new(writer)),
+            |child| match child {
+                Content::AuthEnvelopedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_timestamped_data(&mut self) -> io::Result<TimeStampedDataWriter<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_timestamped_data after write_content_type, once")
-        })?;
-        Ok(TimeStampedDataWriter::new(&mut *self.writer))
+    pub fn content_timestamped_data(&mut self) -> io::Result<&mut TimeStampedDataWriter<'a, T>> {
+        self.child(
+            "content_timestamped_data after write_content_type",
+            |writer| Content::TimeStampedData(TimeStampedDataWriter::new(writer)),
+            |child| match child {
+                Content::TimeStampedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
         self.guard(|this| this.open_content("content_octet after write_content_type, once"))?;
-        match Asn1OctetWriter::with_writer(&mut *self.writer) {
+        let Some(writer) = self.writer.as_deref_mut() else {
+            return Err(misuse("content_octet after write_content_type, once"));
+        };
+        match Asn1OctetWriter::with_writer(writer) {
             Ok(octets) => Ok(octets),
             Err(error) => {
                 self.step = Step::Failed;
@@ -157,21 +241,61 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
             if this.step != Step::ContentType && this.step != Step::InContent {
                 return Err(misuse("end after write_content_type, once"));
             }
-            if this.step == Step::InContent {
-                this.writer.write_foot()?;
+            if let Some(child) = this.child.take() {
+                if !child.is_ended() {
+                    this.child = Some(child);
+                    return Err(misuse("end after the content writer ends"));
+                }
+                this.writer = Some(child.into_writer());
             }
-            this.writer.write_foot()?;
+            let in_content = this.step == Step::InContent;
+            let writer = this.writer()?;
+            if in_content {
+                writer.write_foot()?;
+            }
+            writer.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
     }
 
+    // 第一次呼叫開啟子 writer，之後再呼叫借回同一個；種類不同就拒絕
+    fn child<W>(
+        &mut self,
+        message: &'static str,
+        open: fn(&'a mut T) -> Content<'a, T>,
+        get: for<'c> fn(&'c mut Content<'a, T>) -> Option<&'c mut W>,
+    ) -> io::Result<&mut W> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        if self.step == Step::ContentType {
+            self.guard(|this| this.open_content(message))?;
+            let Some(writer) = self.writer.take() else {
+                return Err(misuse(message));
+            };
+            self.child = Some(open(writer));
+        }
+        match self.child.as_mut().and_then(get) {
+            Some(child) => Ok(child),
+            None => Err(misuse(message)),
+        }
+    }
+
     fn open_content(&mut self, message: &'static str) -> io::Result<()> {
         self.expect(Step::ContentType, message)?;
-        self.writer.write_header(&[0xA0])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
+        let writer = self.writer()?;
+        writer.write_header(&[0xA0])?;
+        writer.write_len(Asn1Length::Indefinite)?;
         self.step = Step::InContent;
         Ok(())
+    }
+
+    fn writer(&mut self) -> io::Result<&mut T> {
+        match self.writer.as_deref_mut() {
+            Some(writer) => Ok(writer),
+            None => Err(misuse("the content writer holds the output until it ends")),
+        }
     }
 
     // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算

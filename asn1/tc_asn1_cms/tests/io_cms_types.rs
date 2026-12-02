@@ -190,7 +190,7 @@ fn assert_round_trip<V: Decode + Encode + PartialEq + Debug>(
 // EnvelopedData
 
 fn write_enveloped(info: &mut ContentInfoWriter<'_, Out>, value: &EnvelopedData) -> io::Result<()> {
-    let mut enveloped = info.content_enveloped_data()?;
+    let enveloped = info.content_enveloped_data()?;
     enveloped.begin()?;
     enveloped.write_version(&value.version())?;
     if let Some(originator) = value.originator_info() {
@@ -264,7 +264,7 @@ fn enveloped_data_without_recipients_is_refused_by_the_writer() -> Result<()> {
     let mut info = ContentInfoWriter::new(&mut cursor);
     info.begin()?;
     info.write_content_type(&ContentType::ENVELOPED_DATA.oid())?;
-    let mut enveloped = info.content_enveloped_data()?;
+    let enveloped = info.content_enveloped_data()?;
     enveloped.begin()?;
     enveloped.write_version(&0.into())?;
     let error = enveloped.encrypted_content_info().err().unwrap();
@@ -278,7 +278,7 @@ fn write_auth_enveloped(
     info: &mut ContentInfoWriter<'_, Out>,
     value: &AuthEnvelopedData,
 ) -> io::Result<()> {
-    let mut enveloped = info.content_auth_enveloped_data()?;
+    let enveloped = info.content_auth_enveloped_data()?;
     enveloped.begin()?;
     enveloped.write_version(&value.version())?;
     if let Some(originator) = value.originator_info() {
@@ -369,7 +369,7 @@ fn write_authenticated(
     info: &mut ContentInfoWriter<'_, Out>,
     value: &AuthenticatedData,
 ) -> io::Result<()> {
-    let mut authenticated = info.content_authenticated_data()?;
+    let authenticated = info.content_authenticated_data()?;
     authenticated.begin()?;
     authenticated.write_version(&value.version())?;
     if let Some(originator) = value.originator_info() {
@@ -472,7 +472,7 @@ fn write_compressed(
     info: &mut ContentInfoWriter<'_, Out>,
     value: &CompressedData,
 ) -> io::Result<()> {
-    let mut compressed = info.content_compressed_data()?;
+    let compressed = info.content_compressed_data()?;
     compressed.begin()?;
     compressed.write_version(&value.version())?;
     compressed.write_compression_algorithm(value.compression_algorithm())?;
@@ -504,7 +504,7 @@ fn compressed_data_round_trips_through_the_stream() -> Result<()> {
 // DigestedData
 
 fn write_digested(info: &mut ContentInfoWriter<'_, Out>, value: &DigestedData) -> io::Result<()> {
-    let mut digested = info.content_digested_data()?;
+    let digested = info.content_digested_data()?;
     digested.begin()?;
     digested.write_version(&value.version())?;
     digested.write_digest_algorithm(value.digest_algorithm())?;
@@ -545,7 +545,7 @@ fn write_encrypted_data(
     info: &mut ContentInfoWriter<'_, Out>,
     value: &EncryptedData,
 ) -> io::Result<()> {
-    let mut encrypted = info.content_encrypted_data()?;
+    let encrypted = info.content_encrypted_data()?;
     encrypted.begin()?;
     encrypted.write_version(&value.version())?;
     write_encrypted(
@@ -600,7 +600,7 @@ fn write_time_stamped(
     info: &mut ContentInfoWriter<'_, Out>,
     value: &TimeStampedData,
 ) -> io::Result<()> {
-    let mut stamped = info.content_timestamped_data()?;
+    let stamped = info.content_timestamped_data()?;
     stamped.begin()?;
     stamped.write_version(&value.version())?;
     if let Some(uri) = value.data_uri() {
