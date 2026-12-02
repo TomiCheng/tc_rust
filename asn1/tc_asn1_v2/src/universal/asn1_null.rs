@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 
 use crate::{
     Asn1Reader, Asn1Writer, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions,
+    EncodeContent, EncodeTagged, EncodingOptions, Tagged,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -51,6 +51,10 @@ impl DecodeInner for Asn1Null {
 }
 
 impl Decode for Asn1Null {}
+
+impl Tagged for Asn1Null {
+    const TAG: &'static [u8] = Self::TAG;
+}
 
 impl EncodeTagged for Asn1Null {}
 

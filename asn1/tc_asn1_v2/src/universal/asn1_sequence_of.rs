@@ -6,7 +6,7 @@ use crate::traits::encode_tagged::{
 };
 use crate::{
     Asn1Length, Asn1Reader, Asn1Writer, Decode, DecodeContent, DecodeInner, DecodingContext,
-    Encode, EncodeContent, EncodeTagged, EncodingOptions, Kind,
+    Encode, EncodeContent, EncodeTagged, EncodingOptions, Kind, Tagged,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -102,6 +102,10 @@ impl<T: Encode> EncodeContent for Asn1SequenceOf<T> {
             sum.saturating_add(element.encoded_len(rules))
         })
     }
+}
+
+impl<T> Tagged for Asn1SequenceOf<T> {
+    const TAG: &'static [u8] = Self::TAG;
 }
 
 impl<T: Encode> EncodeTagged for Asn1SequenceOf<T> {

@@ -22,4 +22,4 @@ pub use decoding_options::DecodingOptions;
 pub use encoding_options::EncodingOptions;
 pub use encoding_type::{EncodingType, LengthForm};
 pub use kind::Kind;
-pub use traits::{Decode, DecodeContent, DecodeInner, Encode, EncodeContent, EncodeTagged};
+pub use traits::{Decode, DecodeContent, DecodeInner, Encode, EncodeContent, EncodeTagged, Tagged};

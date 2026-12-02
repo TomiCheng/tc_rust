@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use super::integer_octets::{malformed, minimal_signed, validate_integer_octets};
 use crate::{
     Asn1Reader, Asn1Writer, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions,
+    EncodeContent, EncodeTagged, EncodingOptions, Tagged,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -248,6 +248,10 @@ impl DecodeInner for Asn1Integer {
 }
 
 impl Decode for Asn1Integer {}
+
+impl Tagged for Asn1Integer {
+    const TAG: &'static [u8] = Self::TAG;
+}
 
 impl EncodeTagged for Asn1Integer {}
 
