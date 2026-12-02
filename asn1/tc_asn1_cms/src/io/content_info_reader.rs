@@ -1,67 +1,102 @@
-use std::io::{self, Read};
+use std::io;
 
-use tc_asn1::io::{Asn1Read, Asn1Reader};
-use tc_asn1::{Asn1Error, Asn1Oid, DecodingOptions};
+use tc_asn1::{Asn1Error, Asn1Oid};
 
-pub struct ContentInfoReader<T: Asn1Read> {
-    reader: T,
-    content_type: Option<Asn1Oid>,
-    has_content: Option<bool>,
+use super::{Asn1PeekRead, SignedDataReader};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    Start,
+    Begun,
+    ContentType,
+    NoContent,
+    HasContent,
+    InContent,
+    Ended,
 }
 
-impl<R: Read> ContentInfoReader<Asn1Reader<R>> {
-    pub fn from_read(inner: R, options: DecodingOptions) -> Self {
-        Self::new(Asn1Reader::new(inner, options))
-    }
+pub struct ContentInfoReader<'a, T: Asn1PeekRead> {
+    reader: &'a mut T,
+    step: Step,
 }
 
-impl<T: Asn1Read> ContentInfoReader<T> {
-    pub fn new(reader: T) -> Self {
+impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
+    pub fn new(reader: &'a mut T) -> Self {
         Self {
             reader,
-            content_type: None,
-            has_content: None,
+            step: Step::Start,
         }
     }
 
-    pub fn content_type(&mut self) -> io::Result<&Asn1Oid> {
-        if self.content_type.is_none() {
-            let tag = self
-                .reader
-                .read_header()?
-                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-            if tag.as_bytes() != [0x30] {
-                return Err(invalid(Asn1Error::UnexpectedTag));
-            }
-            self.reader.read_len()?;
-            let content_type = self
-                .reader
-                .read_value::<Asn1Oid>()?
-                .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
-            self.content_type = Some(content_type);
+    pub fn begin(&mut self) -> io::Result<()> {
+        self.expect(Step::Start, Step::Start, "begin once, first")?;
+        let tag = self
+            .reader
+            .read_header()?
+            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+        if tag.as_bytes() != [0x30] {
+            return Err(invalid(Asn1Error::UnexpectedTag));
         }
-        Ok(self.content_type.as_ref().unwrap_or_else(|| unreachable!()))
+        self.reader.read_len()?;
+        self.step = Step::Begun;
+        Ok(())
+    }
+
+    pub fn content_type(&mut self) -> io::Result<Asn1Oid> {
+        self.expect(Step::Begun, Step::Begun, "content_type right after begin")?;
+        let content_type = self
+            .reader
+            .read_value::<Asn1Oid>()?
+            .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
+        self.step = Step::ContentType;
+        Ok(content_type)
     }
 
     pub fn has_content(&mut self) -> io::Result<bool> {
-        if let Some(has_content) = self.has_content {
-            return Ok(has_content);
+        self.expect(
+            Step::ContentType,
+            Step::HasContent,
+            "has_content after content_type",
+        )?;
+        if self.step == Step::ContentType {
+            let present =
+                matches!(self.reader.peek_header()?, Some(tag) if tag.as_bytes() == [0xA0]);
+            self.step = if present {
+                Step::HasContent
+            } else {
+                Step::NoContent
+            };
         }
-        self.content_type()?;
-        let has_content = match self.reader.read_header()? {
-            Some(tag) if tag.as_bytes() == [0xA0] => {
-                self.reader.read_len()?;
-                true
-            }
-            Some(_) => return Err(invalid(Asn1Error::UnexpectedTag)),
-            None => false,
-        };
-        self.has_content = Some(has_content);
-        Ok(has_content)
+        Ok(self.step == Step::HasContent)
     }
 
-    pub fn into_inner(self) -> T {
-        self.reader
+    pub fn content_signed_data(&mut self) -> io::Result<SignedDataReader<'_, T>> {
+        self.expect(
+            Step::HasContent,
+            Step::HasContent,
+            "content_signed_data after has_content gives true",
+        )?;
+        self.reader.read_header()?;
+        self.reader.read_len()?;
+        self.step = Step::InContent;
+        Ok(SignedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn end(&mut self) -> io::Result<()> {
+        self.expect(Step::Begun, Step::InContent, "end after begin, once")?;
+        if self.step == Step::InContent {
+            while self.reader.read_header()?.is_some() {}
+        }
+        while self.reader.read_header()?.is_some() {}
+        self.step = Step::Ended;
+        Ok(())
+    }
+
+    fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {
+        if self.step < from || self.step > to {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        Ok(())
     }
 }
 
