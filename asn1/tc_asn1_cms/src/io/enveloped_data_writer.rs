@@ -46,7 +46,11 @@ impl<T: Asn1Write> EnvelopedDataWriter<T> {
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Version, Step::Version, "end after every required field")?;
+        self.expect(
+            Step::Version,
+            Step::Version,
+            "end after every required field",
+        )?;
         self.writer.write_foot()?;
         self.step = Step::Ended;
         Ok(())
