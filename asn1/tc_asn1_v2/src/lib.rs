@@ -7,6 +7,9 @@ mod asn1_writer;
 mod decoding_options;
 mod encoding_type;
 mod kind;
+mod traits;
+
+pub mod universal;
 
 pub use asn1_class::Asn1Class;
 pub use asn1_length::Asn1Length;
