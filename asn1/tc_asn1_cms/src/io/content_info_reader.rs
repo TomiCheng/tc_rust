@@ -16,6 +16,31 @@ enum Step {
     Ended,
 }
 
+/// ```
+/// use std::io::Read;
+///
+/// use tc_asn1::DecodingOptions;
+/// use tc_asn1::io::Asn1Reader;
+/// use tc_asn1_cms::content::ContentType;
+/// use tc_asn1_cms::io::{Asn1PeekReader, ContentInfoReader};
+///
+/// // ContentInfo { id-data, [0] OCTET STRING "hello" }
+/// let input: &[u8] = &[
+///     0x30, 0x14, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x01,
+///     0xA0, 0x07, 0x04, 0x05, b'h', b'e', b'l', b'l', b'o',
+/// ];
+/// let mut cursor = Asn1PeekReader::new(Asn1Reader::new(input, DecodingOptions::default()));
+///
+/// let mut info = ContentInfoReader::new(&mut cursor);
+/// info.begin()?;
+/// if info.content_type()? == ContentType::DATA.oid() && info.has_content()? {
+///     let mut data = Vec::new();
+///     info.content_octet()?.read_to_end(&mut data)?;
+///     println!("{}", String::from_utf8_lossy(&data));
+/// }
+/// info.end()?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
 pub struct ContentInfoReader<'a, T: Asn1PeekRead> {
     reader: &'a mut T,
     step: Step,
