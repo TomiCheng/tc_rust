@@ -5,7 +5,7 @@ use tc_algo::digest::Digest;
 use tc_asn1::Asn1Oid;
 use tc_asn1::io::Asn1Reader;
 use tc_asn1_cms::content::{ContentInfo, ContentType, SignedData};
-use tc_asn1_cms::stream::{ContentInfoParser, SignedDataParser};
+use tc_asn1_cms::io::{Asn1PeekReader, ContentInfoReader};
 
 use crate::CmsError;
 use crate::signed::CmsSignedData;
@@ -20,20 +20,21 @@ pub(crate) fn parse(
     content: &mut dyn Write,
     detached: Option<&mut dyn Read>,
 ) -> Result<CmsSignedData, CmsError> {
-    let mut reader = Asn1Reader::new(BufReader::new(input), options());
+    let mut cursor = Asn1PeekReader::new(Asn1Reader::new(BufReader::new(input), options()));
 
-    let mut wrapper = ContentInfoParser::new(&mut reader).map_err(CmsError::Io)?;
-    if ContentType::SIGNED_DATA != *wrapper.content_type()
-        || !wrapper.content().map_err(CmsError::Io)?
+    let mut wrapper = ContentInfoReader::new(&mut cursor);
+    wrapper.begin().map_err(CmsError::Io)?;
+    if ContentType::SIGNED_DATA != wrapper.content_type().map_err(CmsError::Io)?
+        || !wrapper.has_content().map_err(CmsError::Io)?
     {
         return Err(CmsError::UnexpectedContentType);
     }
-    let mut signed =
-        SignedDataParser::new(wrapper.reader().map_err(CmsError::Io)?).map_err(CmsError::Io)?;
-    let version = signed.version().map_err(CmsError::Io)?;
-    let algorithms = signed.digest_algorithms().map_err(CmsError::Io)?;
+    let mut signed = wrapper.content_signed_data().map_err(CmsError::Io)?;
+    signed.begin().map_err(CmsError::Io)?;
+    let version = signed.read_version().map_err(CmsError::Io)?;
+    let algorithms = signed.read_digest_algorithms().map_err(CmsError::Io)?;
     let mut digests = Vec::new();
-    for algorithm in algorithms.members() {
+    for algorithm in &algorithms {
         let oid = algorithm.algorithm();
         if !digests
             .iter()
@@ -44,27 +45,28 @@ pub(crate) fn parse(
     }
 
     let encapsulated = {
-        let encapsulated = signed.encap_content_info().map_err(CmsError::Io)?;
+        let mut encapsulated = signed.encap_content_info().map_err(CmsError::Io)?;
+        encapsulated.begin().map_err(CmsError::Io)?;
         let oid = encapsulated.content_type().map_err(CmsError::Io)?;
         let mut sink = DigestingSink {
             digests: &mut digests,
             content,
         };
-        if let Some(content) = encapsulated.content().map_err(CmsError::Io)? {
-            io::copy(content, &mut sink).map_err(CmsError::Io)?;
+        if encapsulated.has_content().map_err(CmsError::Io)? {
+            let mut octets = encapsulated.content_octet().map_err(CmsError::Io)?;
+            io::copy(&mut octets, &mut sink).map_err(CmsError::Io)?;
         }
         if let Some(detached) = detached {
             io::copy(detached, &mut sink).map_err(CmsError::Io)?;
         }
+        encapsulated.end().map_err(CmsError::Io)?;
         ContentInfo::new(oid)
     };
 
-    let certificates_present = signed.certificates_present().map_err(CmsError::Io)?;
     let mut certificates = Vec::new();
     while let Some(certificate) = signed.next_certificate().map_err(CmsError::Io)? {
         certificates.push(certificate);
     }
-    let crls_present = signed.crls_present().map_err(CmsError::Io)?;
     let mut crls = Vec::new();
     while let Some(crl) = signed.next_crl().map_err(CmsError::Io)? {
         crls.push(crl);
@@ -73,15 +75,14 @@ pub(crate) fn parse(
     while let Some(signer) = signed.next_signer_info().map_err(CmsError::Io)? {
         signers.push(signer);
     }
-    signed.finish().map_err(CmsError::Io)?;
-    wrapper.finish().map_err(CmsError::Io)?;
+    signed.end().map_err(CmsError::Io)?;
+    wrapper.end().map_err(CmsError::Io)?;
 
-    let mut signed_data =
-        SignedData::new(algorithms.members().to_vec(), encapsulated, signers).with_version(version);
-    if certificates_present {
+    let mut signed_data = SignedData::new(algorithms, encapsulated, signers).with_version(version);
+    if !certificates.is_empty() {
         signed_data = signed_data.with_certificates(certificates);
     }
-    if crls_present {
+    if !crls.is_empty() {
         signed_data = signed_data.with_crls(crls);
     }
 

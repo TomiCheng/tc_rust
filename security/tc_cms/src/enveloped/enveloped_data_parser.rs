@@ -4,7 +4,7 @@ use tc_algo::Params;
 use tc_algo::cipher::{Cipher, CipherDirection};
 use tc_asn1::io::Asn1Reader;
 use tc_asn1_cms::content::ContentType;
-use tc_asn1_cms::stream::{ContentInfoParser, EnvelopedDataParser};
+use tc_asn1_cms::io::{Asn1PeekReader, ContentInfoReader};
 
 use crate::CmsError;
 use crate::default_cms_operator::DefaultCmsOperator;
@@ -22,17 +22,18 @@ pub(crate) fn decrypt(
     key: &dyn Params,
     output: &mut dyn Write,
 ) -> Result<(), CmsError> {
-    let mut reader = Asn1Reader::new(BufReader::new(input), options());
-
-    let mut wrapper = ContentInfoParser::new(&mut reader).map_err(CmsError::Io)?;
-    if ContentType::ENVELOPED_DATA != *wrapper.content_type()
-        || !wrapper.content().map_err(CmsError::Io)?
+    let mut cursor = Asn1PeekReader::new(Asn1Reader::new(BufReader::new(input), options()));
+    let mut wrapper = ContentInfoReader::new(&mut cursor);
+    wrapper.begin().map_err(CmsError::Io)?;
+    if ContentType::ENVELOPED_DATA != wrapper.content_type().map_err(CmsError::Io)?
+        || !wrapper.has_content().map_err(CmsError::Io)?
     {
         return Err(CmsError::UnexpectedContentType);
     }
-    let mut enveloped =
-        EnvelopedDataParser::new(wrapper.reader().map_err(CmsError::Io)?).map_err(CmsError::Io)?;
-
+    let mut enveloped = wrapper.content_enveloped_data().map_err(CmsError::Io)?;
+    enveloped.begin().map_err(CmsError::Io)?;
+    enveloped.read_version().map_err(CmsError::Io)?;
+    enveloped.read_originator_info().map_err(CmsError::Io)?;
     let mut recipient = None;
     while let Some(info) = enveloped.next_recipient_info().map_err(CmsError::Io)? {
         if recipient.is_none() {
@@ -44,25 +45,33 @@ pub(crate) fn decrypt(
     }
     let recipient = recipient.ok_or(CmsError::WrongRecipientKey)?;
     let content_key = oper.content_key(&recipient, key)?;
-    let info = enveloped.encrypted_content_info().map_err(CmsError::Io)?;
-    let algorithm = info.content_encryption_algorithm().map_err(CmsError::Io)?;
+
+    let mut info = enveloped.encrypted_content_info().map_err(CmsError::Io)?;
+    info.begin().map_err(CmsError::Io)?;
+    info.content_type().map_err(CmsError::Io)?;
+    let algorithm = info
+        .read_content_encryption_algorithm()
+        .map_err(CmsError::Io)?;
     let mut cipher = oper.algo.cipher().get_by_oid(algorithm.algorithm())?;
     cipher.init(
         CipherDirection::Decrypt,
         content_params(&algorithm, &content_key)?.as_ref(),
     )?;
-
-    let mut sink = DecryptingSink {
-        cipher: &mut cipher,
-        output,
-    };
-    let octets = info
-        .encrypted_content()
-        .map_err(octet_error)?
-        .ok_or(CmsError::MissingContent)?;
-    io::copy(octets, &mut sink).map_err(octet_error)?;
-    enveloped.finish().map_err(CmsError::Io)?;
-    wrapper.finish().map_err(CmsError::Io)?;
+    if !info.has_content().map_err(octet_error)? {
+        return Err(CmsError::MissingContent);
+    }
+    {
+        let mut sink = DecryptingSink {
+            cipher: &mut cipher,
+            output: &mut *output,
+        };
+        let mut octets = info.content_octet().map_err(octet_error)?;
+        io::copy(&mut octets, &mut sink).map_err(octet_error)?;
+    }
+    info.end().map_err(CmsError::Io)?;
+    enveloped.read_unprotected_attrs().map_err(CmsError::Io)?;
+    enveloped.end().map_err(CmsError::Io)?;
+    wrapper.end().map_err(CmsError::Io)?;
     let last = cipher.finalize()?;
     output.write_all(&last).map_err(CmsError::Io)?;
     output.flush().map_err(CmsError::Io)
