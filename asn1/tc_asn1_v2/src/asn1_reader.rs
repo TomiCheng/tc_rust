@@ -1,18 +1,186 @@
-use std::io::BufRead;
+use std::io::{self, Read};
 
-use crate::DecodingOptions;
+use crate::{DecodingOptions, Kind};
 
-pub struct Asn1Reader<R: BufRead> {
+const MAX_TAG_LEN: usize = 6;
+
+pub struct Asn1Reader<R: Read> {
     inner: R,
     options: DecodingOptions,
+    header: Vec<u8>,
+    levels: Vec<Option<u64>>,
+    position: u64,
+    pending: u64,
 }
 
-impl<R: BufRead> Asn1Reader<R> {
+impl<R: Read> Asn1Reader<R> {
     pub fn new(inner: R, options: DecodingOptions) -> Self {
-        Self { inner, options }
+        Self {
+            inner,
+            options,
+            header: Vec::new(),
+            levels: Vec::new(),
+            position: 0,
+            pending: 0,
+        }
     }
 
     pub fn into_inner(self) -> R {
         self.inner
+    }
+
+    pub fn read(&mut self) -> io::Result<Option<Kind>> {
+        self.skip_pending()?;
+        if let Some(&Some(end)) = self.levels.last() {
+            if self.position == end {
+                self.levels.pop();
+                return Ok(Some(Kind::End));
+            }
+        }
+        self.header.clear();
+        let first = if self.levels.is_empty() {
+            match self.read_first()? {
+                Some(first) => first,
+                None => return Ok(None),
+            }
+        } else {
+            self.read_byte()?
+        };
+        self.read_tag(first)?;
+        let len = self.read_len()?;
+
+        if self.header == [0x00, 0x00] {
+            if self.levels.last() != Some(&None) {
+                return Err(invalid("end-of-contents outside an indefinite length"));
+            }
+            self.levels.pop();
+            return Ok(Some(Kind::End));
+        }
+        if let Some(len) = len {
+            if len > self.options.max_content_len() as u64 {
+                return Err(invalid("content length exceeds the limit"));
+            }
+            let end = self.position.checked_add(len);
+            let outer = self.levels.iter().rev().find_map(|level| *level);
+            if outer.is_some_and(|outer| end.is_none_or(|end| end > outer)) {
+                return Err(invalid("value runs past its enclosing value"));
+            }
+        }
+
+        if self.header[0] & 0x20 != 0 {
+            if self.levels.len() >= self.options.depth() as usize {
+                return Err(invalid("nesting exceeds the depth limit"));
+            }
+            self.levels.push(len.map(|len| self.position + len));
+            Ok(Some(Kind::Begin))
+        } else {
+            self.pending = len.ok_or_else(|| invalid("primitive value with indefinite length"))?;
+            Ok(Some(Kind::Primitive))
+        }
+    }
+
+    fn read_tag(&mut self, first: u8) -> io::Result<()> {
+        if first & 0x1F != 0x1F {
+            return Ok(());
+        }
+        loop {
+            let byte = self.read_byte()?;
+            let index = self.header.len() - 2;
+            if index == 0 && (byte == 0x80 || byte <= 30) {
+                return Err(invalid("non-minimal tag"));
+            }
+            if byte & 0x80 == 0 {
+                return Ok(());
+            }
+            if self.header.len() == MAX_TAG_LEN {
+                return Err(invalid("tag too long"));
+            }
+        }
+    }
+
+    fn read_len(&mut self) -> io::Result<Option<u64>> {
+        let first = self.read_byte()?;
+        match first {
+            0x00..=0x7F => Ok(Some(u64::from(first))),
+            0x80 => Ok(None),
+            0xFF => Err(invalid("reserved length octet")),
+            _ => {
+                let count = first & 0x7F;
+                if count > 8 {
+                    return Err(invalid("length too large"));
+                }
+                let mut len = 0u64;
+                for _ in 0..count {
+                    len = len << 8 | u64::from(self.read_byte()?);
+                }
+                Ok(Some(len))
+            }
+        }
+    }
+
+    fn read_first(&mut self) -> io::Result<Option<u8>> {
+        let mut octet = [0u8; 1];
+        loop {
+            match self.inner.read(&mut octet) {
+                Ok(0) => return Ok(None),
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.position += 1;
+        self.header.push(octet[0]);
+        Ok(Some(octet[0]))
+    }
+
+    fn read_byte(&mut self) -> io::Result<u8> {
+        let mut octet = [0u8; 1];
+        self.inner.read_exact(&mut octet)?;
+        self.position += 1;
+        self.header.push(octet[0]);
+        Ok(octet[0])
+    }
+
+    fn skip_pending(&mut self) -> io::Result<()> {
+        let count = std::mem::take(&mut self.pending);
+        let skipped = io::copy(&mut (&mut self.inner).take(count), &mut io::sink())?;
+        self.position += skipped;
+        if skipped != count {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(())
+    }
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(input: &[u8]) -> io::Result<Vec<Kind>> {
+        let mut reader = Asn1Reader::new(input, DecodingOptions::default());
+        let mut kinds = Vec::new();
+        while let Some(kind) = reader.read()? {
+            kinds.push(kind);
+        }
+        Ok(kinds)
+    }
+
+    #[test]
+    fn definite_and_indefinite_constructed_values_both_end_with_end() {
+        use Kind::*;
+        let definite = [0x30, 0x07, 0x02, 0x01, 0x01, 0x30, 0x02, 0x05, 0x00];
+        let indefinite = [0x30, 0x80, 0x02, 0x01, 0x01, 0x30, 0x80, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00];
+        assert_eq!(
+            kinds(&definite).unwrap(),
+            [Begin, Primitive, Begin, Primitive, End, End]
+        );
+        assert_eq!(
+            kinds(&indefinite).unwrap(),
+            [Begin, Primitive, Begin, Primitive, End, End]
+        );
     }
 }
