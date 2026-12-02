@@ -1,5 +1,6 @@
 use std::io;
 
+use tc_asn1::io::Asn1OctetReader;
 use tc_asn1::{Asn1Error, Asn1Oid};
 
 use super::{Asn1PeekRead, SignedDataReader};
@@ -80,6 +81,18 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
         self.reader.read_len()?;
         self.step = Step::InContent;
         Ok(SignedDataReader::new(&mut *self.reader))
+    }
+
+    pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
+        self.expect(
+            Step::HasContent,
+            Step::HasContent,
+            "content_octet after has_content gives true",
+        )?;
+        self.reader.read_header()?;
+        self.reader.read_len()?;
+        self.step = Step::InContent;
+        Asn1OctetReader::new(&mut *self.reader, &[0x24])
     }
 
     pub fn end(&mut self) -> io::Result<()> {
