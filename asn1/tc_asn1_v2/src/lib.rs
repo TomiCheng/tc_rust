@@ -10,8 +10,7 @@ mod encoding_options;
 mod encoding_type;
 mod kind;
 mod traits;
-
-pub mod universal;
+mod universal;
 
 pub use asn1_class::Asn1Class;
 pub use asn1_length::Asn1Length;
@@ -23,3 +22,5 @@ pub use encoding_options::EncodingOptions;
 pub use encoding_type::{EncodingType, LengthForm};
 pub use kind::Kind;
 pub use traits::{Decode, DecodeContent, DecodeInner, Encode, EncodeContent, EncodeTagged, Tagged};
+pub use universal::tag;
+pub use universal::{Asn1Boolean, Asn1Integer, Asn1Null, Asn1SequenceOf};
