@@ -38,11 +38,15 @@ impl Asn1Any {
         &self.raw
     }
 
-    fn is_constructed(&self) -> bool {
+    pub(crate) fn tag(&self) -> &[u8] {
+        &self.raw[..self.length_offset]
+    }
+
+    pub(crate) fn is_constructed(&self) -> bool {
         self.raw[0] & 0x20 != 0
     }
 
-    fn value(&self) -> &[u8] {
+    pub(crate) fn value(&self) -> &[u8] {
         &self.raw[self.value_offset..self.eoc_offset]
     }
 }
@@ -60,7 +64,10 @@ fn append_header<R: Read>(
     Ok(())
 }
 
-fn append_value<R: Read>(reader: &mut Asn1Reader<R>, raw: &mut Vec<u8>) -> io::Result<()> {
+pub(crate) fn append_value<R: Read>(
+    reader: &mut Asn1Reader<R>,
+    raw: &mut Vec<u8>,
+) -> io::Result<()> {
     let Some(Asn1Length::Definite(len)) = reader.length() else {
         unreachable!("a primitive node has a definite length");
     };
