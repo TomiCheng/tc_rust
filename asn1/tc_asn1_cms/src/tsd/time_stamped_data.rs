@@ -123,7 +123,17 @@ impl DecodeContent for TimeStampedData {
         let version: Asn1Integer = fields.get()?;
         let data_uri = fields.get_opt()?;
         let meta_data = fields.get_opt()?;
-        let content = fields.get_opt()?;
+        let content = match fields.peek() {
+            Some(Ok(element)) if matches!(element.tag(), [0x04] | [0x24]) => {
+                let element = fields.next().expect("peeked")?;
+                Some(crate::octet_string::decode_octets(
+                    &element,
+                    fields.context(),
+                )?)
+            }
+            Some(Err(error)) => return Err(error),
+            _ => None,
+        };
         let temporal_evidence = fields.get()?;
         fields.end()?;
         let mut value = Self {

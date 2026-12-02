@@ -12,7 +12,6 @@ use tc_asn1_x509::cert::Time;
 use tc_x509::cert::X509Certificate;
 use tc_x509::operator::verifier::VerifierFactory;
 
-use crate::CmsError;
 use crate::algorithms::{RSA_ENCRYPTION, digest_name, equivalent};
 use crate::default_cms_operator::DefaultCmsOperator;
 use crate::der::convert;
@@ -21,6 +20,7 @@ use crate::signed::{
     CmsSignedData, CmsSignedDataGenerator, SignedDataProvider, SignedDataWriter,
     SignerInfoGenerator, SignerInformation,
 };
+use crate::{CmsError, CmsStreamOutput};
 
 impl SignedDataProvider for DefaultCmsOperator {
     fn generate(
@@ -65,7 +65,7 @@ impl SignedDataProvider for DefaultCmsOperator {
     fn open<'a>(
         &'a self,
         generator: &'a CmsSignedDataGenerator,
-        output: Box<dyn Write + 'a>,
+        output: &'a mut dyn CmsStreamOutput,
         encapsulate: bool,
     ) -> Result<SignedDataWriter<'a>, CmsError> {
         SignedDataWriter::open(self.algo.as_ref(), generator, output, encapsulate)

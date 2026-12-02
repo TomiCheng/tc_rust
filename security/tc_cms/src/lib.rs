@@ -17,4 +17,5 @@ mod traits;
 
 pub use default_cms_operator_builder::DefaultCmsOperatorBuilder;
 pub use error::CmsError;
+pub use stream::CmsStreamOutput;
 pub use traits::{CmsOperator, CmsOperatorBuilder};

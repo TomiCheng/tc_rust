@@ -427,7 +427,7 @@ dependencies = [
  "tc_aria",
  "tc_ascon_aead",
  "tc_ascon_hash",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x509",
  "tc_asym_cipher",
  "tc_asym_encoding",
@@ -516,7 +516,7 @@ dependencies = [
  "rand",
  "rand_core",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_pkcs",
  "tc_asn1_x509",
@@ -578,9 +578,9 @@ checksum = "fec6d951e16be715a44d8bc23087e1daae377720d81940af431eab81c5aacdb6"
 
 [[package]]
 name = "tc_asn1"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8e1f0a6fbb6198707f10bb02ebcf800d4bc056d40595d6d1f4fdd71964493f2"
+checksum = "29e07b545605ceeaaf06c1d3614bababa8857d7c7d1593296ebf64f253686fe4"
 dependencies = [
  "chrono",
  "tc_zeroize",
@@ -590,7 +590,7 @@ dependencies = [
 name = "tc_asn1_cmp"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_pkcs",
  "tc_asn1_x500",
@@ -601,7 +601,7 @@ dependencies = [
 name = "tc_asn1_cms"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
  "tc_asn1_x509",
 ]
@@ -610,14 +610,14 @@ dependencies = [
 name = "tc_asn1_dstu"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
 ]
 
 [[package]]
 name = "tc_asn1_esf"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_ocsp",
  "tc_asn1_x500",
  "tc_asn1_x509",
@@ -627,7 +627,7 @@ dependencies = [
 name = "tc_asn1_ess"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_x500",
  "tc_asn1_x509",
@@ -637,14 +637,14 @@ dependencies = [
 name = "tc_asn1_gost"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
 ]
 
 [[package]]
 name = "tc_asn1_icao"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x509",
 ]
 
@@ -652,7 +652,7 @@ dependencies = [
 name = "tc_asn1_isismtt"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
  "tc_asn1_x509",
 ]
@@ -661,7 +661,7 @@ dependencies = [
 name = "tc_asn1_ocsp"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
  "tc_asn1_x509",
 ]
@@ -670,14 +670,14 @@ dependencies = [
 name = "tc_asn1_oid"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
 ]
 
 [[package]]
 name = "tc_asn1_pkcs"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_x500",
  "tc_asn1_x509",
@@ -688,7 +688,7 @@ dependencies = [
 name = "tc_asn1_tsp"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cmp",
  "tc_asn1_cms",
  "tc_asn1_x500",
@@ -701,7 +701,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63d58cbe3607abf3e4c5cd82df5a365b00ec1a78e7a50874b720b2e31d53d99d"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
 ]
 
 [[package]]
@@ -711,7 +711,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f05c9e35b32fe941f67a98662e9a0712c33d6a9ccffc20552dc8ec20984d7b20"
 dependencies = [
  "chrono",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
 ]
 
@@ -719,7 +719,7 @@ dependencies = [
 name = "tc_asn1_x9"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_zeroize",
 ]
 
@@ -927,7 +927,7 @@ name = "tc_cmp"
 version = "0.1.0"
 dependencies = [
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cmp",
  "tc_asn1_x500",
  "tc_asn1_x509",
@@ -944,7 +944,7 @@ dependencies = [
  "rand",
  "rand_core",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_pkcs",
  "tc_asn1_x500",
@@ -968,7 +968,7 @@ dependencies = [
  "rand",
  "rand_core",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cmp",
  "tc_asn1_x500",
  "tc_asn1_x509",
@@ -1018,7 +1018,7 @@ dependencies = [
 name = "tc_dh_kek"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x9",
  "tc_digest",
  "tc_kdf",
@@ -1173,7 +1173,7 @@ version = "0.1.0"
 dependencies = [
  "rand",
  "tc_agreement",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_x509",
  "tc_asym_cipher",
@@ -1502,7 +1502,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_ocsp",
  "tc_asn1_x509",
  "tc_x509",
@@ -1559,7 +1559,7 @@ dependencies = [
  "rand",
  "rand_core",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_pkcs",
  "tc_asn1_x500",
@@ -1583,7 +1583,7 @@ name = "tc_pkix"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
  "tc_asn1_x509",
  "tc_x509",
@@ -1677,7 +1677,7 @@ dependencies = [
  "num-traits",
  "rand",
  "rand_core",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_pkcs",
  "tc_asn1_x509",
  "tc_asym_cipher",
@@ -1860,7 +1860,7 @@ dependencies = [
 name = "tc_tls"
 version = "0.1.0"
 dependencies = [
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_x500",
 ]
 
@@ -1870,7 +1870,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cmp",
  "tc_asn1_cms",
  "tc_asn1_ess",
@@ -1901,7 +1901,7 @@ dependencies = [
  "rand",
  "rand_core",
  "tc_algo",
- "tc_asn1 0.2.0",
+ "tc_asn1 0.2.1",
  "tc_asn1_cms",
  "tc_asn1_pkcs",
  "tc_asn1_x500",

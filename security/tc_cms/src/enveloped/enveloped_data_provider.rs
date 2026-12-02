@@ -4,10 +4,10 @@ use tc_algo::Params;
 use tc_asn1::Asn1Oid;
 use tc_zeroize::Zeroizing;
 
-use crate::CmsError;
 use crate::enveloped::{
     CmsEnvelopedData, CmsEnvelopedDataGenerator, EnvelopedDataWriter, RecipientInformation,
 };
+use crate::{CmsError, CmsStreamOutput};
 
 pub trait EnvelopedDataProvider: Send + Sync {
     // BC 的 CmsEnvelopedDataGenerator.Generate(content, encryptionOid)：以亂數金鑰與 IV 加密內容，
@@ -24,7 +24,7 @@ pub trait EnvelopedDataProvider: Send + Sync {
     fn open<'a>(
         &self,
         generator: &CmsEnvelopedDataGenerator,
-        output: Box<dyn Write + 'a>,
+        output: &'a mut dyn CmsStreamOutput,
         encryption: &Asn1Oid,
     ) -> Result<EnvelopedDataWriter<'a>, CmsError>;
 

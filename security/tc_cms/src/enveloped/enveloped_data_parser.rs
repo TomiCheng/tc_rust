@@ -2,18 +2,15 @@ use std::io::{self, BufReader, Read, Write};
 
 use tc_algo::Params;
 use tc_algo::cipher::{Cipher, CipherDirection};
-use tc_asn1::io::{Asn1Read, Asn1Reader};
-use tc_asn1::{Asn1Any, Asn1Oid, Asn1SetOf};
+use tc_asn1::io::Asn1Reader;
 use tc_asn1_cms::content::ContentType;
-use tc_asn1_cms::recipient::RecipientInfo;
-use tc_asn1_x509::alg::AlgorithmIdentifier;
+use tc_asn1_cms::stream::{ContentInfoParser, EnvelopedDataParser};
 
 use crate::CmsError;
 use crate::default_cms_operator::DefaultCmsOperator;
-use crate::der::decode_all;
 use crate::enveloped::RecipientInformation;
 use crate::enveloped::default_enveloped_data_provider::content_params;
-use crate::stream::{copy_octets, enter, options, required};
+use crate::stream::options;
 
 // BC 的 CmsEnvelopedDataParser 加 GetContentStream：收件人在密文之前，先讀進來，交給 select 挑出
 // 第一個符合的，以 key 取回內容金鑰，接著密文邊讀邊解密寫到 output。內容不整份放進記憶體；padding
@@ -26,32 +23,29 @@ pub(crate) fn decrypt(
     output: &mut dyn Write,
 ) -> Result<(), CmsError> {
     let mut reader = Asn1Reader::new(BufReader::new(input), options());
-    enter(&mut reader, 0x30)?;
-    let content_type: Asn1Oid = required(reader.read_value())?;
-    if ContentType::ENVELOPED_DATA != content_type {
+
+    let mut wrapper = ContentInfoParser::new(&mut reader).map_err(CmsError::Io)?;
+    if ContentType::ENVELOPED_DATA != *wrapper.content_type()
+        || !wrapper.content().map_err(CmsError::Io)?
+    {
         return Err(CmsError::UnexpectedContentType);
     }
-    enter(&mut reader, 0xa0)?;
-    enter(&mut reader, 0x30)?;
-    let _version: tc_asn1::Asn1Integer = required(reader.read_value())?;
+    let mut enveloped =
+        EnvelopedDataParser::new(wrapper.reader().map_err(CmsError::Io)?).map_err(CmsError::Io)?;
 
-    // originatorInfo [0] 可有可無，接著是 recipientInfos 的 SET
-    let mut element: Asn1Any = required(reader.read_value())?;
-    if element.raw().first() == Some(&0xa0) {
-        element = required(reader.read_value())?;
+    let mut recipient = None;
+    while let Some(info) = enveloped.next_recipient_info().map_err(CmsError::Io)? {
+        if recipient.is_none() {
+            let info = RecipientInformation::new(info);
+            if select(&info) {
+                recipient = Some(info);
+            }
+        }
     }
-    let recipients: Asn1SetOf<RecipientInfo> = decode_all(element.raw())?;
-    let recipient = recipients
-        .members()
-        .iter()
-        .map(|info| RecipientInformation::new(info.clone()))
-        .find(|recipient| select(recipient))
-        .ok_or(CmsError::WrongRecipientKey)?;
+    let recipient = recipient.ok_or(CmsError::WrongRecipientKey)?;
     let content_key = oper.content_key(&recipient, key)?;
-
-    enter(&mut reader, 0x30)?;
-    let _content_type: Asn1Oid = required(reader.read_value())?;
-    let algorithm: AlgorithmIdentifier = required(reader.read_value())?;
+    let info = enveloped.encrypted_content_info().map_err(CmsError::Io)?;
+    let algorithm = info.content_encryption_algorithm().map_err(CmsError::Io)?;
     let mut cipher = oper.algo.cipher().get_by_oid(algorithm.algorithm())?;
     cipher.init(
         CipherDirection::Decrypt,
@@ -62,17 +56,13 @@ pub(crate) fn decrypt(
         cipher: &mut cipher,
         output,
     };
-    if let Err(error) = copy_octets(&mut reader, &[0xa0], &mut sink) {
-        // 沒有 encryptedContent 時 SEQUENCE 在此結束，reader 仍可續讀；輸入被截斷則 reader 已失敗
-        return Err(match error {
-            CmsError::Io(inner)
-                if inner.kind() == io::ErrorKind::UnexpectedEof && reader.read_header().is_ok() =>
-            {
-                CmsError::MissingContent
-            }
-            other => other,
-        });
-    }
+    let octets = info
+        .encrypted_content()
+        .map_err(octet_error)?
+        .ok_or(CmsError::MissingContent)?;
+    io::copy(octets, &mut sink).map_err(octet_error)?;
+    enveloped.finish().map_err(CmsError::Io)?;
+    wrapper.finish().map_err(CmsError::Io)?;
     let last = cipher.finalize()?;
     output.write_all(&last).map_err(CmsError::Io)?;
     output.flush().map_err(CmsError::Io)
@@ -92,5 +82,18 @@ impl Write for DecryptingSink<'_> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.output.flush()
+    }
+}
+
+// 維持錯誤型別，讓子 OCTET STRING 的錯誤標籤沿用既有的 ASN.1 錯誤。
+fn octet_error(error: io::Error) -> CmsError {
+    if error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<tc_asn1::Asn1Error>())
+        == Some(&tc_asn1::Asn1Error::UnexpectedTag)
+    {
+        tc_asn1::Asn1Error::UnexpectedTag.into()
+    } else {
+        CmsError::Io(error)
     }
 }

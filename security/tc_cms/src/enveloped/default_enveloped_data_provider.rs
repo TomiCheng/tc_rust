@@ -18,7 +18,6 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_zeroize::Zeroizing;
 
-use crate::CmsError;
 use crate::algorithms::{
     PWRI_KEK, RSA_ENCRYPTION, RSAES_OAEP, content_key_length, equivalent, oaep_digest,
     rfc3211_wrapper,
@@ -33,6 +32,7 @@ use crate::enveloped::{
     CmsEnvelopedData, CmsEnvelopedDataGenerator, EnvelopedDataProvider, EnvelopedDataWriter,
     KeyAgreeKey, PasswordKey, RecipientInformation,
 };
+use crate::{CmsError, CmsStreamOutput};
 
 impl EnvelopedDataProvider for DefaultCmsOperator {
     fn generate(
@@ -55,7 +55,7 @@ impl EnvelopedDataProvider for DefaultCmsOperator {
     fn open<'a>(
         &self,
         generator: &CmsEnvelopedDataGenerator,
-        output: Box<dyn Write + 'a>,
+        output: &'a mut dyn CmsStreamOutput,
         encryption: &Asn1Oid,
     ) -> Result<EnvelopedDataWriter<'a>, CmsError> {
         EnvelopedDataWriter::open(self, generator, output, encryption)

@@ -35,16 +35,16 @@ fn stream(
     generator: &CmsEnvelopedDataGenerator,
     content: &[u8],
 ) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut asn1 = tc_asn1::io::Asn1Writer::new(Vec::new(), tc_asn1::EncodingOptions::BER);
     let mut writer = oper
         .enveloped_data()
-        .open(generator, Box::new(&mut out), &AES256.parse().unwrap())
+        .open(generator, &mut asn1, &AES256.parse().unwrap())
         .unwrap();
     for chunk in content.chunks(1000) {
         writer.write_all(chunk).unwrap();
     }
     writer.finish().unwrap();
-    out
+    asn1.finish().unwrap()
 }
 
 #[test]

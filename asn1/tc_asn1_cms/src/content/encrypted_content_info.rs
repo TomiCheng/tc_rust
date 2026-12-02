@@ -13,8 +13,6 @@
 //! `A0` with OCTET STRING segments inside. It is accepted under BER and joined
 //! into one string, and written back in the primitive form `80`.
 
-use alloc::vec::Vec;
-
 use tc_asn1::{
     Asn1Error, Asn1OctetString, Asn1Oid, Asn1Ref, Children, Decode, DecodeContent, DecodeInner,
     DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
@@ -83,31 +81,6 @@ impl EncryptedContentInfo {
     }
 }
 
-/// The octets of an OCTET STRING under an IMPLICIT tag: the contents of the
-/// primitive form, or the joined segments of the constructed one, which DER
-/// forbids.
-fn octets(element: &Asn1Ref<'_>, context: &mut DecodingContext) -> Result<Vec<u8>, Asn1Error> {
-    if !element.is_constructed() {
-        return Ok(Asn1OctetString::decode_content(element.value(), context)?
-            .as_bytes()
-            .to_vec());
-    }
-    if context.is_der() {
-        return Err(Asn1Error::NotDer);
-    }
-    let mut joined = Vec::new();
-    let mut segments = element.children(context)?;
-    while let Some(segment) = segments.next() {
-        let segment = segment?;
-        match segment.tag() {
-            [0x04] => joined.extend_from_slice(segment.value()),
-            [0x24] => joined.extend(octets(&segment, segments.context())?),
-            _ => return Err(Asn1Error::UnexpectedTag),
-        }
-    }
-    Ok(joined)
-}
-
 impl DecodeContent for EncryptedContentInfo {
     /// Variable time: branches only on the encoding structure.
     fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
@@ -117,7 +90,10 @@ impl DecodeContent for EncryptedContentInfo {
         let encrypted_content = match fields.peek() {
             Some(Ok(element)) if matches!(element.tag(), [0x80] | [0xa0]) => {
                 let element = fields.next().expect("peeked")?;
-                Some(Asn1OctetString::new(&octets(&element, fields.context())?))
+                Some(crate::octet_string::decode_octets(
+                    &element,
+                    fields.context(),
+                )?)
             }
             Some(Err(error)) => return Err(error),
             _ => None,

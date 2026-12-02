@@ -52,16 +52,16 @@ fn stream(
     content: &[u8],
     encapsulate: bool,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut asn1 = tc_asn1::io::Asn1Writer::new(Vec::new(), tc_asn1::EncodingOptions::BER);
     let mut writer = oper
         .signed_data()
-        .open(generator, Box::new(&mut out), encapsulate)
+        .open(generator, &mut asn1, encapsulate)
         .unwrap();
     for chunk in content.chunks(1000) {
         writer.write_all(chunk).unwrap();
     }
     writer.finish().unwrap();
-    out
+    asn1.finish().unwrap()
 }
 
 fn verify_all(oper: &dyn CmsOperator, signed: &CmsSignedData, certificate: &X509Certificate) {

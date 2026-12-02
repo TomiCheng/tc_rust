@@ -4,8 +4,8 @@ use std::sync::Arc;
 use tc_algo::Params;
 use tc_x509::cert::X509Certificate;
 
-use crate::CmsError;
 use crate::signed::{CmsSignedData, CmsSignedDataGenerator, SignedDataWriter, SignerInformation};
+use crate::{CmsError, CmsStreamOutput};
 
 pub trait SignedDataProvider: Send + Sync {
     // BC 的 CmsSignedDataGenerator.Generate；encapsulate 為 false 時內容不放進 SignedData
@@ -21,7 +21,7 @@ pub trait SignedDataProvider: Send + Sync {
     fn open<'a>(
         &'a self,
         generator: &'a CmsSignedDataGenerator,
-        output: Box<dyn Write + 'a>,
+        output: &'a mut dyn CmsStreamOutput,
         encapsulate: bool,
     ) -> Result<SignedDataWriter<'a>, CmsError>;
 
