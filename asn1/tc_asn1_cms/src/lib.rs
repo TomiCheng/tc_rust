@@ -18,6 +18,8 @@ pub mod content;
 pub mod ecc;
 #[cfg(test)]
 mod fixtures;
+#[cfg(feature = "std")]
+pub mod io;
 mod octet_string;
 pub mod params;
 pub mod recipient;
