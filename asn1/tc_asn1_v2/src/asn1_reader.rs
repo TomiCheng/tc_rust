@@ -1,13 +1,13 @@
-use std::io::Read;
+use std::io::BufRead;
 
 use crate::DecodingOptions;
 
-pub struct Asn1Reader<R: Read> {
+pub struct Asn1Reader<R: BufRead> {
     inner: R,
     options: DecodingOptions,
 }
 
-impl<R: Read> Asn1Reader<R> {
+impl<R: BufRead> Asn1Reader<R> {
     pub fn new(inner: R, options: DecodingOptions) -> Self {
         Self { inner, options }
     }
