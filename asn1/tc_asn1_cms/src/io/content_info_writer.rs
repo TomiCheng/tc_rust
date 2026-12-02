@@ -11,11 +11,11 @@
 use std::io;
 
 use tc_asn1::Asn1Oid;
-use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
+use tc_asn1::io::{Asn1Length, Asn1Write};
 
 use super::field::failed;
 use super::{
-    AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter, DigestedDataWriter,
+    Asn1OctetWriter, AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter, DigestedDataWriter,
     EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter, TimeStampedDataWriter,
 };
 
@@ -42,9 +42,8 @@ enum Step {
 /// let mut info = ContentInfoWriter::new(&mut cursor);
 /// info.begin()?;
 /// info.write_content_type(&ContentType::DATA.oid())?;
-/// let mut data = info.content_octet()?;
-/// data.write_all(b"hello")?;
-/// data.finish()?;
+/// info.content_octet()?.write_all(b"hello")?;
+/// info.content_octet()?.end()?;
 /// info.end()?;
 ///
 /// let encoding: Vec<u8> = cursor.finish()?;
@@ -66,6 +65,7 @@ enum Content<'a, T: Asn1Write> {
     CompressedData(CompressedDataWriter<'a, T>),
     AuthEnvelopedData(AuthEnvelopedDataWriter<'a, T>),
     TimeStampedData(TimeStampedDataWriter<'a, T>),
+    Octet(Asn1OctetWriter<'a, T>),
 }
 
 impl<'a, T: Asn1Write> Content<'a, T> {
@@ -79,6 +79,7 @@ impl<'a, T: Asn1Write> Content<'a, T> {
             Self::CompressedData(child) => child.is_ended(),
             Self::AuthEnvelopedData(child) => child.is_ended(),
             Self::TimeStampedData(child) => child.is_ended(),
+            Self::Octet(child) => child.is_ended(),
         }
     }
 
@@ -92,6 +93,7 @@ impl<'a, T: Asn1Write> Content<'a, T> {
             Self::CompressedData(child) => child.into_writer(),
             Self::AuthEnvelopedData(child) => child.into_writer(),
             Self::TimeStampedData(child) => child.into_writer(),
+            Self::Octet(child) => child.into_writer(),
         }
     }
 }
@@ -133,7 +135,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_signed_data(&mut self) -> io::Result<&mut SignedDataWriter<'a, T>> {
         self.child(
             "content_signed_data after write_content_type",
-            |writer| Content::SignedData(SignedDataWriter::new(writer)),
+            |writer| Ok(Content::SignedData(SignedDataWriter::new(writer))),
             |child| match child {
                 Content::SignedData(child) => Some(child),
                 _ => None,
@@ -144,7 +146,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_enveloped_data(&mut self) -> io::Result<&mut EnvelopedDataWriter<'a, T>> {
         self.child(
             "content_enveloped_data after write_content_type",
-            |writer| Content::EnvelopedData(EnvelopedDataWriter::new(writer)),
+            |writer| Ok(Content::EnvelopedData(EnvelopedDataWriter::new(writer))),
             |child| match child {
                 Content::EnvelopedData(child) => Some(child),
                 _ => None,
@@ -155,7 +157,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_digested_data(&mut self) -> io::Result<&mut DigestedDataWriter<'a, T>> {
         self.child(
             "content_digested_data after write_content_type",
-            |writer| Content::DigestedData(DigestedDataWriter::new(writer)),
+            |writer| Ok(Content::DigestedData(DigestedDataWriter::new(writer))),
             |child| match child {
                 Content::DigestedData(child) => Some(child),
                 _ => None,
@@ -166,7 +168,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_encrypted_data(&mut self) -> io::Result<&mut EncryptedDataWriter<'a, T>> {
         self.child(
             "content_encrypted_data after write_content_type",
-            |writer| Content::EncryptedData(EncryptedDataWriter::new(writer)),
+            |writer| Ok(Content::EncryptedData(EncryptedDataWriter::new(writer))),
             |child| match child {
                 Content::EncryptedData(child) => Some(child),
                 _ => None,
@@ -179,7 +181,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     ) -> io::Result<&mut AuthenticatedDataWriter<'a, T>> {
         self.child(
             "content_authenticated_data after write_content_type",
-            |writer| Content::AuthenticatedData(AuthenticatedDataWriter::new(writer)),
+            |writer| Ok(Content::AuthenticatedData(AuthenticatedDataWriter::new(writer))),
             |child| match child {
                 Content::AuthenticatedData(child) => Some(child),
                 _ => None,
@@ -190,7 +192,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_compressed_data(&mut self) -> io::Result<&mut CompressedDataWriter<'a, T>> {
         self.child(
             "content_compressed_data after write_content_type",
-            |writer| Content::CompressedData(CompressedDataWriter::new(writer)),
+            |writer| Ok(Content::CompressedData(CompressedDataWriter::new(writer))),
             |child| match child {
                 Content::CompressedData(child) => Some(child),
                 _ => None,
@@ -203,7 +205,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     ) -> io::Result<&mut AuthEnvelopedDataWriter<'a, T>> {
         self.child(
             "content_auth_enveloped_data after write_content_type",
-            |writer| Content::AuthEnvelopedData(AuthEnvelopedDataWriter::new(writer)),
+            |writer| Ok(Content::AuthEnvelopedData(AuthEnvelopedDataWriter::new(writer))),
             |child| match child {
                 Content::AuthEnvelopedData(child) => Some(child),
                 _ => None,
@@ -214,7 +216,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content_timestamped_data(&mut self) -> io::Result<&mut TimeStampedDataWriter<'a, T>> {
         self.child(
             "content_timestamped_data after write_content_type",
-            |writer| Content::TimeStampedData(TimeStampedDataWriter::new(writer)),
+            |writer| Ok(Content::TimeStampedData(TimeStampedDataWriter::new(writer))),
             |child| match child {
                 Content::TimeStampedData(child) => Some(child),
                 _ => None,
@@ -222,18 +224,15 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
         )
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.guard(|this| this.open_content("content_octet after write_content_type, once"))?;
-        let Some(writer) = self.writer.as_deref_mut() else {
-            return Err(misuse("content_octet after write_content_type, once"));
-        };
-        match Asn1OctetWriter::with_writer(writer) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
-        }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        self.child(
+            "content_octet after write_content_type",
+            |writer| Ok(Content::Octet(Asn1OctetWriter::with_writer(writer)?)),
+            |child| match child {
+                Content::Octet(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
     pub fn end(&mut self) -> io::Result<()> {
@@ -263,7 +262,7 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     fn child<W>(
         &mut self,
         message: &'static str,
-        open: fn(&'a mut T) -> Content<'a, T>,
+        open: fn(&'a mut T) -> io::Result<Content<'a, T>>,
         get: for<'c> fn(&'c mut Content<'a, T>) -> Option<&'c mut W>,
     ) -> io::Result<&mut W> {
         if self.step == Step::Failed {
@@ -274,7 +273,13 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
             let Some(writer) = self.writer.take() else {
                 return Err(misuse(message));
             };
-            self.child = Some(open(writer));
+            match open(writer) {
+                Ok(child) => self.child = Some(child),
+                Err(error) => {
+                    self.step = Step::Failed;
+                    return Err(error);
+                }
+            }
         }
         match self.child.as_mut().and_then(get) {
             Some(child) => Ok(child),

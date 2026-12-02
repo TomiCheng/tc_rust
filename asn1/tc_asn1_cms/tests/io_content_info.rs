@@ -17,9 +17,8 @@ fn write(content: Option<&[u8]>) -> io::Result<Vec<u8>> {
     info.begin()?;
     info.write_content_type(&data())?;
     if let Some(content) = content {
-        let mut octets = info.content_octet()?;
-        octets.write_all(content)?;
-        octets.finish()?;
+        info.content_octet()?.write_all(content)?;
+        info.content_octet()?.end()?;
     }
     info.end()?;
     asn1.finish()
