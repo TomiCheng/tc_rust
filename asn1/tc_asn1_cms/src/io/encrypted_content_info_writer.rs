@@ -17,7 +17,7 @@ use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
-use super::field::misuse;
+use super::field::{failed, misuse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -27,6 +27,7 @@ enum Step {
     Algorithm,
     InContent,
     Ended,
+    Failed,
 }
 
 pub struct EncryptedContentInfoWriter<'a, T: Asn1Write> {
@@ -43,57 +44,86 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_content_type(&mut self, content_type: &Asn1Oid) -> io::Result<()> {
-        self.expect(
-            Step::Begun,
-            Step::Begun,
-            "write_content_type right after begin",
-        )?;
-        self.writer.write_value(content_type)?;
-        self.step = Step::ContentType;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Begun,
+                Step::Begun,
+                "write_content_type right after begin",
+            )?;
+            this.writer.write_value(content_type)?;
+            this.step = Step::ContentType;
+            Ok(())
+        })
     }
 
     pub fn write_content_encryption_algorithm(
         &mut self,
         algorithm: &AlgorithmIdentifier,
     ) -> io::Result<()> {
-        self.expect(
-            Step::ContentType,
-            Step::ContentType,
-            "write_content_encryption_algorithm right after write_content_type",
-        )?;
-        self.writer.write_value(algorithm)?;
-        self.step = Step::Algorithm;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::ContentType,
+                Step::ContentType,
+                "write_content_encryption_algorithm right after write_content_type",
+            )?;
+            this.writer.write_value(algorithm)?;
+            this.step = Step::Algorithm;
+            Ok(())
+        })
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.expect(
-            Step::Algorithm,
-            Step::Algorithm,
-            "content_octet after write_content_encryption_algorithm, once",
-        )?;
-        self.step = Step::InContent;
-        Asn1OctetWriter::with_tag(&mut *self.writer, &[0xA0])
+        self.guard(|this| {
+            this.expect(
+                Step::Algorithm,
+                Step::Algorithm,
+                "content_octet after write_content_encryption_algorithm, once",
+            )?;
+            this.step = Step::InContent;
+            Ok(())
+        })?;
+        match Asn1OctetWriter::with_tag(&mut *self.writer, &[0xA0]) {
+            Ok(octets) => Ok(octets),
+            Err(error) => {
+                self.step = Step::Failed;
+                Err(error)
+            }
+        }
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(
-            Step::Algorithm,
-            Step::InContent,
-            "end after write_content_encryption_algorithm, once",
-        )?;
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Algorithm,
+                Step::InContent,
+                "end after write_content_encryption_algorithm, once",
+            )?;
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

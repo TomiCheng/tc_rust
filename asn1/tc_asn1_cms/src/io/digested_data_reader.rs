@@ -1,4 +1,4 @@
-//! 串流讀取 RFC 5652 §7 `DigestedData`，方法依下列欄位順序呼叫。
+//! 串流讀取 RFC 5652 §7 `DigestedData`，方法依下列欄位順序呼叫，每個都要呼叫。
 //!
 //! ```text
 //! DigestedData ::= SEQUENCE {                       -- begin
@@ -9,15 +9,13 @@
 //!                                                   -- end
 //! Digest ::= OCTET STRING
 //! ```
-//!
-//! 不需要的欄位可以不呼叫，下一個方法會跳過。
 
 use std::io;
 
 use tc_asn1::{Asn1Integer, Asn1OctetString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
-use super::field::{drain, enter, misuse, read_required, read_tag};
+use super::field::{drain, enter, failed, misuse, read_required};
 use super::{Asn1PeekRead, EncapsulatedContentInfoReader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +27,7 @@ enum Step {
     EncapContentInfo,
     Digest,
     Ended,
+    Failed,
 }
 
 pub struct DigestedDataReader<'a, T: Asn1PeekRead> {
@@ -45,76 +44,81 @@ impl<'a, T: Asn1PeekRead> DigestedDataReader<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        enter(self.reader, 0x30)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            enter(this.reader, 0x30)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn read_version(&mut self) -> io::Result<Asn1Integer> {
-        self.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
-        let version = read_required(self.reader)?;
-        self.step = Step::Version;
-        Ok(version)
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
+            let version = read_required(this.reader)?;
+            this.step = Step::Version;
+            Ok(version)
+        })
     }
 
     pub fn read_digest_algorithm(&mut self) -> io::Result<AlgorithmIdentifier> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "read_digest_algorithm right after read_version",
-        )?;
-        let algorithm = read_required(self.reader)?;
-        self.step = Step::DigestAlgorithm;
-        Ok(algorithm)
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "read_digest_algorithm right after read_version",
+            )?;
+            let algorithm = read_required(this.reader)?;
+            this.step = Step::DigestAlgorithm;
+            Ok(algorithm)
+        })
     }
 
     pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoReader<'_, T>> {
-        self.expect(
-            Step::Version,
-            Step::DigestAlgorithm,
-            "encap_content_info after read_version, once",
-        )?;
-        self.skip_to(Step::DigestAlgorithm)?;
-        self.step = Step::EncapContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::DigestAlgorithm,
+                Step::DigestAlgorithm,
+                "encap_content_info right after read_digest_algorithm",
+            )?;
+            this.step = Step::EncapContentInfo;
+            Ok(())
+        })?;
         Ok(EncapsulatedContentInfoReader::new(&mut *self.reader))
     }
 
     pub fn read_digest(&mut self) -> io::Result<Asn1OctetString> {
-        self.expect(
-            Step::Version,
-            Step::EncapContentInfo,
-            "read_digest after read_version, once",
-        )?;
-        self.skip_to(Step::EncapContentInfo)?;
-        let digest = read_required(self.reader)?;
-        self.step = Step::Digest;
-        Ok(digest)
+        self.guard(|this| {
+            this.expect(
+                Step::EncapContentInfo,
+                Step::EncapContentInfo,
+                "read_digest right after encap_content_info",
+            )?;
+            let digest = read_required(this.reader)?;
+            this.step = Step::Digest;
+            Ok(digest)
+        })
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Begun, Step::Digest, "end after begin, once")?;
-        drain(self.reader)?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Digest, Step::Digest, "end right after read_digest")?;
+            drain(this.reader)?;
+            this.step = Step::Ended;
+            Ok(())
+        })
     }
 
-    // 跳過 step 之前還沒讀的欄位
-    fn skip_to(&mut self, step: Step) -> io::Result<()> {
-        while self.step < step {
-            match self.step {
-                Step::Version => {
-                    read_tag(self.reader, &[0x30])?;
-                    self.step = Step::DigestAlgorithm;
-                }
-                Step::DigestAlgorithm => {
-                    read_tag(self.reader, &[0x30])?;
-                    self.step = Step::EncapContentInfo;
-                }
-                _ => return Err(misuse("read_version first")),
-            }
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
         }
-        Ok(())
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

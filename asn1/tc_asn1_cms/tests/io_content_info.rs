@@ -59,12 +59,17 @@ fn a_content_info_without_content_reads_back_as_detached() {
 }
 
 #[test]
-fn ending_right_after_begin_skips_the_whole_content_info() {
+fn ending_is_refused_until_the_content_is_taken() {
     let mut encoding = write(Some(b"skipped")).unwrap();
     encoding.extend_from_slice(&[0x05, 0x00]);
     let mut asn1 = Asn1PeekReader::new(Asn1Reader::new(&encoding[..], DecodingOptions::default()));
     let mut info = ContentInfoReader::new(&mut asn1);
     info.begin().unwrap();
+    assert_eq!(info.end().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    info.content_type().unwrap();
+    assert!(info.has_content().unwrap());
+    assert_eq!(info.end().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    info.content().unwrap();
     info.end().unwrap();
     use tc_asn1::io::Asn1Read;
     assert_eq!(asn1.read_header().unwrap().unwrap().as_bytes(), [0x05]);
@@ -96,4 +101,35 @@ fn fields_out_of_order_are_refused() {
         writer.content().err().unwrap().kind(),
         io::ErrorKind::InvalidInput
     );
+}
+
+#[test]
+fn a_reader_refuses_every_call_after_a_read_fails() -> io::Result<()> {
+    let encoding = write(Some(b"hello"))?;
+    let truncated = &encoding[..6];
+    let mut asn1 = Asn1PeekReader::new(Asn1Reader::new(truncated, DecodingOptions::default()));
+    let mut info = ContentInfoReader::new(&mut asn1);
+    info.begin()?;
+    assert!(info.content_type().is_err());
+    let error = info.has_content().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    let error = info.end().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    Ok(())
+}
+
+#[test]
+fn a_call_out_of_order_leaves_the_reader_usable() -> io::Result<()> {
+    let encoding = write(Some(b"hello"))?;
+    let mut asn1 = Asn1PeekReader::new(Asn1Reader::new(&encoding[..], DecodingOptions::default()));
+    let mut info = ContentInfoReader::new(&mut asn1);
+    info.begin()?;
+    let error = info.has_content().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(info.content_type()?, data());
+    assert!(info.has_content()?);
+    let mut content = Vec::new();
+    info.content_octet()?.read_to_end(&mut content)?;
+    assert_eq!(content, b"hello");
+    info.end()
 }

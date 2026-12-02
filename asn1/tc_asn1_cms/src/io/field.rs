@@ -9,6 +9,10 @@ pub(super) fn misuse(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+pub(super) fn failed() -> io::Error {
+    io::Error::other("an earlier read or write failed")
+}
+
 pub(super) fn invalid(error: Asn1Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
@@ -33,14 +37,6 @@ pub(super) fn read_tag<T: Asn1Read>(reader: &mut T, tags: &[u8]) -> io::Result<(
 pub(super) fn enter<T: Asn1Read>(reader: &mut T, tag: u8) -> io::Result<()> {
     read_tag(reader, &[tag])?;
     reader.read_len()?;
-    Ok(())
-}
-
-// 只讀 header，值留給下一次 read_header 略過
-pub(super) fn skip_if<T: Asn1PeekRead>(reader: &mut T, tags: &[u8]) -> io::Result<()> {
-    if peek_is(reader, tags)? {
-        reader.read_header()?;
-    }
     Ok(())
 }
 

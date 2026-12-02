@@ -259,25 +259,6 @@ fn enveloped_data_without_optional_fields_round_trips_through_the_stream() -> Re
 }
 
 #[test]
-fn enveloped_data_fields_left_unread_are_skipped_on_the_way_to_a_later_one() -> Result<()> {
-    let value = EnvelopedData::new(vec![recipient(2), recipient(3)], encrypted(Some(b"secret")))
-        .with_originator_info(OriginatorInfo::new())
-        .with_unprotected_attrs(attrs(7));
-    let streamed = stream_write(&ContentType::ENVELOPED_DATA.oid(), &value, write_enveloped)?;
-    let (_, attrs_read) = stream_read(&streamed, |info| {
-        let mut enveloped = info.content_enveloped_data()?;
-        enveloped.begin()?;
-        enveloped.read_version()?;
-        assert_eq!(enveloped.next_recipient_info()?, Some(recipient(2)));
-        let attrs = enveloped.read_unprotected_attrs()?;
-        enveloped.end()?;
-        Ok(attrs)
-    })?;
-    assert_eq!(attrs_read, Some(attrs(7)));
-    Ok(())
-}
-
-#[test]
 fn enveloped_data_without_recipients_is_refused_by_the_writer() -> Result<()> {
     let mut cursor = Asn1Writer::new(Vec::new(), EncodingOptions::BER);
     let mut info = ContentInfoWriter::new(&mut cursor);
@@ -485,32 +466,6 @@ fn authenticated_data_without_optional_fields_round_trips_through_the_stream() -
     )
 }
 
-#[test]
-fn authenticated_data_read_from_version_straight_to_mac_skips_the_content() -> Result<()> {
-    let value = AuthenticatedData::new(
-        vec![recipient(2)],
-        alg("1.2.840.113549.2.9"),
-        data(&[0x5a; 2500]),
-        Asn1OctetString::new(&[0xa5; 32]),
-    )
-    .with_auth_attrs(attrs(1));
-    let streamed = stream_write(
-        &ContentType::AUTHENTICATED_DATA.oid(),
-        &value,
-        write_authenticated,
-    )?;
-    let (_, mac) = stream_read(&streamed, |info| {
-        let mut authenticated = info.content_authenticated_data()?;
-        authenticated.begin()?;
-        authenticated.read_version()?;
-        let mac = authenticated.read_mac()?;
-        authenticated.end()?;
-        Ok(mac)
-    })?;
-    assert_eq!(&mac, value.mac());
-    Ok(())
-}
-
 // CompressedData
 
 fn write_compressed(
@@ -716,24 +671,82 @@ fn time_stamped_data_without_optional_fields_round_trips_through_the_stream() ->
     )
 }
 
+fn assert_misuse<V: Debug>(result: io::Result<V>) {
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+}
+
 #[test]
-fn time_stamped_data_evidence_read_right_after_version_skips_the_content() -> Result<()> {
-    let value = TimeStampedData::new(evidence())
-        .with_data_uri(Asn1Ia5String::new("https://example.com/doc").unwrap())
-        .with_content(Asn1OctetString::new(&[0x7d; 2048]));
+fn enveloped_data_refuses_a_field_before_the_optional_one_ahead_of_it_is_read() -> Result<()> {
+    let value = EnvelopedData::new(vec![recipient(2)], encrypted(Some(b"secret")));
+    let streamed = stream_write(&ContentType::ENVELOPED_DATA.oid(), &value, write_enveloped)?;
+    let (_, read_back) = stream_read(&streamed, |info| {
+        let mut enveloped = info.content_enveloped_data()?;
+        enveloped.begin()?;
+        enveloped.read_version()?;
+        assert_misuse(enveloped.next_recipient_info());
+        assert_eq!(enveloped.read_originator_info()?, None);
+        assert_eq!(enveloped.next_recipient_info()?, Some(recipient(2)));
+        assert_misuse(enveloped.encrypted_content_info().map(|_| ()));
+        assert_eq!(enveloped.next_recipient_info()?, None);
+        let encrypted = read_encrypted(enveloped.encrypted_content_info()?)?;
+        enveloped.read_unprotected_attrs()?;
+        enveloped.end()?;
+        Ok(encrypted)
+    })?;
+    assert_eq!(&read_back, value.encrypted_content_info());
+    Ok(())
+}
+
+#[test]
+fn authenticated_data_refuses_the_mac_before_the_fields_ahead_of_it() -> Result<()> {
+    let value = AuthenticatedData::new(
+        vec![recipient(2)],
+        alg("1.2.840.113549.2.9"),
+        data(b"hello"),
+        Asn1OctetString::new(&[0xa5; 32]),
+    );
+    let streamed = stream_write(
+        &ContentType::AUTHENTICATED_DATA.oid(),
+        &value,
+        write_authenticated,
+    )?;
+    let mut cursor =
+        Asn1PeekReader::new(Asn1Reader::new(&streamed[..], DecodingOptions::default()));
+    let mut info = ContentInfoReader::new(&mut cursor);
+    info.begin()?;
+    info.content_type()?;
+    assert!(info.has_content()?);
+    let mut authenticated = info.content_authenticated_data()?;
+    authenticated.begin()?;
+    authenticated.read_version()?;
+    assert_misuse(authenticated.read_mac());
+    assert_misuse(authenticated.end());
+    assert_eq!(authenticated.read_originator_info()?, None);
+    Ok(())
+}
+
+#[test]
+fn time_stamped_data_refuses_the_evidence_while_the_content_is_unread() -> Result<()> {
+    let value = TimeStampedData::new(evidence()).with_content(Asn1OctetString::new(b"hello"));
     let streamed = stream_write(
         &ContentType::TIMESTAMPED_DATA.oid(),
         &value,
         write_time_stamped,
     )?;
-    let (_, evidence_read) = stream_read(&streamed, |info| {
+    let (_, read_back) = stream_read(&streamed, |info| {
         let mut stamped = info.content_timestamped_data()?;
         stamped.begin()?;
         stamped.read_version()?;
+        stamped.read_data_uri()?;
+        stamped.read_meta_data()?;
+        assert!(stamped.has_content()?);
+        assert_misuse(stamped.read_temporal_evidence());
+        let mut content = Vec::new();
+        stamped.content_octet()?.read_to_end(&mut content)?;
         let evidence = stamped.read_temporal_evidence()?;
         stamped.end()?;
         Ok(evidence)
     })?;
-    assert_eq!(evidence_read, evidence());
+    assert_eq!(read_back, evidence());
     Ok(())
 }

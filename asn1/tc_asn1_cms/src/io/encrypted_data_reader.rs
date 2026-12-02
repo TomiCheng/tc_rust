@@ -1,4 +1,4 @@
-//! 串流讀取 RFC 5652 §8 `EncryptedData`，方法依下列欄位順序呼叫。
+//! 串流讀取 RFC 5652 §8 `EncryptedData`，方法依下列欄位順序呼叫，每個都要呼叫。
 //!
 //! ```text
 //! EncryptedData ::= SEQUENCE {                      -- begin
@@ -9,8 +9,6 @@
 //!                                                   -- end
 //! UnprotectedAttributes ::= SET SIZE (1..MAX) OF Attribute
 //! ```
-//!
-//! 不需要的欄位可以不呼叫，下一個方法會跳過。
 
 use std::io;
 use std::vec::Vec;
@@ -18,7 +16,7 @@ use std::vec::Vec;
 use tc_asn1::{Asn1Integer, Asn1SetOf};
 use tc_asn1_x500::Attribute;
 
-use super::field::{drain, enter, misuse, read_implicit_opt, read_required, read_tag};
+use super::field::{drain, enter, failed, misuse, read_implicit_opt, read_required};
 use super::{Asn1PeekRead, EncryptedContentInfoReader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,6 +27,7 @@ enum Step {
     EncryptedContentInfo,
     UnprotectedAttrs,
     Ended,
+    Failed,
 }
 
 pub struct EncryptedDataReader<'a, T: Asn1PeekRead> {
@@ -45,48 +44,72 @@ impl<'a, T: Asn1PeekRead> EncryptedDataReader<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        enter(self.reader, 0x30)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            enter(this.reader, 0x30)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn read_version(&mut self) -> io::Result<Asn1Integer> {
-        self.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
-        let version = read_required(self.reader)?;
-        self.step = Step::Version;
-        Ok(version)
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
+            let version = read_required(this.reader)?;
+            this.step = Step::Version;
+            Ok(version)
+        })
     }
 
     pub fn encrypted_content_info(&mut self) -> io::Result<EncryptedContentInfoReader<'_, T>> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "encrypted_content_info right after read_version",
-        )?;
-        self.step = Step::EncryptedContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "encrypted_content_info right after read_version",
+            )?;
+            this.step = Step::EncryptedContentInfo;
+            Ok(())
+        })?;
         Ok(EncryptedContentInfoReader::new(&mut *self.reader))
     }
 
     pub fn read_unprotected_attrs(&mut self) -> io::Result<Option<Vec<Attribute>>> {
-        self.expect(
-            Step::Version,
-            Step::EncryptedContentInfo,
-            "read_unprotected_attrs after read_version, once",
-        )?;
-        if self.step == Step::Version {
-            read_tag(self.reader, &[0x30])?;
-        }
-        let attrs = read_implicit_opt::<Asn1SetOf<Attribute>, _>(self.reader, 0xA1)?;
-        self.step = Step::UnprotectedAttrs;
-        Ok(attrs.map(Asn1SetOf::into_members))
+        self.guard(|this| {
+            this.expect(
+                Step::EncryptedContentInfo,
+                Step::EncryptedContentInfo,
+                "read_unprotected_attrs right after encrypted_content_info",
+            )?;
+            let attrs = read_implicit_opt::<Asn1SetOf<Attribute>, _>(this.reader, 0xA1)?;
+            this.step = Step::UnprotectedAttrs;
+            Ok(attrs.map(Asn1SetOf::into_members))
+        })
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Begun, Step::UnprotectedAttrs, "end after begin, once")?;
-        drain(self.reader)?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::UnprotectedAttrs,
+                Step::UnprotectedAttrs,
+                "end right after read_unprotected_attrs",
+            )?;
+            drain(this.reader)?;
+            this.step = Step::Ended;
+            Ok(())
+        })
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

@@ -15,7 +15,7 @@ use std::io;
 use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
 use tc_asn1::{Asn1Ia5String, Asn1Integer};
 
-use super::field::misuse;
+use super::field::{failed, misuse};
 use crate::tsd::{Evidence, MetaData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +28,7 @@ enum Step {
     Content,
     TemporalEvidence,
     Ended,
+    Failed,
 }
 
 pub struct TimeStampedDataWriter<'a, T: Asn1Write> {
@@ -44,72 +45,105 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
-        self.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-        self.writer.write_value(version)?;
-        self.step = Step::Version;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
+            this.writer.write_value(version)?;
+            this.step = Step::Version;
+            Ok(())
+        })
     }
 
     pub fn write_data_uri(&mut self, data_uri: &Asn1Ia5String) -> io::Result<()> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "write_data_uri right after write_version",
-        )?;
-        self.writer.write_value(data_uri)?;
-        self.step = Step::DataUri;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "write_data_uri right after write_version",
+            )?;
+            this.writer.write_value(data_uri)?;
+            this.step = Step::DataUri;
+            Ok(())
+        })
     }
 
     pub fn write_meta_data(&mut self, meta_data: &MetaData) -> io::Result<()> {
-        self.expect(
-            Step::Version,
-            Step::DataUri,
-            "write_meta_data after write_version, once",
-        )?;
-        self.writer.write_value(meta_data)?;
-        self.step = Step::MetaData;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::DataUri,
+                "write_meta_data after write_version, once",
+            )?;
+            this.writer.write_value(meta_data)?;
+            this.step = Step::MetaData;
+            Ok(())
+        })
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.expect(
-            Step::Version,
-            Step::MetaData,
-            "content_octet after write_version, once",
-        )?;
-        self.step = Step::Content;
-        Asn1OctetWriter::with_writer(&mut *self.writer)
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::MetaData,
+                "content_octet after write_version, once",
+            )?;
+            this.step = Step::Content;
+            Ok(())
+        })?;
+        match Asn1OctetWriter::with_writer(&mut *self.writer) {
+            Ok(octets) => Ok(octets),
+            Err(error) => {
+                self.step = Step::Failed;
+                Err(error)
+            }
+        }
     }
 
     pub fn write_temporal_evidence(&mut self, evidence: &Evidence) -> io::Result<()> {
-        self.expect(
-            Step::Version,
-            Step::Content,
-            "write_temporal_evidence after write_version, once",
-        )?;
-        self.writer.write_value(evidence)?;
-        self.step = Step::TemporalEvidence;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Content,
+                "write_temporal_evidence after write_version, once",
+            )?;
+            this.writer.write_value(evidence)?;
+            this.step = Step::TemporalEvidence;
+            Ok(())
+        })
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(
-            Step::TemporalEvidence,
-            Step::TemporalEvidence,
-            "end after write_temporal_evidence, once",
-        )?;
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::TemporalEvidence,
+                Step::TemporalEvidence,
+                "end after write_temporal_evidence, once",
+            )?;
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

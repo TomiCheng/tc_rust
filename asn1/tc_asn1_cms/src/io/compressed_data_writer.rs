@@ -16,7 +16,7 @@ use tc_asn1::io::{Asn1Length, Asn1Write};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::EncapsulatedContentInfoWriter;
-use super::field::misuse;
+use super::field::{failed, misuse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -26,6 +26,7 @@ enum Step {
     CompressionAlgorithm,
     EncapContentInfo,
     Ended,
+    Failed,
 }
 
 pub struct CompressedDataWriter<'a, T: Asn1Write> {
@@ -42,47 +43,70 @@ impl<'a, T: Asn1Write> CompressedDataWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
-        self.expect(Step::Begun, "write_version right after begin")?;
-        self.writer.write_value(version)?;
-        self.step = Step::Version;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Begun, "write_version right after begin")?;
+            this.writer.write_value(version)?;
+            this.step = Step::Version;
+            Ok(())
+        })
     }
 
     pub fn write_compression_algorithm(
         &mut self,
         algorithm: &AlgorithmIdentifier,
     ) -> io::Result<()> {
-        self.expect(
-            Step::Version,
-            "write_compression_algorithm right after write_version",
-        )?;
-        self.writer.write_value(algorithm)?;
-        self.step = Step::CompressionAlgorithm;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                "write_compression_algorithm right after write_version",
+            )?;
+            this.writer.write_value(algorithm)?;
+            this.step = Step::CompressionAlgorithm;
+            Ok(())
+        })
     }
 
     pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoWriter<'_, T>> {
-        self.expect(
-            Step::CompressionAlgorithm,
-            "encap_content_info right after write_compression_algorithm",
-        )?;
-        self.step = Step::EncapContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::CompressionAlgorithm,
+                "encap_content_info right after write_compression_algorithm",
+            )?;
+            this.step = Step::EncapContentInfo;
+            Ok(())
+        })?;
         Ok(EncapsulatedContentInfoWriter::new(&mut *self.writer))
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::EncapContentInfo, "end after encap_content_info, once")?;
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::EncapContentInfo, "end after encap_content_info, once")?;
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, step: Step, message: &'static str) -> io::Result<()> {

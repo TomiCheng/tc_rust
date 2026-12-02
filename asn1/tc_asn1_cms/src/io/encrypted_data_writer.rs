@@ -17,7 +17,7 @@ use tc_asn1::{Asn1Integer, Asn1SetOf, Implicit};
 use tc_asn1_x500::Attribute;
 
 use super::EncryptedContentInfoWriter;
-use super::field::misuse;
+use super::field::{failed, misuse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -27,6 +27,7 @@ enum Step {
     EncryptedContentInfo,
     UnprotectedAttrs,
     Ended,
+    Failed,
 }
 
 pub struct EncryptedDataWriter<'a, T: Asn1Write> {
@@ -43,51 +44,74 @@ impl<'a, T: Asn1Write> EncryptedDataWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
-        self.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-        self.writer.write_value(version)?;
-        self.step = Step::Version;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
+            this.writer.write_value(version)?;
+            this.step = Step::Version;
+            Ok(())
+        })
     }
 
     pub fn encrypted_content_info(&mut self) -> io::Result<EncryptedContentInfoWriter<'_, T>> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "encrypted_content_info right after write_version",
-        )?;
-        self.step = Step::EncryptedContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "encrypted_content_info right after write_version",
+            )?;
+            this.step = Step::EncryptedContentInfo;
+            Ok(())
+        })?;
         Ok(EncryptedContentInfoWriter::new(&mut *self.writer))
     }
 
     pub fn write_unprotected_attrs(&mut self, attrs: &[Attribute]) -> io::Result<()> {
-        self.expect(
-            Step::EncryptedContentInfo,
-            Step::EncryptedContentInfo,
-            "write_unprotected_attrs after encrypted_content_info, once",
-        )?;
-        let attrs = Asn1SetOf::new(attrs.to_vec());
-        self.writer.write_value(&Implicit::new(&[0xA1], &attrs))?;
-        self.step = Step::UnprotectedAttrs;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::EncryptedContentInfo,
+                Step::EncryptedContentInfo,
+                "write_unprotected_attrs after encrypted_content_info, once",
+            )?;
+            let attrs = Asn1SetOf::new(attrs.to_vec());
+            this.writer.write_value(&Implicit::new(&[0xA1], &attrs))?;
+            this.step = Step::UnprotectedAttrs;
+            Ok(())
+        })
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(
-            Step::EncryptedContentInfo,
-            Step::UnprotectedAttrs,
-            "end after encrypted_content_info, once",
-        )?;
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::EncryptedContentInfo,
+                Step::UnprotectedAttrs,
+                "end after encrypted_content_info, once",
+            )?;
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

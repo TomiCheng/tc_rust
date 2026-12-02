@@ -25,6 +25,8 @@ use super::EncapsulatedContentInfoWriter;
 use crate::content::{CertificateChoices, RevocationInfoChoice};
 use crate::signed::SignerInfo;
 
+use super::field::failed;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Start,
@@ -36,6 +38,7 @@ enum Step {
     Crls,
     SignerInfos,
     Ended,
+    Failed,
 }
 
 /// ```
@@ -88,85 +91,102 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
-        self.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-        self.writer.write_value(version)?;
-        self.step = Step::Version;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
+            this.writer.write_value(version)?;
+            this.step = Step::Version;
+            Ok(())
+        })
     }
 
     pub fn write_digest_algorithms(
         &mut self,
         algorithms: &[AlgorithmIdentifier],
     ) -> io::Result<()> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "write_digest_algorithms right after write_version",
-        )?;
-        self.writer
-            .write_value(&Asn1SetOf::new(algorithms.to_vec()))?;
-        self.step = Step::DigestAlgorithms;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "write_digest_algorithms right after write_version",
+            )?;
+            this.writer
+                .write_value(&Asn1SetOf::new(algorithms.to_vec()))?;
+            this.step = Step::DigestAlgorithms;
+            Ok(())
+        })
     }
 
     pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoWriter<'_, T>> {
-        self.expect(
-            Step::DigestAlgorithms,
-            Step::DigestAlgorithms,
-            "encap_content_info right after write_digest_algorithms",
-        )?;
-        self.step = Step::EncapContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::DigestAlgorithms,
+                Step::DigestAlgorithms,
+                "encap_content_info right after write_digest_algorithms",
+            )?;
+            this.step = Step::EncapContentInfo;
+            Ok(())
+        })?;
         Ok(EncapsulatedContentInfoWriter::new(&mut *self.writer))
     }
 
     pub fn write_certificate(&mut self, certificate: &CertificateChoices) -> io::Result<()> {
-        self.write_in(
-            certificate,
-            0xA0,
-            Step::Certificates,
-            "write_certificate after encap_content_info, before crls",
-        )
+        self.guard(|this| {
+            this.write_in(
+                certificate,
+                0xA0,
+                Step::Certificates,
+                "write_certificate after encap_content_info, before crls",
+            )
+        })
     }
 
     pub fn write_crl(&mut self, crl: &RevocationInfoChoice) -> io::Result<()> {
-        self.write_in(
-            crl,
-            0xA1,
-            Step::Crls,
-            "write_crl after encap_content_info, before signer infos",
-        )
+        self.guard(|this| {
+            this.write_in(
+                crl,
+                0xA1,
+                Step::Crls,
+                "write_crl after encap_content_info, before signer infos",
+            )
+        })
     }
 
     pub fn write_signer_info(&mut self, signer_info: &SignerInfo) -> io::Result<()> {
-        self.write_in(
-            signer_info,
-            0x31,
-            Step::SignerInfos,
-            "write_signer_info after encap_content_info",
-        )
+        self.guard(|this| {
+            this.write_in(
+                signer_info,
+                0x31,
+                Step::SignerInfos,
+                "write_signer_info after encap_content_info",
+            )
+        })
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(
-            Step::EncapContentInfo,
-            Step::SignerInfos,
-            "end after encap_content_info, once",
-        )?;
-        if self.step != Step::SignerInfos {
-            self.open_set(0x31, Step::SignerInfos)?;
-        }
-        self.writer.write_foot()?;
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            this.expect(
+                Step::EncapContentInfo,
+                Step::SignerInfos,
+                "end after encap_content_info, once",
+            )?;
+            if this.step != Step::SignerInfos {
+                this.open_set(0x31, Step::SignerInfos)?;
+            }
+            this.writer.write_foot()?;
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
     }
 
     fn write_in<V: Encode>(
@@ -192,6 +212,18 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
         self.writer.write_len(Asn1Length::Indefinite)?;
         self.step = set;
         Ok(())
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {

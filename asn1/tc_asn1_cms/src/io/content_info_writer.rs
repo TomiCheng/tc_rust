@@ -13,6 +13,7 @@ use std::io;
 use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
 
+use super::field::failed;
 use super::{
     AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter, DigestedDataWriter,
     EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter, TimeStampedDataWriter,
@@ -25,6 +26,7 @@ enum Step {
     ContentType,
     InContent,
     Ended,
+    Failed,
 }
 
 /// ```
@@ -62,80 +64,106 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, "begin once, first")?;
-        self.writer.write_header(&[0x30])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, "begin once, first")?;
+            this.writer.write_header(&[0x30])?;
+            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn write_content_type(&mut self, content_type: &Asn1Oid) -> io::Result<()> {
-        self.expect(Step::Begun, "write_content_type right after begin")?;
-        self.writer.write_value(content_type)?;
-        self.step = Step::ContentType;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Begun, "write_content_type right after begin")?;
+            this.writer.write_value(content_type)?;
+            this.step = Step::ContentType;
+            Ok(())
+        })
     }
 
     pub fn content(&mut self) -> io::Result<&mut T> {
-        self.open_content("content after write_content_type, once")?;
+        self.guard(|this| this.open_content("content after write_content_type, once"))?;
         Ok(&mut *self.writer)
     }
 
     pub fn content_signed_data(&mut self) -> io::Result<SignedDataWriter<'_, T>> {
-        self.open_content("content_signed_data after write_content_type, once")?;
+        self.guard(|this| this.open_content("content_signed_data after write_content_type, once"))?;
         Ok(SignedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_enveloped_data(&mut self) -> io::Result<EnvelopedDataWriter<'_, T>> {
-        self.open_content("content_enveloped_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_enveloped_data after write_content_type, once")
+        })?;
         Ok(EnvelopedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_digested_data(&mut self) -> io::Result<DigestedDataWriter<'_, T>> {
-        self.open_content("content_digested_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_digested_data after write_content_type, once")
+        })?;
         Ok(DigestedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_encrypted_data(&mut self) -> io::Result<EncryptedDataWriter<'_, T>> {
-        self.open_content("content_encrypted_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_encrypted_data after write_content_type, once")
+        })?;
         Ok(EncryptedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_authenticated_data(&mut self) -> io::Result<AuthenticatedDataWriter<'_, T>> {
-        self.open_content("content_authenticated_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_authenticated_data after write_content_type, once")
+        })?;
         Ok(AuthenticatedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_compressed_data(&mut self) -> io::Result<CompressedDataWriter<'_, T>> {
-        self.open_content("content_compressed_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_compressed_data after write_content_type, once")
+        })?;
         Ok(CompressedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_auth_enveloped_data(&mut self) -> io::Result<AuthEnvelopedDataWriter<'_, T>> {
-        self.open_content("content_auth_enveloped_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_auth_enveloped_data after write_content_type, once")
+        })?;
         Ok(AuthEnvelopedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_timestamped_data(&mut self) -> io::Result<TimeStampedDataWriter<'_, T>> {
-        self.open_content("content_timestamped_data after write_content_type, once")?;
+        self.guard(|this| {
+            this.open_content("content_timestamped_data after write_content_type, once")
+        })?;
         Ok(TimeStampedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.open_content("content_octet after write_content_type, once")?;
-        Asn1OctetWriter::with_writer(&mut *self.writer)
+        self.guard(|this| this.open_content("content_octet after write_content_type, once"))?;
+        match Asn1OctetWriter::with_writer(&mut *self.writer) {
+            Ok(octets) => Ok(octets),
+            Err(error) => {
+                self.step = Step::Failed;
+                Err(error)
+            }
+        }
     }
 
     pub fn end(&mut self) -> io::Result<()> {
-        if self.step != Step::ContentType && self.step != Step::InContent {
-            return Err(misuse("end after write_content_type, once"));
-        }
-        if self.step == Step::InContent {
-            self.writer.write_foot()?;
-        }
-        self.writer.write_foot()?;
-        self.step = Step::Ended;
-        Ok(())
+        self.guard(|this| {
+            if this.step != Step::ContentType && this.step != Step::InContent {
+                return Err(misuse("end after write_content_type, once"));
+            }
+            if this.step == Step::InContent {
+                this.writer.write_foot()?;
+            }
+            this.writer.write_foot()?;
+            this.step = Step::Ended;
+            Ok(())
+        })
     }
 
     fn open_content(&mut self, message: &'static str) -> io::Result<()> {
@@ -144,6 +172,18 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
         self.writer.write_len(Asn1Length::Indefinite)?;
         self.step = Step::InContent;
         Ok(())
+    }
+
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, step: Step, message: &'static str) -> io::Result<()> {

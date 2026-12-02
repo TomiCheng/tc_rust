@@ -1,4 +1,4 @@
-//! 串流讀取 RFC 5652 §5.1 `SignedData`，方法依下列欄位順序呼叫。
+//! 串流讀取 RFC 5652 §5.1 `SignedData`，方法依下列欄位順序呼叫，每個都要呼叫。
 //!
 //! ```text
 //! SignedData ::= SEQUENCE {                         -- begin
@@ -6,10 +6,10 @@
 //!     digestAlgorithms DigestAlgorithmIdentifiers,  -- read_digest_algorithms
 //!     encapContentInfo EncapsulatedContentInfo,     -- encap_content_info
 //!     certificates [0] IMPLICIT CertificateSet OPTIONAL,
-//!                                                   -- next_certificate，逐筆
+//!                                                   -- next_certificate，讀到 None
 //!     crls [1] IMPLICIT RevocationInfoChoices OPTIONAL,
-//!                                                   -- next_crl，逐筆
-//!     signerInfos SignerInfos }                     -- next_signer_info，逐筆
+//!                                                   -- next_crl，讀到 None
+//!     signerInfos SignerInfos }                     -- next_signer_info，讀到 None
 //!                                                   -- end
 //! DigestAlgorithmIdentifiers ::= SET OF DigestAlgorithmIdentifier
 //! SignerInfos ::= SET OF SignerInfo
@@ -25,6 +25,8 @@ use super::{Asn1PeekRead, EncapsulatedContentInfoReader};
 use crate::content::{CertificateChoices, RevocationInfoChoice};
 use crate::signed::SignerInfo;
 
+use super::field::failed;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Start,
@@ -39,6 +41,7 @@ enum Step {
     SignerInfos,
     SignerInfosEnded,
     Ended,
+    Failed,
 }
 
 // 三個 SET 的 tag、讀到一半與讀完的狀態，依 schema 順序
@@ -104,6 +107,7 @@ const SETS: [(u8, Step, Step); 3] = [
 ///     while let Some(certificate) = signed.next_certificate()? {
 ///         // 收集憑證
 ///     }
+///     while let Some(_crl) = signed.next_crl()? {}
 ///     while let Some(signer_info) = signed.next_signer_info()? {
 ///         // 用憑證驗證每個簽章者
 ///     }
@@ -126,95 +130,99 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
-        self.expect(Step::Start, Step::Start, "begin once, first")?;
-        let tag = self
-            .reader
-            .read_header()?
-            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-        if tag.as_bytes() != [0x30] {
-            return Err(invalid(Asn1Error::UnexpectedTag));
-        }
-        self.reader.read_len()?;
-        self.step = Step::Begun;
-        Ok(())
+        self.guard(|this| {
+            this.expect(Step::Start, Step::Start, "begin once, first")?;
+            let tag = this
+                .reader
+                .read_header()?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            if tag.as_bytes() != [0x30] {
+                return Err(invalid(Asn1Error::UnexpectedTag));
+            }
+            this.reader.read_len()?;
+            this.step = Step::Begun;
+            Ok(())
+        })
     }
 
     pub fn read_version(&mut self) -> io::Result<Asn1Integer> {
-        self.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
-        let version = self
-            .reader
-            .read_value::<Asn1Integer>()?
-            .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
-        self.step = Step::Version;
-        Ok(version)
+        self.guard(|this| {
+            this.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
+            let version = this
+                .reader
+                .read_value::<Asn1Integer>()?
+                .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
+            this.step = Step::Version;
+            Ok(version)
+        })
     }
 
     pub fn read_digest_algorithms(&mut self) -> io::Result<Vec<AlgorithmIdentifier>> {
-        self.expect(
-            Step::Version,
-            Step::Version,
-            "read_digest_algorithms right after read_version",
-        )?;
-        let algorithms = self
-            .reader
-            .read_value::<Asn1SetOf<AlgorithmIdentifier>>()?
-            .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
-        self.step = Step::DigestAlgorithms;
-        Ok(algorithms.into_members())
+        self.guard(|this| {
+            this.expect(
+                Step::Version,
+                Step::Version,
+                "read_digest_algorithms right after read_version",
+            )?;
+            let algorithms = this
+                .reader
+                .read_value::<Asn1SetOf<AlgorithmIdentifier>>()?
+                .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
+            this.step = Step::DigestAlgorithms;
+            Ok(algorithms.into_members())
+        })
     }
 
     pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoReader<'_, T>> {
-        self.expect(
-            Step::DigestAlgorithms,
-            Step::DigestAlgorithms,
-            "encap_content_info right after read_digest_algorithms",
-        )?;
-        self.step = Step::EncapContentInfo;
+        self.guard(|this| {
+            this.expect(
+                Step::DigestAlgorithms,
+                Step::DigestAlgorithms,
+                "encap_content_info right after read_digest_algorithms",
+            )?;
+            this.step = Step::EncapContentInfo;
+            Ok(())
+        })?;
         Ok(EncapsulatedContentInfoReader::new(&mut *self.reader))
     }
 
     pub fn next_certificate(&mut self) -> io::Result<Option<CertificateChoices>> {
-        self.next_in(0, "next_certificate after encap_content_info")
+        self.guard(|this| this.next_in(0, "next_certificate after encap_content_info"))
     }
 
     pub fn next_crl(&mut self) -> io::Result<Option<RevocationInfoChoice>> {
-        self.next_in(
-            1,
-            "next_crl after encap_content_info, before next_signer_info",
-        )
+        self.guard(|this| this.next_in(1, "next_crl after next_certificate gives None"))
     }
 
     pub fn next_signer_info(&mut self) -> io::Result<Option<SignerInfo>> {
-        self.next_in(2, "next_signer_info after encap_content_info")
+        self.guard(|this| this.next_in(2, "next_signer_info after next_crl gives None"))
     }
 
+    // 每個 SET 都要呼叫，讀到 None 才能往下；可選的 SET 不存在時第一次就回 None
     fn next_in<V: Decode>(&mut self, index: usize, message: &'static str) -> io::Result<Option<V>> {
         let (tag, inside, ended) = SETS[index];
-        self.expect(Step::EncapContentInfo, ended, message)?;
+        let before = if index == 0 {
+            Step::EncapContentInfo
+        } else {
+            SETS[index - 1].2
+        };
+        self.expect(before, ended, message)?;
         if self.step == ended {
             return Ok(None);
         }
-        if self.step != inside {
-            self.leave_set()?;
-            loop {
-                let peeked = self.reader.peek_header()?.map(|t| t.as_bytes().to_vec());
-                match peeked {
-                    Some(found) if found == [tag] => {
-                        self.reader.read_header()?;
-                        self.reader.read_len()?;
-                        self.step = inside;
-                        break;
-                    }
-                    Some(found) if SETS[..index].iter().any(|set| found == [set.0]) => {
-                        self.reader.read_header()?;
-                    }
-                    _ if index < 2 => {
-                        self.step = ended;
-                        return Ok(None);
-                    }
-                    _ => return Err(invalid(Asn1Error::MalformedValue)),
+        if self.step == before {
+            let present =
+                matches!(self.reader.peek_header()?, Some(found) if found.as_bytes() == [tag]);
+            if !present {
+                if index == 2 {
+                    return Err(invalid(Asn1Error::UnexpectedTag));
                 }
+                self.step = ended;
+                return Ok(None);
             }
+            self.reader.read_header()?;
+            self.reader.read_len()?;
+            self.step = inside;
         }
         let value = self.reader.read_value::<V>()?;
         if value.is_none() {
@@ -223,21 +231,29 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         Ok(value)
     }
 
-    // 停在某個 SET 裡面時，讀掉它剩下的成員並離開
-    fn leave_set(&mut self) -> io::Result<()> {
-        if let Some(set) = SETS.iter().find(|set| set.1 == self.step) {
-            while self.reader.read_header()?.is_some() {}
-            self.step = set.2;
-        }
-        Ok(())
+    pub fn end(&mut self) -> io::Result<()> {
+        self.guard(|this| {
+            this.expect(
+                Step::SignerInfosEnded,
+                Step::SignerInfosEnded,
+                "end after next_signer_info gives None",
+            )?;
+            while this.reader.read_header()?.is_some() {}
+            this.step = Step::Ended;
+            Ok(())
+        })
     }
 
-    pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Begun, Step::SignerInfosEnded, "end after begin, once")?;
-        self.leave_set()?;
-        while self.reader.read_header()?.is_some() {}
-        self.step = Step::Ended;
-        Ok(())
+    // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算
+    fn guard<V>(&mut self, f: impl FnOnce(&mut Self) -> io::Result<V>) -> io::Result<V> {
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        let result = f(self);
+        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::InvalidInput) {
+            self.step = Step::Failed;
+        }
+        result
     }
 
     fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {
