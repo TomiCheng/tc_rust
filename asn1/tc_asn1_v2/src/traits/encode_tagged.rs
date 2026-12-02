@@ -4,15 +4,7 @@ use crate::{Asn1Length, Asn1Writer, EncodeContent, EncodingOptions, EncodingType
 
 pub trait EncodeTagged: EncodeContent {
     fn encoded_len_tagged(&self, tag: &[u8], rules: &EncodingOptions) -> u64 {
-        let content = self.content_len(rules);
-        let (len, end) = if indefinite(tag, rules) {
-            (1, 2)
-        } else {
-            (length_octets(content), 0)
-        };
-        (tag.len() as u64 + len)
-            .saturating_add(content)
-            .saturating_add(end)
+        default_encoded_len_tagged(self, tag, rules)
     }
 
     fn encode_tagged(
@@ -35,21 +27,54 @@ pub trait EncodeTagged: EncodeContent {
         rules: &EncodingOptions,
         out: &mut Asn1Writer<W>,
     ) -> io::Result<()> {
-        let constructed = tag.first().is_some_and(|first| first & 0x20 != 0);
-        let len = if indefinite(tag, rules) {
-            Asn1Length::Indefinite
-        } else {
-            Asn1Length::Definite(self.content_len(rules))
-        };
-        if constructed {
-            out.begin(tag, len)?;
-            self.encode_content_to_writer(rules, out)?;
-            out.end()
-        } else {
-            out.primitive(tag, len)?;
-            self.encode_content_to_writer(rules, out)
-        }
+        default_encode_tagged_to_writer(self, tag, rules, out)
     }
+}
+
+pub(crate) fn default_encoded_len_tagged<T: EncodeContent + ?Sized>(
+    value: &T,
+    tag: &[u8],
+    rules: &EncodingOptions,
+) -> u64 {
+    let content = value.content_len(rules);
+    let (len, end) = if indefinite(tag, rules) {
+        (1, 2)
+    } else {
+        (length_octets(content), 0)
+    };
+    (tag.len() as u64 + len)
+        .saturating_add(content)
+        .saturating_add(end)
+}
+
+pub(crate) fn default_encode_tagged_to_writer<T: EncodeContent + ?Sized, W: Write>(
+    value: &T,
+    tag: &[u8],
+    rules: &EncodingOptions,
+    out: &mut Asn1Writer<W>,
+) -> io::Result<()> {
+    let constructed = tag.first().is_some_and(|first| first & 0x20 != 0);
+    let len = if indefinite(tag, rules) {
+        Asn1Length::Indefinite
+    } else {
+        Asn1Length::Definite(value.content_len(rules))
+    };
+    if constructed {
+        out.begin(tag, len)?;
+        value.encode_content_to_writer(rules, out)?;
+        out.end()
+    } else {
+        out.primitive(tag, len)?;
+        value.encode_content_to_writer(rules, out)
+    }
+}
+
+pub(crate) fn constructed_tag(tag: &[u8]) -> Vec<u8> {
+    let mut tag = tag.to_vec();
+    if let Some(first) = tag.first_mut() {
+        *first |= 0x20;
+    }
+    tag
 }
 
 fn indefinite(tag: &[u8], rules: &EncodingOptions) -> bool {

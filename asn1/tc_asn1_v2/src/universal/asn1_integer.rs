@@ -242,7 +242,7 @@ impl DecodeInner for Asn1Integer {
         reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
     ) -> io::Result<Self> {
-        crate::traits::decode_inner::read_tag(reader, Self::TAG)?;
+        crate::traits::decode_inner::expect_tag(reader, Self::TAG)?;
         Self::decode_content_from_reader(reader, context)
     }
 }

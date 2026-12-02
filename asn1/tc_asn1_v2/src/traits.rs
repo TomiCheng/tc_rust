@@ -3,7 +3,7 @@ mod decode_content;
 pub(crate) mod decode_inner;
 mod encode;
 mod encode_content;
-mod encode_tagged;
+pub(crate) mod encode_tagged;
 
 pub use decode::Decode;
 pub use decode_content::DecodeContent;

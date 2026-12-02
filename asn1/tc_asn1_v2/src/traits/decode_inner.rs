@@ -5,6 +5,7 @@ use crate::{Asn1Reader, DecodingContext};
 pub trait DecodeInner: Sized {
     fn decode_inner(buff: &[u8], context: &mut DecodingContext) -> io::Result<(usize, Self)> {
         let mut reader = Asn1Reader::new(buff, context.options().clone());
+        read_node(&mut reader)?;
         let value = Self::decode_inner_from_reader(&mut reader, context)?;
         Ok((buff.len() - reader.into_inner().len(), value))
     }
@@ -15,10 +16,14 @@ pub trait DecodeInner: Sized {
     ) -> io::Result<Self>;
 }
 
-pub(crate) fn read_tag<R: Read>(reader: &mut Asn1Reader<R>, tag: &[u8]) -> io::Result<()> {
+pub(crate) fn read_node<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<()> {
     if reader.read()?.is_none() {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
+    Ok(())
+}
+
+pub(crate) fn expect_tag<R: Read>(reader: &Asn1Reader<R>, tag: &[u8]) -> io::Result<()> {
     if !reader.header().starts_with(tag) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected tag"));
     }
@@ -48,8 +53,10 @@ mod tests {
     fn values_decode_one_after_another_from_the_reader() {
         let input = [0x01, 0x01, 0xFF, 0x05, 0x00];
         let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        reader.read().unwrap();
         let boolean = Asn1Boolean::decode_inner_from_reader(&mut reader, &mut ber()).unwrap();
         assert!(boolean.is_true());
+        reader.read().unwrap();
         Asn1Null::decode_inner_from_reader(&mut reader, &mut ber()).unwrap();
         assert_eq!(reader.read().unwrap(), None);
     }

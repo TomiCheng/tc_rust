@@ -1,5 +1,6 @@
 use std::io::{self, Read};
 
+use super::decode_inner::read_node;
 use crate::{Asn1Reader, DecodeInner, DecodingContext, DecodingOptions};
 
 pub trait Decode: DecodeInner {
@@ -17,11 +18,13 @@ pub trait Decode: DecodeInner {
 
     fn decode_from_reader<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<Self> {
         let mut context = DecodingContext::new(reader.options().clone());
+        read_node(reader)?;
         Self::decode_inner_from_reader(reader, &mut context)
     }
 
     fn decode_der_from_reader<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<Self> {
         let mut context = DecodingContext::new_der(reader.options().clone());
+        read_node(reader)?;
         Self::decode_inner_from_reader(reader, &mut context)
     }
 }
@@ -47,7 +50,11 @@ mod tests {
     fn decode_from_reader_takes_the_next_value_with_the_reader_options() {
         let input = [0x01, 0x01, 0x01, 0x01, 0x01, 0x01];
         let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
-        assert!(Asn1Boolean::decode_from_reader(&mut reader).unwrap().is_true());
+        assert!(
+            Asn1Boolean::decode_from_reader(&mut reader)
+                .unwrap()
+                .is_true()
+        );
         let error = Asn1Boolean::decode_der_from_reader(&mut reader).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
