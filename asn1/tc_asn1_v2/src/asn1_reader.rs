@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 
-use crate::{Asn1Class, DecodingOptions, Kind};
+use crate::{Asn1Class, Asn1Length, DecodingOptions, Kind};
 
 const MAX_TAG_LEN: usize = 6;
 
@@ -8,6 +8,7 @@ pub struct Asn1Reader<R: Read> {
     inner: R,
     options: DecodingOptions,
     header: Vec<u8>,
+    length: Option<Asn1Length>,
     levels: Vec<Option<u64>>,
     position: u64,
     pending: u64,
@@ -19,6 +20,7 @@ impl<R: Read> Asn1Reader<R> {
             inner,
             options,
             header: Vec::new(),
+            length: None,
             levels: Vec::new(),
             position: 0,
             pending: 0,
@@ -37,16 +39,22 @@ impl<R: Read> Asn1Reader<R> {
         self.header.first().map(|&first| Asn1Class::of(first))
     }
 
+    pub fn length(&self) -> Option<Asn1Length> {
+        self.length
+    }
+
     pub fn read(&mut self) -> io::Result<Option<Kind>> {
         let result = self.read_node();
         if result.is_err() {
             self.header.clear();
+            self.length = None;
         }
         result
     }
 
     fn read_node(&mut self) -> io::Result<Option<Kind>> {
         self.header.clear();
+        self.length = None;
         self.skip_pending()?;
         if let Some(&Some(end)) = self.levels.last() {
             if self.position == end {
@@ -84,6 +92,7 @@ impl<R: Read> Asn1Reader<R> {
             }
         }
 
+        self.length = Some(len.map_or(Asn1Length::Indefinite, Asn1Length::Definite));
         if self.header[0] & 0x20 != 0 {
             if self.levels.len() >= self.options.depth() as usize {
                 return Err(invalid("nesting exceeds the depth limit"));
@@ -211,6 +220,24 @@ mod tests {
         }
         assert_eq!(headers, [vec![0x30, 0x80], vec![0x02, 0x01], vec![]]);
         assert!(reader.header().is_empty());
+    }
+
+    #[test]
+    fn length_is_definite_or_indefinite_and_none_after_end() {
+        let input = [0x30, 0x80, 0x02, 0x01, 0x01, 0x00, 0x00];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        let mut lengths = Vec::new();
+        while reader.read().unwrap().is_some() {
+            lengths.push(reader.length());
+        }
+        assert_eq!(
+            lengths,
+            [
+                Some(Asn1Length::Indefinite),
+                Some(Asn1Length::Definite(1)),
+                None
+            ]
+        );
     }
 
     #[test]
