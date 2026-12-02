@@ -1,3 +1,19 @@
+//! 串流寫出 RFC 5652 §6.1 `EnvelopedData`，方法依下列欄位順序呼叫。
+//!
+//! ```text
+//! EnvelopedData ::= SEQUENCE {                      -- begin
+//!     version CMSVersion,                           -- write_version
+//!     originatorInfo [0] IMPLICIT OriginatorInfo OPTIONAL,
+//!                                                   -- （未實作）
+//!     recipientInfos RecipientInfos,                -- （未實作）
+//!     encryptedContentInfo EncryptedContentInfo,    -- （未實作）
+//!     unprotectedAttrs [1] IMPLICIT UnprotectedAttributes OPTIONAL }
+//!                                                   -- （未實作）
+//!                                                   -- end
+//! RecipientInfos ::= SET SIZE (1..MAX) OF RecipientInfo
+//! UnprotectedAttributes ::= SET SIZE (1..MAX) OF Attribute
+//! ```
+
 use std::io::{self, Write};
 
 use tc_asn1::io::{Asn1Length, Asn1Write, Asn1Writer};

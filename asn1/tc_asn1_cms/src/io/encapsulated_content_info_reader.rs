@@ -1,3 +1,14 @@
+//! 串流讀取 RFC 5652 §5.2 `EncapsulatedContentInfo`，方法依下列欄位順序呼叫。
+//!
+//! ```text
+//! EncapsulatedContentInfo ::= SEQUENCE {            -- begin
+//!     eContentType ContentType,                     -- content_type
+//!     eContent [0] EXPLICIT OCTET STRING OPTIONAL } -- has_content，再 content_octet／content
+//!                                                   -- end
+//! ```
+//!
+//! PKCS #7 的 eContent 可以不是 OCTET STRING（例如 Authenticode），這時用 `content`。
+
 use std::io;
 
 use tc_asn1::io::Asn1OctetReader;
@@ -69,6 +80,18 @@ impl<'a, T: Asn1PeekRead> EncapsulatedContentInfoReader<'a, T> {
             };
         }
         Ok(self.step == Step::HasContent)
+    }
+
+    pub fn content(&mut self) -> io::Result<&mut T> {
+        self.expect(
+            Step::HasContent,
+            Step::HasContent,
+            "content after has_content gives true",
+        )?;
+        self.reader.read_header()?;
+        self.reader.read_len()?;
+        self.step = Step::InContent;
+        Ok(&mut *self.reader)
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {

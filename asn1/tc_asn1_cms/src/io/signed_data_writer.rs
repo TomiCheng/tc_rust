@@ -1,3 +1,20 @@
+//! 串流寫出 RFC 5652 §5.1 `SignedData`，方法依下列欄位順序呼叫。
+//!
+//! ```text
+//! SignedData ::= SEQUENCE {                         -- begin
+//!     version CMSVersion,                           -- write_version
+//!     digestAlgorithms DigestAlgorithmIdentifiers,  -- write_digest_algorithms
+//!     encapContentInfo EncapsulatedContentInfo,     -- encap_content_info
+//!     certificates [0] IMPLICIT CertificateSet OPTIONAL,
+//!                                                   -- write_certificate，可重複或不寫
+//!     crls [1] IMPLICIT RevocationInfoChoices OPTIONAL,
+//!                                                   -- write_crl，可重複或不寫
+//!     signerInfos SignerInfos }                     -- write_signer_info，可重複或不寫
+//!                                                   -- end
+//! DigestAlgorithmIdentifiers ::= SET OF DigestAlgorithmIdentifier
+//! SignerInfos ::= SET OF SignerInfo
+//! ```
+
 use std::io;
 
 use tc_asn1::io::{Asn1Length, Asn1Write};

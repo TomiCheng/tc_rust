@@ -1,3 +1,20 @@
+//! 串流讀取 RFC 5652 §5.1 `SignedData`，方法依下列欄位順序呼叫。
+//!
+//! ```text
+//! SignedData ::= SEQUENCE {                         -- begin
+//!     version CMSVersion,                           -- read_version
+//!     digestAlgorithms DigestAlgorithmIdentifiers,  -- read_digest_algorithms
+//!     encapContentInfo EncapsulatedContentInfo,     -- encap_content_info
+//!     certificates [0] IMPLICIT CertificateSet OPTIONAL,
+//!                                                   -- next_certificate，逐筆
+//!     crls [1] IMPLICIT RevocationInfoChoices OPTIONAL,
+//!                                                   -- next_crl，逐筆
+//!     signerInfos SignerInfos }                     -- next_signer_info，逐筆
+//!                                                   -- end
+//! DigestAlgorithmIdentifiers ::= SET OF DigestAlgorithmIdentifier
+//! SignerInfos ::= SET OF SignerInfo
+//! ```
+
 use std::io;
 use std::vec::Vec;
 

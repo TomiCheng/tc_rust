@@ -1,3 +1,13 @@
+//! 串流讀取 RFC 5652 §3 `ContentInfo`，方法依下列欄位順序呼叫。
+//!
+//! ```text
+//! ContentInfo ::= SEQUENCE {                        -- begin
+//!     contentType ContentType,                      -- content_type
+//!     content [0] EXPLICIT ANY DEFINED BY contentType OPTIONAL }
+//!                                                   -- has_content，再 content_signed_data／content_octet／content
+//!                                                   -- end
+//! ```
+
 use std::io;
 
 use tc_asn1::io::Asn1OctetReader;

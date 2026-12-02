@@ -1,3 +1,13 @@
+//! 串流讀取 RFC 5652 §6.1 `EncryptedContentInfo`。
+//!
+//! ```text
+//! EncryptedContentInfo ::= SEQUENCE {               -- （未實作）
+//!     contentType ContentType,
+//!     contentEncryptionAlgorithm ContentEncryptionAlgorithmIdentifier,
+//!     encryptedContent [0] IMPLICIT EncryptedContent OPTIONAL }
+//! EncryptedContent ::= OCTET STRING
+//! ```
+
 use super::Asn1PeekRead;
 
 pub struct EncryptedContentInfoReader<'a, T: Asn1PeekRead> {
