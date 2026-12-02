@@ -1,7 +1,9 @@
 use std::io::{self, Read};
 
-use tc_asn1::io::{Asn1Read, Asn1Reader};
+use tc_asn1::io::Asn1Reader;
 use tc_asn1::{Asn1Error, Asn1Integer, DecodingOptions};
+
+use super::{Asn1PeekRead, Asn1PeekReader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -11,18 +13,18 @@ enum Step {
     Ended,
 }
 
-pub struct EnvelopedDataReader<T: Asn1Read> {
+pub struct EnvelopedDataReader<T: Asn1PeekRead> {
     reader: T,
     step: Step,
 }
 
-impl<R: Read> EnvelopedDataReader<Asn1Reader<R>> {
+impl<R: Read> EnvelopedDataReader<Asn1PeekReader<Asn1Reader<R>>> {
     pub fn from_read(inner: R, options: DecodingOptions) -> Self {
-        Self::new(Asn1Reader::new(inner, options))
+        Self::new(Asn1PeekReader::new(Asn1Reader::new(inner, options)))
     }
 }
 
-impl<T: Asn1Read> EnvelopedDataReader<T> {
+impl<T: Asn1PeekRead> EnvelopedDataReader<T> {
     pub fn new(reader: T) -> Self {
         Self {
             reader,
