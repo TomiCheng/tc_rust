@@ -86,6 +86,36 @@ impl<R: Read> Asn1Reader<R> {
         result
     }
 
+    pub fn skip(&mut self) -> io::Result<()> {
+        let result = self.skip_node();
+        self.header.clear();
+        self.length = None;
+        result
+    }
+
+    fn skip_node(&mut self) -> io::Result<()> {
+        match self.kind() {
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "skip only after read gives Begin or Primitive",
+            )),
+            Some(Kind::Primitive) => self.skip_pending(),
+            Some(_) => {
+                let target = self.levels.len() - 1;
+                while self.levels.len() > target {
+                    if let Some(&Some(end)) = self.levels.last() {
+                        self.pending = end - self.position;
+                        self.skip_pending()?;
+                        self.levels.pop();
+                    } else {
+                        self.read_node()?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn read_node(&mut self) -> io::Result<Option<Kind>> {
         self.header.clear();
         self.length = None;
@@ -279,6 +309,29 @@ mod tests {
         assert_eq!(reader.read().unwrap(), Some(Kind::End));
         assert_eq!(reader.kind(), None);
         assert_eq!(reader.read().unwrap(), None);
+    }
+
+    #[test]
+    fn skip_after_begin_passes_the_whole_subtree_whatever_its_lengths() {
+        // SEQUENCE { [0] 不定長 { SEQUENCE { INTEGER 1 }, OCTET STRING AA }, INTEGER 2 }
+        let input = [
+            0x30, 0x0F, 0xA0, 0x80, 0x30, 0x03, 0x02, 0x01, 0x01, 0x04, 0x01, 0xAA, 0x00, 0x00,
+            0x02, 0x01, 0x02,
+        ];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        let mut buf = [0u8; 1];
+
+        assert_eq!(reader.read().unwrap(), Some(Kind::Begin));
+        assert_eq!(reader.read().unwrap(), Some(Kind::Begin));
+        reader.skip().unwrap();
+        assert_eq!(reader.kind(), None);
+
+        assert_eq!(reader.read().unwrap(), Some(Kind::Primitive));
+        assert_eq!(reader.value(&mut buf).unwrap(), 1);
+        assert_eq!(buf, [0x02]);
+        assert_eq!(reader.read().unwrap(), Some(Kind::End));
+        assert_eq!(reader.read().unwrap(), None);
+        assert_eq!(reader.skip().unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
