@@ -15,7 +15,21 @@ pub trait EncodeTagged: EncodeContent {
             .saturating_add(end)
     }
 
-    fn encode_tagged<W: Write>(
+    fn encode_tagged(
+        &self,
+        tag: &[u8],
+        rules: &EncodingOptions,
+        out: &mut [u8],
+    ) -> io::Result<usize> {
+        let total = out.len();
+        let mut rest = out;
+        let mut writer = Asn1Writer::new(&mut rest);
+        self.encode_tagged_to_writer(tag, rules, &mut writer)?;
+        drop(writer);
+        Ok(total - rest.len())
+    }
+
+    fn encode_tagged_to_writer<W: Write>(
         &self,
         tag: &[u8],
         rules: &EncodingOptions,
@@ -29,11 +43,11 @@ pub trait EncodeTagged: EncodeContent {
         };
         if constructed {
             out.begin(tag, len)?;
-            self.encode_content(rules, out)?;
+            self.encode_content_to_writer(rules, out)?;
             out.end()
         } else {
             out.primitive(tag, len)?;
-            self.encode_content(rules, out)
+            self.encode_content_to_writer(rules, out)
         }
     }
 }
@@ -61,7 +75,9 @@ mod tests {
 
     fn encode(tag: &[u8], rules: &EncodingOptions) -> Vec<u8> {
         let mut writer = Asn1Writer::new(Vec::new());
-        Asn1Null.encode_tagged(tag, rules, &mut writer).unwrap();
+        Asn1Null
+            .encode_tagged_to_writer(tag, rules, &mut writer)
+            .unwrap();
         let out = writer.into_inner();
         assert_eq!(Asn1Null.encoded_len_tagged(tag, rules), out.len() as u64);
         out
@@ -80,6 +96,15 @@ mod tests {
             encode(&[0xA0], &EncodingOptions::CER),
             [0xA0, 0x80, 0x00, 0x00]
         );
+    }
+
+    #[test]
+    fn encode_tagged_fills_the_front_of_the_buffer() {
+        let mut buf = [0xEE; 3];
+        let count = Asn1Null
+            .encode_tagged(&[0x80], &EncodingOptions::DER, &mut buf)
+            .unwrap();
+        assert_eq!((count, buf), (2, [0x80, 0x00, 0xEE]));
     }
 
     #[test]

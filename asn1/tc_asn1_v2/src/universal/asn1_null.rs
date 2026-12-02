@@ -11,7 +11,7 @@ impl Asn1Null {
 }
 
 impl EncodeContent for Asn1Null {
-    fn encode_content<W: Write>(
+    fn encode_content_to_writer<W: Write>(
         &self,
         _rules: &EncodingOptions,
         _out: &mut Asn1Writer<W>,
@@ -31,8 +31,12 @@ impl Encode for Asn1Null {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
-    fn encode<W: Write>(&self, rules: &EncodingOptions, out: &mut Asn1Writer<W>) -> io::Result<()> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
