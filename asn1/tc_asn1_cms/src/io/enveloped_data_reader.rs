@@ -1,15 +1,20 @@
 use std::io::{self, Read};
 
 use tc_asn1::io::Asn1Reader;
-use tc_asn1::{Asn1Error, Asn1Integer, DecodingOptions};
+use tc_asn1::{Asn1Any, Asn1Error, Asn1Integer, DecodeContent, DecodingContext, DecodingOptions};
 
 use super::{Asn1PeekRead, Asn1PeekReader};
+use crate::content::OriginatorInfo;
+use crate::recipient::RecipientInfo;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Start,
     Begun,
     Version,
+    OriginatorInfo,
+    RecipientInfos,
+    RecipientInfosEnded,
     Ended,
 }
 
@@ -56,8 +61,70 @@ impl<T: Asn1PeekRead> EnvelopedDataReader<T> {
         Ok(version)
     }
 
+    pub fn read_originator_info(&mut self) -> io::Result<Option<OriginatorInfo>> {
+        self.expect(
+            Step::Version,
+            Step::Version,
+            "read_originator_info right after read_version",
+        )?;
+        let present = matches!(self.reader.peek_header()?, Some(tag) if tag.as_bytes() == [0xA0]);
+        let originator_info = if present {
+            let value: Asn1Any = self
+                .reader
+                .read_value()?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            let mut context = DecodingContext::new(self.reader.options().clone());
+            let info = OriginatorInfo::decode_content(value.as_ref().value(), &mut context)
+                .map_err(invalid)?;
+            Some(info)
+        } else {
+            None
+        };
+        self.step = Step::OriginatorInfo;
+        Ok(originator_info)
+    }
+
+    pub fn next_recipient_info(&mut self) -> io::Result<Option<RecipientInfo>> {
+        self.expect(
+            Step::Version,
+            Step::RecipientInfosEnded,
+            "next_recipient_info after read_version",
+        )?;
+        if self.step == Step::RecipientInfosEnded {
+            return Ok(None);
+        }
+        if self.step < Step::RecipientInfos {
+            if self.step == Step::Version
+                && matches!(self.reader.peek_header()?, Some(tag) if tag.as_bytes() == [0xA0])
+            {
+                self.reader.read_header()?;
+            }
+            let tag = self
+                .reader
+                .read_header()?
+                .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            if tag.as_bytes() != [0x31] {
+                return Err(invalid(Asn1Error::UnexpectedTag));
+            }
+            self.reader.read_len()?;
+            self.step = Step::RecipientInfos;
+        }
+        let recipient_info = self.reader.read_value::<RecipientInfo>()?;
+        if recipient_info.is_none() {
+            self.step = Step::RecipientInfosEnded;
+        }
+        Ok(recipient_info)
+    }
+
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Begun, Step::Version, "end after begin, once")?;
+        self.expect(
+            Step::Begun,
+            Step::RecipientInfosEnded,
+            "end after begin, once",
+        )?;
+        if self.step == Step::RecipientInfos {
+            while self.reader.read_header()?.is_some() {}
+        }
         while self.reader.read_header()?.is_some() {}
         self.step = Step::Ended;
         Ok(())
