@@ -34,12 +34,12 @@ enum Step {
     Failed,
 }
 
-pub struct TimeStampedDataWriter<'a, T: Asn1Write> {
+pub struct TimeStampedDataWriter<'a, T: Asn1Write + ?Sized> {
     out: Lender<'a, T, Asn1OctetWriter<'a, T>>,
     step: Step,
 }
 
-impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> TimeStampedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
             out: Lender::new(writer),
@@ -154,7 +154,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
     }
 }
 
-impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> TimeStampedDataWriter<'a, T> {
     fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
         if self.step == Step::Failed {
             return Err(super::field::failed());
@@ -163,7 +163,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
     }
 }
 
-impl<'a, T: Asn1Write> Lent<'a, T> for TimeStampedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for TimeStampedDataWriter<'a, T> {
     fn is_ended(&self) -> bool {
         self.step == Step::Ended
     }

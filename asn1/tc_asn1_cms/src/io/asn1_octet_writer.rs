@@ -14,14 +14,14 @@ enum Step {
 }
 
 // 跟 tc_asn1 的 Asn1OctetWriter 一樣切段，差別是 end 不吃掉自己，父 writer 之後收回 &mut T
-pub struct Asn1OctetWriter<'a, T: Asn1Write> {
+pub struct Asn1OctetWriter<'a, T: Asn1Write + ?Sized> {
     writer: &'a mut T,
     buffer: Vec<u8>,
     filled: usize,
     step: Step,
 }
 
-impl<'a, T: Asn1Write> Asn1OctetWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> Asn1OctetWriter<'a, T> {
     pub const DEFAULT_BUFFER_SIZE: usize = 1000;
 
     pub fn with_writer(writer: &'a mut T) -> io::Result<Self> {
@@ -74,7 +74,7 @@ impl<'a, T: Asn1Write> Asn1OctetWriter<'a, T> {
     }
 }
 
-impl<T: Asn1Write> Write for Asn1OctetWriter<'_, T> {
+impl<T: Asn1Write + ?Sized> Write for Asn1OctetWriter<'_, T> {
     fn write(&mut self, octets: &[u8]) -> io::Result<usize> {
         self.guard(|this| {
             let size = this.buffer.len();
@@ -104,7 +104,7 @@ impl<T: Asn1Write> Write for Asn1OctetWriter<'_, T> {
     }
 }
 
-fn write_segment<T: Asn1Write>(writer: &mut T, octets: &[u8]) -> io::Result<()> {
+fn write_segment<T: Asn1Write + ?Sized>(writer: &mut T, octets: &[u8]) -> io::Result<()> {
     writer.write_header(&[0x04])?;
     writer.write_len(Asn1Length::Definite(octets.len()))?;
     writer.write_body(octets)
@@ -114,7 +114,7 @@ fn misuse(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-impl<'a, T: Asn1Write> Lent<'a, T> for Asn1OctetWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for Asn1OctetWriter<'a, T> {
     fn is_ended(&self) -> bool {
         self.step == Step::Ended
     }

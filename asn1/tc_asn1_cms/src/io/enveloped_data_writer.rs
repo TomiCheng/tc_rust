@@ -39,12 +39,12 @@ enum Step {
     Failed,
 }
 
-pub struct EnvelopedDataWriter<'a, T: Asn1Write> {
+pub struct EnvelopedDataWriter<'a, T: Asn1Write + ?Sized> {
     out: Lender<'a, T, EncryptedContentInfoWriter<'a, T>>,
     step: Step,
 }
 
-impl<'a, T: Asn1Write> EnvelopedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
             out: Lender::new(writer),
@@ -174,7 +174,7 @@ impl<'a, T: Asn1Write> EnvelopedDataWriter<'a, T> {
     }
 }
 
-impl<'a, T: Asn1Write> EnvelopedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
     fn lent(
         &mut self,
         message: &'static str,
@@ -186,7 +186,7 @@ impl<'a, T: Asn1Write> EnvelopedDataWriter<'a, T> {
     }
 }
 
-impl<'a, T: Asn1Write> Lent<'a, T> for EnvelopedDataWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for EnvelopedDataWriter<'a, T> {
     fn is_ended(&self) -> bool {
         self.step == Step::Ended
     }

@@ -76,18 +76,18 @@ pub(super) fn drain<T: Asn1Read>(reader: &mut T) -> io::Result<()> {
 }
 
 // 借出 &mut T 的子 writer：end 之後父 writer 才能收回
-pub(super) trait Lent<'a, T> {
+pub(super) trait Lent<'a, T: ?Sized> {
     fn is_ended(&self) -> bool;
     fn into_writer(self) -> Option<&'a mut T>;
 }
 
 // 父 writer 拿著 &mut T，或把它借給子 writer；下一次取用時收回已 end 的子 writer
-pub(super) struct Lender<'a, T, C> {
+pub(super) struct Lender<'a, T: ?Sized, C> {
     writer: Option<&'a mut T>,
     child: Option<C>,
 }
 
-impl<'a, T, C: Lent<'a, T>> Lender<'a, T, C> {
+impl<'a, T: ?Sized, C: Lent<'a, T>> Lender<'a, T, C> {
     pub(super) fn new(writer: &'a mut T) -> Self {
         Self {
             writer: Some(writer),

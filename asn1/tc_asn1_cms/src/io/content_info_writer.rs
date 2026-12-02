@@ -51,12 +51,12 @@ enum Step {
 /// let encoding: Vec<u8> = cursor.finish()?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub struct ContentInfoWriter<'a, T: Asn1Write> {
+pub struct ContentInfoWriter<'a, T: Asn1Write + ?Sized> {
     out: Lender<'a, T, Content<'a, T>>,
     step: Step,
 }
 
-enum Content<'a, T: Asn1Write> {
+enum Content<'a, T: Asn1Write + ?Sized> {
     SignedData(SignedDataWriter<'a, T>),
     EnvelopedData(EnvelopedDataWriter<'a, T>),
     DigestedData(DigestedDataWriter<'a, T>),
@@ -68,7 +68,7 @@ enum Content<'a, T: Asn1Write> {
     Octet(Asn1OctetWriter<'a, T>),
 }
 
-impl<'a, T: Asn1Write> Lent<'a, T> for Content<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for Content<'a, T> {
     fn is_ended(&self) -> bool {
         match self {
             Self::SignedData(child) => child.is_ended(),
@@ -98,7 +98,7 @@ impl<'a, T: Asn1Write> Lent<'a, T> for Content<'a, T> {
     }
 }
 
-impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
+impl<'a, T: Asn1Write + ?Sized> ContentInfoWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
             out: Lender::new(writer),
