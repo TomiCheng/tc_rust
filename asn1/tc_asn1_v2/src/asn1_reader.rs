@@ -4,12 +4,18 @@ use crate::{Asn1Class, Asn1Length, DecodingOptions, Kind};
 
 const MAX_TAG_LEN: usize = 6;
 
+#[derive(Clone, Copy)]
+struct Level {
+    end: Option<u64>,
+    limit: u64,
+}
+
 pub struct Asn1Reader<R: Read> {
     inner: R,
     options: DecodingOptions,
     header: Vec<u8>,
     length: Option<Asn1Length>,
-    levels: Vec<Option<u64>>,
+    levels: Vec<Level>,
     position: u64,
     pending: u64,
 }
@@ -103,7 +109,7 @@ impl<R: Read> Asn1Reader<R> {
             Some(_) => {
                 let target = self.levels.len() - 1;
                 while self.levels.len() > target {
-                    if let Some(&Some(end)) = self.levels.last() {
+                    if let Some(Level { end: Some(end), .. }) = self.levels.last().copied() {
                         self.pending = end - self.position;
                         self.skip_pending()?;
                         self.levels.pop();
@@ -120,7 +126,7 @@ impl<R: Read> Asn1Reader<R> {
         self.header.clear();
         self.length = None;
         self.skip_pending()?;
-        if let Some(&Some(end)) = self.levels.last() {
+        if let Some(Level { end: Some(end), .. }) = self.levels.last().copied() {
             if self.position == end {
                 self.levels.pop();
                 return Ok(Some(Kind::End));
@@ -138,21 +144,25 @@ impl<R: Read> Asn1Reader<R> {
         let len = self.read_len()?;
 
         if self.header == [0x00, 0x00] {
-            if self.levels.last() != Some(&None) {
+            if self.levels.last().is_none_or(|level| level.end.is_some()) {
                 return Err(invalid("end-of-contents outside an indefinite length"));
             }
             self.header.clear();
             self.levels.pop();
             return Ok(Some(Kind::End));
         }
-        if let Some(len) = len {
-            if len > self.options.max_content_len() as u64 {
-                return Err(invalid("content length exceeds the limit"));
-            }
-            let end = self.position.checked_add(len);
-            let outer = self.levels.iter().rev().find_map(|level| *level);
-            if outer.is_some_and(|outer| end.is_none_or(|end| end > outer)) {
-                return Err(invalid("value runs past its enclosing value"));
+        let max = self.options.max_content_len() as u64;
+        let end = match len {
+            Some(len) if len > max => return Err(invalid("content length exceeds the limit")),
+            Some(len) => self.position.checked_add(len),
+            None => Some(self.position),
+        };
+        for level in &self.levels {
+            if end.is_none_or(|end| end > level.limit) {
+                return Err(invalid(match level.end {
+                    Some(_) => "value runs past its enclosing value",
+                    None => "content length exceeds the limit",
+                }));
             }
         }
 
@@ -161,7 +171,9 @@ impl<R: Read> Asn1Reader<R> {
             if self.levels.len() >= self.options.depth() as usize {
                 return Err(invalid("nesting exceeds the depth limit"));
             }
-            self.levels.push(len.map(|len| self.position + len));
+            let end = len.map(|len| self.position + len);
+            let limit = end.unwrap_or(self.position.saturating_add(max));
+            self.levels.push(Level { end, limit });
             Ok(Some(Kind::Begin))
         } else {
             self.pending = len.ok_or_else(|| invalid("primitive value with indefinite length"))?;
@@ -332,6 +344,26 @@ mod tests {
         assert_eq!(reader.read().unwrap(), Some(Kind::End));
         assert_eq!(reader.read().unwrap(), None);
         assert_eq!(reader.skip().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn an_indefinite_value_whose_children_add_up_past_the_limit_is_rejected() {
+        let options = DecodingOptions::new(32, 4, 65_536);
+        let fits = [0x30, 0x80, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00];
+        let over = [0x30, 0x80, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00];
+
+        let mut reader = Asn1Reader::new(&fits[..], options.clone());
+        while reader.read().unwrap().is_some() {}
+
+        let mut reader = Asn1Reader::new(&over[..], options);
+        let error = loop {
+            match reader.read() {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("read past the limit"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
