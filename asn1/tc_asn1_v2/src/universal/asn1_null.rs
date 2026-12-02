@@ -1,9 +1,9 @@
 use std::fmt::{Display, Formatter};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use crate::{
-    Asn1Writer, DecodeContent, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions,
+    Asn1Reader, Asn1Writer, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -39,6 +39,18 @@ impl DecodeContent for Asn1Null {
         }
     }
 }
+
+impl DecodeInner for Asn1Null {
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        crate::traits::decode_inner::read_tag(reader, Self::TAG)?;
+        Self::decode_content_from_reader(reader, context)
+    }
+}
+
+impl Decode for Asn1Null {}
 
 impl EncodeTagged for Asn1Null {}
 

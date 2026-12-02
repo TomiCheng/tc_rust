@@ -1,0 +1,54 @@
+use std::io::{self, Read};
+
+use crate::{Asn1Reader, DecodeInner, DecodingContext, DecodingOptions};
+
+pub trait Decode: DecodeInner {
+    fn decode(buff: &[u8], options: &DecodingOptions) -> io::Result<(usize, Self)> {
+        let mut reader = Asn1Reader::new(buff, options.clone());
+        let value = Self::decode_from_reader(&mut reader)?;
+        Ok((buff.len() - reader.into_inner().len(), value))
+    }
+
+    fn decode_der(buff: &[u8], options: &DecodingOptions) -> io::Result<(usize, Self)> {
+        let mut reader = Asn1Reader::new(buff, options.clone());
+        let value = Self::decode_der_from_reader(&mut reader)?;
+        Ok((buff.len() - reader.into_inner().len(), value))
+    }
+
+    fn decode_from_reader<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<Self> {
+        let mut context = DecodingContext::new(reader.options().clone());
+        Self::decode_inner_from_reader(reader, &mut context)
+    }
+
+    fn decode_der_from_reader<R: Read>(reader: &mut Asn1Reader<R>) -> io::Result<Self> {
+        let mut context = DecodingContext::new_der(reader.options().clone());
+        Self::decode_inner_from_reader(reader, &mut context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::universal::Asn1Boolean;
+
+    #[test]
+    fn decode_is_lenient_and_decode_der_is_strict() {
+        let options = DecodingOptions::default();
+        let wire = [0x01, 0x01, 0x01];
+        let (used, value) = Asn1Boolean::decode(&wire, &options).unwrap();
+        assert_eq!((used, value.is_true()), (3, true));
+        let error = Asn1Boolean::decode_der(&wire, &options).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let (_, value) = Asn1Boolean::decode_der(&[0x01, 0x01, 0xFF], &options).unwrap();
+        assert!(value.is_true());
+    }
+
+    #[test]
+    fn decode_from_reader_takes_the_next_value_with_the_reader_options() {
+        let input = [0x01, 0x01, 0x01, 0x01, 0x01, 0x01];
+        let mut reader = Asn1Reader::new(&input[..], DecodingOptions::default());
+        assert!(Asn1Boolean::decode_from_reader(&mut reader).unwrap().is_true());
+        let error = Asn1Boolean::decode_der_from_reader(&mut reader).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}

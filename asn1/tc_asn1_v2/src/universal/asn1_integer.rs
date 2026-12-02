@@ -1,10 +1,10 @@
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use super::integer_octets::{malformed, minimal_signed, validate_integer_octets};
 use crate::{
-    Asn1Writer, DecodeContent, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions,
+    Asn1Reader, Asn1Writer, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -236,6 +236,18 @@ impl DecodeContent for Asn1Integer {
         Self::from_der_bytes(value)
     }
 }
+
+impl DecodeInner for Asn1Integer {
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        crate::traits::decode_inner::read_tag(reader, Self::TAG)?;
+        Self::decode_content_from_reader(reader, context)
+    }
+}
+
+impl Decode for Asn1Integer {}
 
 impl EncodeTagged for Asn1Integer {}
 

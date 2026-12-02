@@ -38,6 +38,10 @@ impl<R: Read> Asn1Reader<R> {
         self.inner
     }
 
+    pub(crate) fn options(&self) -> &DecodingOptions {
+        &self.options
+    }
+
     pub fn header(&self) -> &[u8] {
         &self.header
     }
