@@ -3,6 +3,8 @@ use std::io;
 use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1OctetWriter, Asn1Write};
 
+use super::SignedDataWriter;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Start,
@@ -64,6 +66,11 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn content(&mut self) -> io::Result<&mut T> {
         self.open_content("content after write_content_type, once")?;
         Ok(&mut *self.writer)
+    }
+
+    pub fn content_signed_data(&mut self) -> io::Result<SignedDataWriter<'_, T>> {
+        self.open_content("content_signed_data after write_content_type, once")?;
+        Ok(SignedDataWriter::new(&mut *self.writer))
     }
 
     pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {

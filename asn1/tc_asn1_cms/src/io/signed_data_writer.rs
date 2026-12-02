@@ -1,0 +1,150 @@
+use std::io;
+
+use tc_asn1::io::{Asn1Length, Asn1Write};
+use tc_asn1::{Asn1Integer, Asn1SetOf, Encode};
+use tc_asn1_x509::alg::AlgorithmIdentifier;
+
+use super::EncapsulatedContentInfoWriter;
+use crate::content::{CertificateChoices, RevocationInfoChoice};
+use crate::signed::SignerInfo;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    Start,
+    Begun,
+    Version,
+    DigestAlgorithms,
+    EncapContentInfo,
+    Certificates,
+    Crls,
+    SignerInfos,
+    Ended,
+}
+
+pub struct SignedDataWriter<'a, T: Asn1Write> {
+    writer: &'a mut T,
+    step: Step,
+}
+
+impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
+    pub fn new(writer: &'a mut T) -> Self {
+        Self {
+            writer,
+            step: Step::Start,
+        }
+    }
+
+    pub fn begin(&mut self) -> io::Result<()> {
+        self.expect(Step::Start, Step::Start, "begin once, first")?;
+        self.writer.write_header(&[0x30])?;
+        self.writer.write_len(Asn1Length::Indefinite)?;
+        self.step = Step::Begun;
+        Ok(())
+    }
+
+    pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
+        self.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
+        self.writer.write_value(version)?;
+        self.step = Step::Version;
+        Ok(())
+    }
+
+    pub fn write_digest_algorithms(
+        &mut self,
+        algorithms: &[AlgorithmIdentifier],
+    ) -> io::Result<()> {
+        self.expect(
+            Step::Version,
+            Step::Version,
+            "write_digest_algorithms right after write_version",
+        )?;
+        self.writer
+            .write_value(&Asn1SetOf::new(algorithms.to_vec()))?;
+        self.step = Step::DigestAlgorithms;
+        Ok(())
+    }
+
+    pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoWriter<'_, T>> {
+        self.expect(
+            Step::DigestAlgorithms,
+            Step::DigestAlgorithms,
+            "encap_content_info right after write_digest_algorithms",
+        )?;
+        self.step = Step::EncapContentInfo;
+        Ok(EncapsulatedContentInfoWriter::new(&mut *self.writer))
+    }
+
+    pub fn write_certificate(&mut self, certificate: &CertificateChoices) -> io::Result<()> {
+        self.write_in(
+            certificate,
+            0xA0,
+            Step::Certificates,
+            "write_certificate after encap_content_info, before crls",
+        )
+    }
+
+    pub fn write_crl(&mut self, crl: &RevocationInfoChoice) -> io::Result<()> {
+        self.write_in(
+            crl,
+            0xA1,
+            Step::Crls,
+            "write_crl after encap_content_info, before signer infos",
+        )
+    }
+
+    pub fn write_signer_info(&mut self, signer_info: &SignerInfo) -> io::Result<()> {
+        self.write_in(
+            signer_info,
+            0x31,
+            Step::SignerInfos,
+            "write_signer_info after encap_content_info",
+        )
+    }
+
+    pub fn end(&mut self) -> io::Result<()> {
+        self.expect(
+            Step::EncapContentInfo,
+            Step::SignerInfos,
+            "end after encap_content_info, once",
+        )?;
+        if self.step != Step::SignerInfos {
+            self.open_set(0x31, Step::SignerInfos)?;
+        }
+        self.writer.write_foot()?;
+        self.writer.write_foot()?;
+        self.step = Step::Ended;
+        Ok(())
+    }
+
+    fn write_in<V: Encode>(
+        &mut self,
+        value: &V,
+        tag: u8,
+        set: Step,
+        message: &'static str,
+    ) -> io::Result<()> {
+        self.expect(Step::EncapContentInfo, set, message)?;
+        if self.step != set {
+            self.open_set(tag, set)?;
+        }
+        self.writer.write_value(value)
+    }
+
+    // 關掉目前所在的 SET（如果有），再開新的
+    fn open_set(&mut self, tag: u8, set: Step) -> io::Result<()> {
+        if self.step >= Step::Certificates {
+            self.writer.write_foot()?;
+        }
+        self.writer.write_header(&[tag])?;
+        self.writer.write_len(Asn1Length::Indefinite)?;
+        self.step = set;
+        Ok(())
+    }
+
+    fn expect(&self, from: Step, to: Step, message: &'static str) -> io::Result<()> {
+        if self.step < from || self.step > to {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        Ok(())
+    }
+}

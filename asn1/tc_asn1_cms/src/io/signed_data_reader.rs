@@ -1,10 +1,12 @@
 use std::io;
 use std::vec::Vec;
 
-use tc_asn1::{Asn1Error, Asn1Integer, Asn1SetOf};
+use tc_asn1::{Asn1Error, Asn1Integer, Asn1SetOf, Decode};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::{Asn1PeekRead, EncapsulatedContentInfoReader};
+use crate::content::{CertificateChoices, RevocationInfoChoice};
+use crate::signed::SignerInfo;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
@@ -13,8 +15,21 @@ enum Step {
     Version,
     DigestAlgorithms,
     EncapContentInfo,
+    Certificates,
+    CertificatesEnded,
+    Crls,
+    CrlsEnded,
+    SignerInfos,
+    SignerInfosEnded,
     Ended,
 }
+
+// 三個 SET 的 tag、讀到一半與讀完的狀態，依 schema 順序
+const SETS: [(u8, Step, Step); 3] = [
+    (0xA0, Step::Certificates, Step::CertificatesEnded),
+    (0xA1, Step::Crls, Step::CrlsEnded),
+    (0x31, Step::SignerInfos, Step::SignerInfosEnded),
+];
 
 pub struct SignedDataReader<'a, T: Asn1PeekRead> {
     reader: &'a mut T,
@@ -77,8 +92,68 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         Ok(EncapsulatedContentInfoReader::new(&mut *self.reader))
     }
 
+    pub fn next_certificate(&mut self) -> io::Result<Option<CertificateChoices>> {
+        self.next_in(0, "next_certificate after encap_content_info")
+    }
+
+    pub fn next_crl(&mut self) -> io::Result<Option<RevocationInfoChoice>> {
+        self.next_in(
+            1,
+            "next_crl after encap_content_info, before next_signer_info",
+        )
+    }
+
+    pub fn next_signer_info(&mut self) -> io::Result<Option<SignerInfo>> {
+        self.next_in(2, "next_signer_info after encap_content_info")
+    }
+
+    fn next_in<V: Decode>(&mut self, index: usize, message: &'static str) -> io::Result<Option<V>> {
+        let (tag, inside, ended) = SETS[index];
+        self.expect(Step::EncapContentInfo, ended, message)?;
+        if self.step == ended {
+            return Ok(None);
+        }
+        if self.step != inside {
+            self.leave_set()?;
+            loop {
+                let peeked = self.reader.peek_header()?.map(|t| t.as_bytes().to_vec());
+                match peeked {
+                    Some(found) if found == [tag] => {
+                        self.reader.read_header()?;
+                        self.reader.read_len()?;
+                        self.step = inside;
+                        break;
+                    }
+                    Some(found) if SETS[..index].iter().any(|set| found == [set.0]) => {
+                        self.reader.read_header()?;
+                    }
+                    _ if index < 2 => {
+                        self.step = ended;
+                        return Ok(None);
+                    }
+                    _ => return Err(invalid(Asn1Error::MalformedValue)),
+                }
+            }
+        }
+        let value = self.reader.read_value::<V>()?;
+        if value.is_none() {
+            self.step = ended;
+        }
+        Ok(value)
+    }
+
+    // 停在某個 SET 裡面時，讀掉它剩下的成員並離開
+    fn leave_set(&mut self) -> io::Result<()> {
+        if let Some(set) = SETS.iter().find(|set| set.1 == self.step) {
+            while self.reader.read_header()?.is_some() {}
+            self.step = set.2;
+        }
+        Ok(())
+    }
+
     pub fn end(&mut self) -> io::Result<()> {
-        self.expect(Step::Begun, Step::EncapContentInfo, "end after begin, once")?;
+        self.expect(Step::Begun, Step::SignerInfosEnded, "end after begin, once")?;
+        self.leave_set()?;
         while self.reader.read_header()?.is_some() {}
         self.step = Step::Ended;
         Ok(())
