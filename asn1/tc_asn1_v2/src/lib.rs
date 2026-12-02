@@ -20,4 +20,4 @@ pub use decoding_options::DecodingOptions;
 pub use encoding_options::EncodingOptions;
 pub use encoding_type::{EncodingType, LengthForm};
 pub use kind::Kind;
-pub use traits::{Encode, EncodeContent, EncodeTagged};
+pub use traits::{DecodeContent, Encode, EncodeContent, EncodeTagged};

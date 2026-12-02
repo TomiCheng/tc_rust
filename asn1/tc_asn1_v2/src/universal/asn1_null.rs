@@ -1,7 +1,7 @@
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 
-use crate::{Asn1Writer, Encode, EncodeContent, EncodeTagged, EncodingOptions};
+use crate::{Asn1Writer, DecodeContent, Encode, EncodeContent, EncodeTagged, EncodingOptions};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Asn1Null;
@@ -21,6 +21,19 @@ impl EncodeContent for Asn1Null {
 
     fn content_len(&self, _rules: &EncodingOptions) -> u64 {
         0
+    }
+}
+
+impl DecodeContent for Asn1Null {
+    fn decode_content(value: &[u8], _rules: &EncodingOptions) -> io::Result<Self> {
+        if value.is_empty() {
+            Ok(Asn1Null)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "NULL with contents",
+            ))
+        }
     }
 }
 
