@@ -1,0 +1,92 @@
+use std::io::{self, Write};
+
+use crate::{Asn1Length, Asn1Writer, EncodeContent, EncodingOptions, EncodingType, LengthForm};
+
+pub trait EncodeTagged: EncodeContent {
+    fn encoded_len_tagged(&self, tag: &[u8], rules: &EncodingOptions) -> u64 {
+        let content = self.content_len(rules);
+        let (len, end) = if indefinite(tag, rules) {
+            (1, 2)
+        } else {
+            (length_octets(content), 0)
+        };
+        (tag.len() as u64 + len)
+            .saturating_add(content)
+            .saturating_add(end)
+    }
+
+    fn encode_tagged<W: Write>(
+        &self,
+        tag: &[u8],
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        let constructed = tag.first().is_some_and(|first| first & 0x20 != 0);
+        let len = if indefinite(tag, rules) {
+            Asn1Length::Indefinite
+        } else {
+            Asn1Length::Definite(self.content_len(rules))
+        };
+        if constructed {
+            out.begin(tag, len)?;
+            self.encode_content(rules, out)?;
+            out.end()
+        } else {
+            out.primitive(tag, len)?;
+            self.encode_content(rules, out)
+        }
+    }
+}
+
+fn indefinite(tag: &[u8], rules: &EncodingOptions) -> bool {
+    tag.first().is_some_and(|first| first & 0x20 != 0)
+        && matches!(
+            rules.encoding_type(),
+            EncodingType::Cer | EncodingType::Ber(LengthForm::Indefinite)
+        )
+}
+
+fn length_octets(len: u64) -> u64 {
+    if len < 0x80 {
+        1
+    } else {
+        1 + u64::from(64 - len.leading_zeros()).div_ceil(8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::universal::Asn1Null;
+
+    fn encode(tag: &[u8], rules: &EncodingOptions) -> Vec<u8> {
+        let mut writer = Asn1Writer::new(Vec::new());
+        Asn1Null.encode_tagged(tag, rules, &mut writer).unwrap();
+        let out = writer.into_inner();
+        assert_eq!(Asn1Null.encoded_len_tagged(tag, rules), out.len() as u64);
+        out
+    }
+
+    #[test]
+    fn a_value_is_written_under_its_own_tag_or_an_implicit_one() {
+        assert_eq!(encode(Asn1Null::TAG, &EncodingOptions::DER), [0x05, 0x00]);
+        assert_eq!(encode(&[0x80], &EncodingOptions::DER), [0x80, 0x00]);
+    }
+
+    #[test]
+    fn a_constructed_tag_is_indefinite_under_cer_and_definite_under_der() {
+        assert_eq!(encode(&[0xA0], &EncodingOptions::DER), [0xA0, 0x00]);
+        assert_eq!(
+            encode(&[0xA0], &EncodingOptions::CER),
+            [0xA0, 0x80, 0x00, 0x00]
+        );
+    }
+
+    #[test]
+    fn length_octets_are_the_minimal_form() {
+        assert_eq!(length_octets(0x7F), 1);
+        assert_eq!(length_octets(0x80), 2);
+        assert_eq!(length_octets(0xFFFF), 3);
+        assert_eq!(length_octets(u64::MAX), 9);
+    }
+}

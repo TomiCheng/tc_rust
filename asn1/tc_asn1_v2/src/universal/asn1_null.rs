@@ -1,7 +1,7 @@
 use std::fmt::{Display, Formatter};
 use std::io::{self, Write};
 
-use crate::{Asn1Writer, EncodeContent, EncodingOptions};
+use crate::{Asn1Writer, EncodeContent, EncodeTagged, EncodingOptions};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Asn1Null;
@@ -23,6 +23,8 @@ impl EncodeContent for Asn1Null {
         0
     }
 }
+
+impl EncodeTagged for Asn1Null {}
 
 impl Display for Asn1Null {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
