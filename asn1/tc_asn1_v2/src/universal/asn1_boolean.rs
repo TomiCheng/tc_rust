@@ -1,7 +1,10 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::{Asn1Writer, DecodeContent, Encode, EncodeContent, EncodeTagged, EncodingOptions};
+use crate::{
+    Asn1Writer, DecodeContent, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Asn1Boolean(bool);
@@ -31,15 +34,15 @@ impl fmt::Display for Asn1Boolean {
 }
 
 impl DecodeContent for Asn1Boolean {
-    fn decode_content(value: &[u8], rules: &EncodingOptions) -> io::Result<Self> {
+    fn decode_content(value: &[u8], context: &mut DecodingContext) -> io::Result<Self> {
         match value {
-            // BER 接受任何非零位元組為 TRUE；CER／DER 的 TRUE 只能是 FF（X.690 §11.1）。
+            // BER 接受任何非零位元組為 TRUE；DER 的 TRUE 只能是 FF（X.690 §11.1）。
             // 重新編碼一律寫成 FF。
             [octet] => {
-                if rules.is_canonical() && !matches!(octet, 0x00 | 0xFF) {
+                if context.is_der() && !matches!(octet, 0x00 | 0xFF) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "BOOLEAN TRUE other than FF under canonical rules",
+                        "BOOLEAN TRUE other than FF under DER",
                     ));
                 }
                 Ok(Asn1Boolean(*octet != 0))
@@ -85,7 +88,15 @@ impl Encode for Asn1Boolean {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EncodingType, LengthForm};
+    use crate::{DecodingOptions, EncodingType, LengthForm};
+
+    fn ber() -> DecodingContext {
+        DecodingContext::new(DecodingOptions::default())
+    }
+
+    fn der() -> DecodingContext {
+        DecodingContext::new_der(DecodingOptions::default())
+    }
 
     #[test]
     fn true_is_ff_and_false_is_00_under_every_rule_set() {
@@ -110,22 +121,22 @@ mod tests {
     #[test]
     fn any_nonzero_octet_is_true_under_ber_but_only_ff_under_der() {
         for octet in [0x01, 0x7F, 0x80, 0xFF] {
-            let value = Asn1Boolean::decode_content(&[octet], &EncodingOptions::BER).unwrap();
+            let value = Asn1Boolean::decode_content(&[octet], &mut ber()).unwrap();
             assert!(value.is_true());
-            let strict = Asn1Boolean::decode_content(&[octet], &EncodingOptions::DER);
+            let strict = Asn1Boolean::decode_content(&[octet], &mut der());
             if octet == 0xFF {
                 assert!(strict.unwrap().is_true());
             } else {
                 assert_eq!(strict.unwrap_err().kind(), io::ErrorKind::InvalidData);
             }
         }
-        let value = Asn1Boolean::decode_content(&[0x00], &EncodingOptions::DER).unwrap();
+        let value = Asn1Boolean::decode_content(&[0x00], &mut der()).unwrap();
         assert!(value.is_false());
     }
 
     #[test]
     fn a_lenient_true_re_encodes_as_ff() {
-        let value = Asn1Boolean::decode_content(&[0x01], &EncodingOptions::BER).unwrap();
+        let value = Asn1Boolean::decode_content(&[0x01], &mut ber()).unwrap();
         assert_eq!(
             value.encode_to_vec(&EncodingOptions::DER).unwrap(),
             [0x01, 0x01, 0xFF]
@@ -135,7 +146,7 @@ mod tests {
     #[test]
     fn a_contents_length_other_than_one_is_malformed() {
         for value in [&[][..], &[0x00, 0x00]] {
-            let error = Asn1Boolean::decode_content(value, &EncodingOptions::BER).unwrap_err();
+            let error = Asn1Boolean::decode_content(value, &mut ber()).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         }
     }

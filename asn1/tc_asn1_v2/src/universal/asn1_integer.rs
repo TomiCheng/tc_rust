@@ -2,7 +2,10 @@ use std::fmt;
 use std::io::{self, Write};
 
 use super::integer_octets::{malformed, minimal_signed, validate_integer_octets};
-use crate::{Asn1Writer, DecodeContent, Encode, EncodeContent, EncodeTagged, EncodingOptions};
+use crate::{
+    Asn1Writer, DecodeContent, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Asn1Integer {
@@ -229,7 +232,7 @@ impl EncodeContent for Asn1Integer {
 }
 
 impl DecodeContent for Asn1Integer {
-    fn decode_content(value: &[u8], _rules: &EncodingOptions) -> io::Result<Self> {
+    fn decode_content(value: &[u8], _context: &mut DecodingContext) -> io::Result<Self> {
         Self::from_der_bytes(value)
     }
 }
