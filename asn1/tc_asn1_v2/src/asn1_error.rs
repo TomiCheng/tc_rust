@@ -1,8 +1,9 @@
 use std::{fmt, io};
 
-// 內部細分的錯誤，對外一律包在 io::Error（InvalidData）裡
+// 細分的錯誤，包在 io::Error（InvalidData）裡，可用 downcast 取出
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Asn1Error {
+#[non_exhaustive]
+pub enum Asn1Error {
     NotDer,
     LengthOverflow,
     UnexpectedTag,

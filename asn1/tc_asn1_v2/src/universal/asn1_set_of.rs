@@ -91,16 +91,15 @@ impl<T: Encode> EncodeContent for Asn1SetOf<T> {
             }
             return Ok(());
         }
-        // DER／CER 依編碼的位元組順序排序（X.690 §11.6），再照排好的順序寫出
-        let encodings = self
+        // DER／CER 依編碼的位元組順序排序（X.690 §11.6）
+        let mut encodings = self
             .members
             .iter()
             .map(|member| member.encode_to_vec(rules))
             .collect::<io::Result<Vec<_>>>()?;
-        let mut order: Vec<usize> = (0..self.members.len()).collect();
-        order.sort_by(|a, b| encodings[*a].cmp(&encodings[*b]));
-        for index in order {
-            self.members[index].encode_to_writer(rules, out)?;
+        encodings.sort();
+        for encoding in &encodings {
+            out.raw(encoding)?;
         }
         Ok(())
     }

@@ -51,6 +51,12 @@ impl<W: Write> Asn1Writer<W> {
         Ok(())
     }
 
+    // 寫入已編碼好的完整 TLV（可多個），內容不檢查，由呼叫端保證合法
+    pub(crate) fn raw(&mut self, encoded: &[u8]) -> io::Result<()> {
+        self.check_pending()?;
+        self.put(encoded)
+    }
+
     pub fn end(&mut self) -> io::Result<()> {
         self.check_pending()?;
         match self.levels.pop() {

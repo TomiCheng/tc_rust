@@ -34,20 +34,22 @@ pub(crate) fn expect_tag<R: Read>(
     if !header.starts_with(tag) {
         return Err(Asn1Error::UnexpectedTag.into());
     }
-    // DER 的長度一定是定長且最短形式（X.690 §10.1）
     if context.is_der() {
-        let shortest = match reader.length() {
-            Some(Asn1Length::Definite(len)) => {
-                (header.len() - tag.len()) as u64 == length_octets(len)
-            }
-            _ => false,
-        };
-        if !shortest {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "length not in the shortest definite form under DER",
-            ));
+        check_der_length(reader, tag.len())?;
+    }
+    Ok(())
+}
+
+// DER 的長度一定是定長且最短形式（X.690 §10.1）
+pub(crate) fn check_der_length<R: Read>(reader: &Asn1Reader<R>, tag_len: usize) -> io::Result<()> {
+    let shortest = match reader.length() {
+        Some(Asn1Length::Definite(len)) => {
+            (reader.header().len() - tag_len) as u64 == length_octets(len)
         }
+        _ => false,
+    };
+    if !shortest {
+        return Err(Asn1Error::NotDer.into());
     }
     Ok(())
 }
