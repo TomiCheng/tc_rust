@@ -67,7 +67,9 @@ impl<R: Read> Asn1Reader<R> {
                 "value only after read gives Primitive",
             ));
         }
-        let max = buf.len().min(usize::try_from(self.pending).unwrap_or(usize::MAX));
+        let max = buf
+            .len()
+            .min(usize::try_from(self.pending).unwrap_or(usize::MAX));
         if max == 0 {
             return Ok(0);
         }
@@ -287,7 +289,9 @@ mod tests {
     fn definite_and_indefinite_constructed_values_both_end_with_end() {
         use Kind::*;
         let definite = [0x30, 0x07, 0x02, 0x01, 0x01, 0x30, 0x02, 0x05, 0x00];
-        let indefinite = [0x30, 0x80, 0x02, 0x01, 0x01, 0x30, 0x80, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let indefinite = [
+            0x30, 0x80, 0x02, 0x01, 0x01, 0x30, 0x80, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
         assert_eq!(
             kinds(&definite).unwrap(),
             [Begin, Primitive, Begin, Primitive, End, End]
@@ -355,7 +359,10 @@ mod tests {
         assert_eq!(buf, [0x02]);
         assert_eq!(reader.read().unwrap(), Some(Kind::End));
         assert_eq!(reader.read().unwrap(), None);
-        assert_eq!(reader.skip().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            reader.skip().unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
