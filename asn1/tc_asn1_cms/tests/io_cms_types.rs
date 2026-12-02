@@ -82,12 +82,15 @@ fn write_encap(
     encap.end()
 }
 
-fn read_encap(mut encap: EncapsulatedContentInfoReader<'_, Cursor<'_>>) -> io::Result<ContentInfo> {
+fn read_encap(
+    encap: &mut EncapsulatedContentInfoReader<'_, Cursor<'_>>,
+) -> io::Result<ContentInfo> {
     encap.begin()?;
     let mut info = ContentInfo::new(encap.content_type()?);
     if encap.has_content()? {
         let mut content = Vec::new();
         encap.content_octet()?.read_to_end(&mut content)?;
+        encap.content_octet()?.end()?;
         info = info.with_content(Asn1Any::primitive(&[0x04], &content));
     }
     encap.end()?;
@@ -110,7 +113,7 @@ fn write_encrypted(
 }
 
 fn read_encrypted(
-    mut encrypted: EncryptedContentInfoReader<'_, Cursor<'_>>,
+    encrypted: &mut EncryptedContentInfoReader<'_, Cursor<'_>>,
 ) -> io::Result<EncryptedContentInfo> {
     encrypted.begin()?;
     let content_type = encrypted.content_type()?;
@@ -119,6 +122,7 @@ fn read_encrypted(
     if encrypted.has_content()? {
         let mut content = Vec::new();
         encrypted.content_octet()?.read_to_end(&mut content)?;
+        encrypted.content_octet()?.end()?;
         info = info.with_encrypted_content(Asn1OctetString::new(&content));
     }
     encrypted.end()?;
@@ -210,7 +214,7 @@ fn write_enveloped(info: &mut ContentInfoWriter<'_, Out>, value: &EnvelopedData)
 }
 
 fn read_enveloped(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result<EnvelopedData> {
-    let mut enveloped = info.content_enveloped_data()?;
+    let enveloped = info.content_enveloped_data()?;
     enveloped.begin()?;
     enveloped.read_version()?;
     let originator = enveloped.read_originator_info()?;
@@ -304,7 +308,7 @@ fn write_auth_enveloped(
 fn read_auth_enveloped(
     info: &mut ContentInfoReader<'_, Cursor<'_>>,
 ) -> io::Result<AuthEnvelopedData> {
-    let mut enveloped = info.content_auth_enveloped_data()?;
+    let enveloped = info.content_auth_enveloped_data()?;
     enveloped.begin()?;
     enveloped.read_version()?;
     let originator = enveloped.read_originator_info()?;
@@ -399,7 +403,7 @@ fn write_authenticated(
 fn read_authenticated(
     info: &mut ContentInfoReader<'_, Cursor<'_>>,
 ) -> io::Result<AuthenticatedData> {
-    let mut authenticated = info.content_authenticated_data()?;
+    let authenticated = info.content_authenticated_data()?;
     authenticated.begin()?;
     authenticated.read_version()?;
     let originator = authenticated.read_originator_info()?;
@@ -481,7 +485,7 @@ fn write_compressed(
 }
 
 fn read_compressed(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result<CompressedData> {
-    let mut compressed = info.content_compressed_data()?;
+    let compressed = info.content_compressed_data()?;
     compressed.begin()?;
     compressed.read_version()?;
     let algorithm = compressed.read_compression_algorithm()?;
@@ -514,7 +518,7 @@ fn write_digested(info: &mut ContentInfoWriter<'_, Out>, value: &DigestedData) -
 }
 
 fn read_digested(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result<DigestedData> {
-    let mut digested = info.content_digested_data()?;
+    let digested = info.content_digested_data()?;
     digested.begin()?;
     digested.read_version()?;
     let algorithm = digested.read_digest_algorithm()?;
@@ -559,7 +563,7 @@ fn write_encrypted_data(
 }
 
 fn read_encrypted_data(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result<EncryptedData> {
-    let mut encrypted = info.content_encrypted_data()?;
+    let encrypted = info.content_encrypted_data()?;
     encrypted.begin()?;
     encrypted.read_version()?;
     let content = read_encrypted(encrypted.encrypted_content_info()?)?;
@@ -619,7 +623,7 @@ fn write_time_stamped(
 }
 
 fn read_time_stamped(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result<TimeStampedData> {
-    let mut stamped = info.content_timestamped_data()?;
+    let stamped = info.content_timestamped_data()?;
     stamped.begin()?;
     stamped.read_version()?;
     let uri = stamped.read_data_uri()?;
@@ -627,6 +631,7 @@ fn read_time_stamped(info: &mut ContentInfoReader<'_, Cursor<'_>>) -> io::Result
     let content = if stamped.has_content()? {
         let mut content = Vec::new();
         stamped.content_octet()?.read_to_end(&mut content)?;
+        stamped.content_octet()?.end()?;
         Some(content)
     } else {
         None
@@ -680,7 +685,7 @@ fn enveloped_data_refuses_a_field_before_the_optional_one_ahead_of_it_is_read() 
     let value = EnvelopedData::new(vec![recipient(2)], encrypted(Some(b"secret")));
     let streamed = stream_write(&ContentType::ENVELOPED_DATA.oid(), &value, write_enveloped)?;
     let (_, read_back) = stream_read(&streamed, |info| {
-        let mut enveloped = info.content_enveloped_data()?;
+        let enveloped = info.content_enveloped_data()?;
         enveloped.begin()?;
         enveloped.read_version()?;
         assert_misuse(enveloped.next_recipient_info());
@@ -716,7 +721,7 @@ fn authenticated_data_refuses_the_mac_before_the_fields_ahead_of_it() -> Result<
     info.begin()?;
     info.content_type()?;
     assert!(info.has_content()?);
-    let mut authenticated = info.content_authenticated_data()?;
+    let authenticated = info.content_authenticated_data()?;
     authenticated.begin()?;
     authenticated.read_version()?;
     assert_misuse(authenticated.read_mac());
@@ -734,7 +739,7 @@ fn time_stamped_data_refuses_the_evidence_while_the_content_is_unread() -> Resul
         write_time_stamped,
     )?;
     let (_, read_back) = stream_read(&streamed, |info| {
-        let mut stamped = info.content_timestamped_data()?;
+        let stamped = info.content_timestamped_data()?;
         stamped.begin()?;
         stamped.read_version()?;
         stamped.read_data_uri()?;
@@ -743,6 +748,7 @@ fn time_stamped_data_refuses_the_evidence_while_the_content_is_unread() -> Resul
         assert_misuse(stamped.read_temporal_evidence());
         let mut content = Vec::new();
         stamped.content_octet()?.read_to_end(&mut content)?;
+        stamped.content_octet()?.end()?;
         let evidence = stamped.read_temporal_evidence()?;
         stamped.end()?;
         Ok(evidence)

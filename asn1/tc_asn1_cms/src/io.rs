@@ -1,3 +1,4 @@
+mod asn1_octet_reader;
 mod asn1_octet_writer;
 mod asn1_peek_read;
 mod asn1_peek_reader;
@@ -25,6 +26,7 @@ mod signed_data_writer;
 mod time_stamped_data_reader;
 mod time_stamped_data_writer;
 
+pub use asn1_octet_reader::Asn1OctetReader;
 pub use asn1_octet_writer::Asn1OctetWriter;
 pub use asn1_peek_read::Asn1PeekRead;
 pub use asn1_peek_reader::Asn1PeekReader;

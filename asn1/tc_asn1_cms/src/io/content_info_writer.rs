@@ -83,17 +83,17 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for Content<'a, T> {
         }
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
+    fn into_inner(self) -> Option<&'a mut T> {
         match self {
-            Self::SignedData(child) => child.into_writer(),
-            Self::EnvelopedData(child) => child.into_writer(),
-            Self::DigestedData(child) => child.into_writer(),
-            Self::EncryptedData(child) => child.into_writer(),
-            Self::AuthenticatedData(child) => child.into_writer(),
-            Self::CompressedData(child) => child.into_writer(),
-            Self::AuthEnvelopedData(child) => child.into_writer(),
-            Self::TimeStampedData(child) => child.into_writer(),
-            Self::Octet(child) => child.into_writer(),
+            Self::SignedData(child) => child.into_inner(),
+            Self::EnvelopedData(child) => child.into_inner(),
+            Self::DigestedData(child) => child.into_inner(),
+            Self::EncryptedData(child) => child.into_inner(),
+            Self::AuthenticatedData(child) => child.into_inner(),
+            Self::CompressedData(child) => child.into_inner(),
+            Self::AuthEnvelopedData(child) => child.into_inner(),
+            Self::TimeStampedData(child) => child.into_inner(),
+            Self::Octet(child) => child.into_inner(),
         }
     }
 }
@@ -296,7 +296,7 @@ impl<'a, T: Asn1Write + ?Sized> ContentInfoWriter<'a, T> {
         if self.step == Step::Failed {
             return Err(failed());
         }
-        self.out.writer()
+        self.out.get()
     }
 
     // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算

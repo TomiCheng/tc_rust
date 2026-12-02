@@ -46,8 +46,8 @@ impl<'a, T: Asn1Write + ?Sized> EncapsulatedContentInfoWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -56,7 +56,7 @@ impl<'a, T: Asn1Write + ?Sized> EncapsulatedContentInfoWriter<'a, T> {
     pub fn write_content_type(&mut self, content_type: &Asn1Oid) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, "write_content_type right after begin")?;
-            this.out.writer()?.write_value(content_type)?;
+            this.out.get()?.write_value(content_type)?;
             this.step = Step::ContentType;
             Ok(())
         })
@@ -67,7 +67,7 @@ impl<'a, T: Asn1Write + ?Sized> EncapsulatedContentInfoWriter<'a, T> {
         if self.step != Step::InRaw {
             self.guard(|this| this.open_content(MESSAGE, Step::InRaw))?;
         }
-        self.out.writer()
+        self.out.get()
     }
 
     pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
@@ -87,7 +87,7 @@ impl<'a, T: Asn1Write + ?Sized> EncapsulatedContentInfoWriter<'a, T> {
 
     fn open_content(&mut self, message: &'static str, step: Step) -> io::Result<()> {
         self.expect(Step::ContentType, message)?;
-        let writer = self.out.writer()?;
+        let writer = self.out.get()?;
         writer.write_header(&[0xA0])?;
         writer.write_len(Asn1Length::Indefinite)?;
         self.step = step;
@@ -100,9 +100,9 @@ impl<'a, T: Asn1Write + ?Sized> EncapsulatedContentInfoWriter<'a, T> {
                 return Err(misuse("end after write_content_type, once"));
             }
             if this.step != Step::ContentType {
-                this.out.writer()?.write_foot()?;
+                this.out.get()?.write_foot()?;
             }
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -146,7 +146,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for EncapsulatedContentInfoWriter<'a
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

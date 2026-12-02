@@ -61,8 +61,8 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -71,7 +71,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.out.writer()?.write_value(version)?;
+            this.out.get()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -85,7 +85,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
                 "write_originator_info right after write_version",
             )?;
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Implicit::new(&[0xA0], originator_info))?;
             this.step = Step::OriginatorInfo;
             Ok(())
@@ -100,11 +100,11 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
                 "write_recipient_info after write_version, before auth_encrypted_content_info",
             )?;
             if this.step != Step::RecipientInfos {
-                this.out.writer()?.write_header(&[0x31])?;
-                this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+                this.out.get()?.write_header(&[0x31])?;
+                this.out.get()?.write_len(Asn1Length::Indefinite)?;
                 this.step = Step::RecipientInfos;
             }
-            this.out.writer()?.write_value(recipient_info)
+            this.out.get()?.write_value(recipient_info)
         })
     }
 
@@ -118,7 +118,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
                     Step::RecipientInfos,
                     "auth_encrypted_content_info after write_recipient_info, once",
                 )?;
-                this.out.writer()?.write_foot()?;
+                this.out.get()?.write_foot()?;
                 this.step = Step::AuthEncryptedContentInfo;
                 if let Err(error) = this
                     .out
@@ -142,7 +142,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
             )?;
             let attrs = Asn1SetOf::new(attrs.to_vec());
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Implicit::new(&[0xA1], &attrs))?;
             this.step = Step::AuthAttrs;
             Ok(())
@@ -156,7 +156,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
                 Step::AuthAttrs,
                 "write_mac after auth_encrypted_content_info, once",
             )?;
-            this.out.writer()?.write_value(mac)?;
+            this.out.get()?.write_value(mac)?;
             this.step = Step::Mac;
             Ok(())
         })
@@ -171,7 +171,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
             )?;
             let attrs = Asn1SetOf::new(attrs.to_vec());
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Implicit::new(&[0xA2], &attrs))?;
             this.step = Step::UnauthAttrs;
             Ok(())
@@ -181,7 +181,7 @@ impl<'a, T: Asn1Write + ?Sized> AuthEnvelopedDataWriter<'a, T> {
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Mac, Step::UnauthAttrs, "end after write_mac, once")?;
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -224,7 +224,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for AuthEnvelopedDataWriter<'a, T> {
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

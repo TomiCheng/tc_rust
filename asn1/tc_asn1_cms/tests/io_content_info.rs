@@ -32,6 +32,7 @@ fn read(encoding: &[u8]) -> io::Result<(Asn1Oid, Option<Vec<u8>>)> {
     let content = if info.has_content()? {
         let mut read = Vec::new();
         info.content_octet()?.read_to_end(&mut read)?;
+        info.content_octet()?.end()?;
         Some(read)
     } else {
         None
@@ -129,6 +130,7 @@ fn a_call_out_of_order_leaves_the_reader_usable() -> io::Result<()> {
     assert!(info.has_content()?);
     let mut content = Vec::new();
     info.content_octet()?.read_to_end(&mut content)?;
+    info.content_octet()?.end()?;
     assert_eq!(content, b"hello");
     info.end()
 }

@@ -10,14 +10,13 @@
 
 use std::io;
 
-use tc_asn1::io::Asn1OctetReader;
 use tc_asn1::{Asn1Error, Asn1Oid};
 
-use super::field::failed;
+use super::field::{Lender, Lent, failed};
 use super::{
-    Asn1PeekRead, AuthEnvelopedDataReader, AuthenticatedDataReader, CompressedDataReader,
-    DigestedDataReader, EncryptedDataReader, EnvelopedDataReader, SignedDataReader,
-    TimeStampedDataReader,
+    Asn1OctetReader, Asn1PeekRead, AuthEnvelopedDataReader, AuthenticatedDataReader,
+    CompressedDataReader, DigestedDataReader, EncryptedDataReader, EnvelopedDataReader,
+    SignedDataReader, TimeStampedDataReader,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +27,7 @@ enum Step {
     NoContent,
     HasContent,
     InContent,
+    InRaw,
     Ended,
     Failed,
 }
@@ -54,6 +54,7 @@ enum Step {
 ///     if content_type == ContentType::DATA.oid() {
 ///         let mut data = Vec::new();
 ///         info.content_octet()?.read_to_end(&mut data)?;
+///         info.content_octet()?.end()?;
 ///         println!("{}", String::from_utf8_lossy(&data));
 ///     } else {
 ///         info.content()?; // 不認識的內容不讀，交給 end 跳過
@@ -63,14 +64,56 @@ enum Step {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub struct ContentInfoReader<'a, T: Asn1PeekRead> {
-    reader: &'a mut T,
+    out: Lender<'a, T, Content<'a, T>>,
     step: Step,
+}
+
+enum Content<'a, T: Asn1PeekRead> {
+    SignedData(SignedDataReader<'a, T>),
+    EnvelopedData(EnvelopedDataReader<'a, T>),
+    DigestedData(DigestedDataReader<'a, T>),
+    EncryptedData(EncryptedDataReader<'a, T>),
+    AuthenticatedData(AuthenticatedDataReader<'a, T>),
+    CompressedData(CompressedDataReader<'a, T>),
+    AuthEnvelopedData(AuthEnvelopedDataReader<'a, T>),
+    TimeStampedData(TimeStampedDataReader<'a, T>),
+    Octet(Asn1OctetReader<'a, T>),
+}
+
+impl<'a, T: Asn1PeekRead> Lent<'a, T> for Content<'a, T> {
+    fn is_ended(&self) -> bool {
+        match self {
+            Self::SignedData(child) => child.is_ended(),
+            Self::EnvelopedData(child) => child.is_ended(),
+            Self::DigestedData(child) => child.is_ended(),
+            Self::EncryptedData(child) => child.is_ended(),
+            Self::AuthenticatedData(child) => child.is_ended(),
+            Self::CompressedData(child) => child.is_ended(),
+            Self::AuthEnvelopedData(child) => child.is_ended(),
+            Self::TimeStampedData(child) => child.is_ended(),
+            Self::Octet(child) => child.is_ended(),
+        }
+    }
+
+    fn into_inner(self) -> Option<&'a mut T> {
+        match self {
+            Self::SignedData(child) => child.into_inner(),
+            Self::EnvelopedData(child) => child.into_inner(),
+            Self::DigestedData(child) => child.into_inner(),
+            Self::EncryptedData(child) => child.into_inner(),
+            Self::AuthenticatedData(child) => child.into_inner(),
+            Self::CompressedData(child) => child.into_inner(),
+            Self::AuthEnvelopedData(child) => child.into_inner(),
+            Self::TimeStampedData(child) => child.into_inner(),
+            Self::Octet(child) => child.into_inner(),
+        }
+    }
 }
 
 impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
     pub fn new(reader: &'a mut T) -> Self {
         Self {
-            reader,
+            out: Lender::new(reader),
             step: Step::Start,
         }
     }
@@ -79,13 +122,14 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
             let tag = this
-                .reader
+                .out
+                .get()?
                 .read_header()?
                 .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
             if tag.as_bytes() != [0x30] {
                 return Err(invalid(Asn1Error::UnexpectedTag));
             }
-            this.reader.read_len()?;
+            this.out.get()?.read_len()?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -95,7 +139,8 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "content_type right after begin")?;
             let content_type = this
-                .reader
+                .out
+                .get()?
                 .read_value::<Asn1Oid>()?
                 .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
             this.step = Step::ContentType;
@@ -112,7 +157,7 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
             )?;
             if this.step == Step::ContentType {
                 let present =
-                    matches!(this.reader.peek_header()?, Some(tag) if tag.as_bytes() == [0xA0]);
+                    matches!(this.out.get()?.peek_header()?, Some(tag) if tag.as_bytes() == [0xA0]);
                 this.step = if present {
                     Step::HasContent
                 } else {
@@ -123,94 +168,173 @@ impl<'a, T: Asn1PeekRead> ContentInfoReader<'a, T> {
         })
     }
 
-    pub fn content_signed_data(&mut self) -> io::Result<SignedDataReader<'_, T>> {
-        self.guard(|this| this.open_content("content_signed_data after has_content gives true"))?;
-        Ok(SignedDataReader::new(&mut *self.reader))
+    pub fn content_signed_data(&mut self) -> io::Result<&mut SignedDataReader<'a, T>> {
+        self.child(
+            "content_signed_data after has_content gives true",
+            |reader| Ok(Content::SignedData(SignedDataReader::new(reader))),
+            |child| match child {
+                Content::SignedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_enveloped_data(&mut self) -> io::Result<EnvelopedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_enveloped_data after has_content gives true")
-        })?;
-        Ok(EnvelopedDataReader::new(&mut *self.reader))
+    pub fn content_enveloped_data(&mut self) -> io::Result<&mut EnvelopedDataReader<'a, T>> {
+        self.child(
+            "content_enveloped_data after has_content gives true",
+            |reader| Ok(Content::EnvelopedData(EnvelopedDataReader::new(reader))),
+            |child| match child {
+                Content::EnvelopedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_digested_data(&mut self) -> io::Result<DigestedDataReader<'_, T>> {
-        self.guard(|this| this.open_content("content_digested_data after has_content gives true"))?;
-        Ok(DigestedDataReader::new(&mut *self.reader))
+    pub fn content_digested_data(&mut self) -> io::Result<&mut DigestedDataReader<'a, T>> {
+        self.child(
+            "content_digested_data after has_content gives true",
+            |reader| Ok(Content::DigestedData(DigestedDataReader::new(reader))),
+            |child| match child {
+                Content::DigestedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_encrypted_data(&mut self) -> io::Result<EncryptedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_encrypted_data after has_content gives true")
-        })?;
-        Ok(EncryptedDataReader::new(&mut *self.reader))
+    pub fn content_encrypted_data(&mut self) -> io::Result<&mut EncryptedDataReader<'a, T>> {
+        self.child(
+            "content_encrypted_data after has_content gives true",
+            |reader| Ok(Content::EncryptedData(EncryptedDataReader::new(reader))),
+            |child| match child {
+                Content::EncryptedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_authenticated_data(&mut self) -> io::Result<AuthenticatedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_authenticated_data after has_content gives true")
-        })?;
-        Ok(AuthenticatedDataReader::new(&mut *self.reader))
+    pub fn content_authenticated_data(
+        &mut self,
+    ) -> io::Result<&mut AuthenticatedDataReader<'a, T>> {
+        self.child(
+            "content_authenticated_data after has_content gives true",
+            |reader| {
+                Ok(Content::AuthenticatedData(AuthenticatedDataReader::new(
+                    reader,
+                )))
+            },
+            |child| match child {
+                Content::AuthenticatedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_compressed_data(&mut self) -> io::Result<CompressedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_compressed_data after has_content gives true")
-        })?;
-        Ok(CompressedDataReader::new(&mut *self.reader))
+    pub fn content_compressed_data(&mut self) -> io::Result<&mut CompressedDataReader<'a, T>> {
+        self.child(
+            "content_compressed_data after has_content gives true",
+            |reader| Ok(Content::CompressedData(CompressedDataReader::new(reader))),
+            |child| match child {
+                Content::CompressedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_auth_enveloped_data(&mut self) -> io::Result<AuthEnvelopedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_auth_enveloped_data after has_content gives true")
-        })?;
-        Ok(AuthEnvelopedDataReader::new(&mut *self.reader))
+    pub fn content_auth_enveloped_data(
+        &mut self,
+    ) -> io::Result<&mut AuthEnvelopedDataReader<'a, T>> {
+        self.child(
+            "content_auth_enveloped_data after has_content gives true",
+            |reader| {
+                Ok(Content::AuthEnvelopedData(AuthEnvelopedDataReader::new(
+                    reader,
+                )))
+            },
+            |child| match child {
+                Content::AuthEnvelopedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
-    pub fn content_timestamped_data(&mut self) -> io::Result<TimeStampedDataReader<'_, T>> {
-        self.guard(|this| {
-            this.open_content("content_timestamped_data after has_content gives true")
-        })?;
-        Ok(TimeStampedDataReader::new(&mut *self.reader))
+    pub fn content_timestamped_data(&mut self) -> io::Result<&mut TimeStampedDataReader<'a, T>> {
+        self.child(
+            "content_timestamped_data after has_content gives true",
+            |reader| Ok(Content::TimeStampedData(TimeStampedDataReader::new(reader))),
+            |child| match child {
+                Content::TimeStampedData(child) => Some(child),
+                _ => None,
+            },
+        )
     }
 
     pub fn content(&mut self) -> io::Result<&mut T> {
-        self.guard(|this| this.open_content("content after has_content gives true"))?;
-        Ok(&mut *self.reader)
+        if self.step != Step::InRaw {
+            self.guard(|this| {
+                this.open_content("content after has_content gives true", Step::InRaw)
+            })?;
+        }
+        if self.step == Step::Failed {
+            return Err(failed());
+        }
+        self.out.get()
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
-        self.guard(|this| this.open_content("content_octet after has_content gives true"))?;
-        match Asn1OctetReader::new(&mut *self.reader, &[0x24]) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetReader<'a, T>> {
+        self.child(
+            "content_octet after has_content gives true",
+            |reader| Ok(Content::Octet(Asn1OctetReader::with_reader(reader)?)),
+            |child| match child {
+                Content::Octet(child) => Some(child),
+                _ => None,
+            },
+        )
+    }
+
+    // 第一次呼叫開啟子 reader，之後再呼叫借回同一個；種類不同就拒絕
+    fn child<R>(
+        &mut self,
+        message: &'static str,
+        open: fn(&'a mut T) -> io::Result<Content<'a, T>>,
+        get: for<'c> fn(&'c mut Content<'a, T>) -> Option<&'c mut R>,
+    ) -> io::Result<&mut R> {
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.open_content(message, Step::InContent)?;
+                if let Err(error) = this.out.lend(open) {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        match self.out.lent().and_then(get) {
+            Some(child) => Ok(child),
+            None => Err(io::Error::new(io::ErrorKind::InvalidInput, message)),
         }
     }
 
-    fn open_content(&mut self, message: &'static str) -> io::Result<()> {
+    fn open_content(&mut self, message: &'static str, step: Step) -> io::Result<()> {
         self.expect(Step::HasContent, Step::HasContent, message)?;
-        self.reader.read_header()?;
-        self.reader.read_len()?;
-        self.step = Step::InContent;
+        let reader = self.out.get()?;
+        reader.read_header()?;
+        reader.read_len()?;
+        self.step = step;
         Ok(())
     }
 
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
-            if this.step != Step::NoContent && this.step != Step::InContent {
+            if !matches!(this.step, Step::NoContent | Step::InContent | Step::InRaw) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "end after has_content, and content_xxx when it gives true",
                 ));
             }
-            if this.step == Step::InContent {
-                while this.reader.read_header()?.is_some() {}
+            if this.step != Step::NoContent {
+                while this.out.get()?.read_header()?.is_some() {}
             }
-            while this.reader.read_header()?.is_some() {}
+            while this.out.get()?.read_header()?.is_some() {}
             this.step = Step::Ended;
             Ok(())
         })

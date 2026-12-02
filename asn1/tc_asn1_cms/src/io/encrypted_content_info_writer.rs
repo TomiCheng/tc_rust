@@ -49,8 +49,8 @@ impl<'a, T: Asn1Write + ?Sized> EncryptedContentInfoWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -63,7 +63,7 @@ impl<'a, T: Asn1Write + ?Sized> EncryptedContentInfoWriter<'a, T> {
                 Step::Begun,
                 "write_content_type right after begin",
             )?;
-            this.out.writer()?.write_value(content_type)?;
+            this.out.get()?.write_value(content_type)?;
             this.step = Step::ContentType;
             Ok(())
         })
@@ -79,7 +79,7 @@ impl<'a, T: Asn1Write + ?Sized> EncryptedContentInfoWriter<'a, T> {
                 Step::ContentType,
                 "write_content_encryption_algorithm right after write_content_type",
             )?;
-            this.out.writer()?.write_value(algorithm)?;
+            this.out.get()?.write_value(algorithm)?;
             this.step = Step::Algorithm;
             Ok(())
         })
@@ -111,7 +111,7 @@ impl<'a, T: Asn1Write + ?Sized> EncryptedContentInfoWriter<'a, T> {
                 Step::InContent,
                 "end after write_content_encryption_algorithm, once",
             )?;
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -151,7 +151,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for EncryptedContentInfoWriter<'a, T
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

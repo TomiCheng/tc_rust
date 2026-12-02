@@ -14,10 +14,11 @@
 use std::io;
 
 use tc_asn1::Asn1Oid;
-use tc_asn1::io::Asn1OctetReader;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
+use super::Asn1OctetReader;
 use super::Asn1PeekRead;
+use super::field::{Lender, Lent};
 use super::field::{drain, enter, failed, misuse, peek_is, read_required};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,14 +35,14 @@ enum Step {
 }
 
 pub struct EncryptedContentInfoReader<'a, T: Asn1PeekRead> {
-    reader: &'a mut T,
+    out: Lender<'a, T, Asn1OctetReader<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
     pub fn new(reader: &'a mut T) -> Self {
         Self {
-            reader,
+            out: Lender::new(reader),
             step: Step::Start,
         }
     }
@@ -49,7 +50,7 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            enter(this.reader, 0x30)?;
+            enter(this.out.get()?, 0x30)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -58,7 +59,7 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
     pub fn content_type(&mut self) -> io::Result<Asn1Oid> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "content_type right after begin")?;
-            let content_type = read_required(this.reader)?;
+            let content_type = read_required(this.out.get()?)?;
             this.step = Step::ContentType;
             Ok(content_type)
         })
@@ -71,7 +72,7 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
                 Step::ContentType,
                 "read_content_encryption_algorithm right after content_type",
             )?;
-            let algorithm = read_required(this.reader)?;
+            let algorithm = read_required(this.out.get()?)?;
             this.step = Step::Algorithm;
             Ok(algorithm)
         })
@@ -85,7 +86,7 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
                 "has_content after read_content_encryption_algorithm",
             )?;
             if this.step == Step::Algorithm {
-                this.step = if peek_is(this.reader, &[0x80, 0xA0])? {
+                this.step = if peek_is(this.out.get()?, &[0x80, 0xA0])? {
                     Step::HasContent
                 } else {
                     Step::NoContent
@@ -95,23 +96,23 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
         })
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::HasContent,
-                Step::HasContent,
-                "content_octet after has_content gives true",
-            )?;
-            this.step = Step::InContent;
-            Ok(())
-        })?;
-        match Asn1OctetReader::new(&mut *self.reader, &[0xA0]) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetReader<'a, T>> {
+        const MESSAGE: &str = "content_octet after has_content gives true";
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.expect(Step::HasContent, Step::HasContent, MESSAGE)?;
+                this.step = Step::InContent;
+                if let Err(error) = this
+                    .out
+                    .lend(|reader| Asn1OctetReader::new(reader, &[0xA0]))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
         }
+        self.lent(MESSAGE)
     }
 
     pub fn end(&mut self) -> io::Result<()> {
@@ -121,7 +122,7 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
                     "end after has_content, and content_octet when it gives true",
                 ));
             }
-            drain(this.reader)?;
+            drain(this.out.get()?)?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -144,5 +145,24 @@ impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1PeekRead> EncryptedContentInfoReader<'a, T> {
+    fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetReader<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1PeekRead> Lent<'a, T> for EncryptedContentInfoReader<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

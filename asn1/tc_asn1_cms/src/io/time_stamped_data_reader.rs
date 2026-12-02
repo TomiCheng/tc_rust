@@ -12,10 +12,11 @@
 
 use std::io;
 
-use tc_asn1::io::Asn1OctetReader;
 use tc_asn1::{Asn1Ia5String, Asn1Integer};
 
+use super::Asn1OctetReader;
 use super::Asn1PeekRead;
+use super::field::{Lender, Lent};
 use super::field::{drain, enter, failed, misuse, peek_is, read_opt, read_required};
 use crate::tsd::{Evidence, MetaData};
 
@@ -35,14 +36,14 @@ enum Step {
 }
 
 pub struct TimeStampedDataReader<'a, T: Asn1PeekRead> {
-    reader: &'a mut T,
+    out: Lender<'a, T, Asn1OctetReader<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
     pub fn new(reader: &'a mut T) -> Self {
         Self {
-            reader,
+            out: Lender::new(reader),
             step: Step::Start,
         }
     }
@@ -50,7 +51,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            enter(this.reader, 0x30)?;
+            enter(this.out.get()?, 0x30)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -59,7 +60,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
     pub fn read_version(&mut self) -> io::Result<Asn1Integer> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
-            let version = read_required(this.reader)?;
+            let version = read_required(this.out.get()?)?;
             this.step = Step::Version;
             Ok(version)
         })
@@ -72,7 +73,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
                 Step::Version,
                 "read_data_uri right after read_version",
             )?;
-            let data_uri = read_opt(this.reader, &[0x16])?;
+            let data_uri = read_opt(this.out.get()?, &[0x16])?;
             this.step = Step::DataUri;
             Ok(data_uri)
         })
@@ -85,7 +86,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
                 Step::DataUri,
                 "read_meta_data right after read_data_uri",
             )?;
-            let meta_data = read_opt(this.reader, &[0x30])?;
+            let meta_data = read_opt(this.out.get()?, &[0x30])?;
             this.step = Step::MetaData;
             Ok(meta_data)
         })
@@ -99,7 +100,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
                 "has_content after read_meta_data",
             )?;
             if this.step == Step::MetaData {
-                this.step = if peek_is(this.reader, &[0x04, 0x24])? {
+                this.step = if peek_is(this.out.get()?, &[0x04, 0x24])? {
                     Step::HasContent
                 } else {
                     Step::NoContent
@@ -109,23 +110,20 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
         })
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetReader<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::HasContent,
-                Step::HasContent,
-                "content_octet after has_content gives true",
-            )?;
-            this.step = Step::InContent;
-            Ok(())
-        })?;
-        match Asn1OctetReader::new(&mut *self.reader, &[0x24]) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetReader<'a, T>> {
+        const MESSAGE: &str = "content_octet after has_content gives true";
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.expect(Step::HasContent, Step::HasContent, MESSAGE)?;
+                this.step = Step::InContent;
+                if let Err(error) = this.out.lend(Asn1OctetReader::with_reader) {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
         }
+        self.lent(MESSAGE)
     }
 
     pub fn read_temporal_evidence(&mut self) -> io::Result<Evidence> {
@@ -133,7 +131,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
             if this.step != Step::NoContent && this.step != Step::InContent {
                 return Err(misuse("read_temporal_evidence after has_content, and content_octet when it gives true"));
             }
-            let evidence = read_required(this.reader)?;
+            let evidence = read_required(this.out.get()?)?;
             this.step = Step::TemporalEvidence;
             Ok(evidence)
         })
@@ -146,7 +144,7 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
                 Step::TemporalEvidence,
                 "end right after read_temporal_evidence",
             )?;
-            drain(this.reader)?;
+            drain(this.out.get()?)?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -169,5 +167,24 @@ impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1PeekRead> TimeStampedDataReader<'a, T> {
+    fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetReader<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1PeekRead> Lent<'a, T> for TimeStampedDataReader<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

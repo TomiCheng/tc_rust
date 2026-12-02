@@ -119,7 +119,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for Asn1OctetWriter<'a, T> {
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
+    fn into_inner(self) -> Option<&'a mut T> {
         Some(self.writer)
     }
 }

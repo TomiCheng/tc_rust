@@ -55,8 +55,8 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -65,7 +65,7 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.out.writer()?.write_value(version)?;
+            this.out.get()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -79,7 +79,7 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
                 "write_originator_info right after write_version",
             )?;
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Implicit::new(&[0xA0], originator_info))?;
             this.step = Step::OriginatorInfo;
             Ok(())
@@ -94,11 +94,11 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
                 "write_recipient_info after write_version, before encrypted_content_info",
             )?;
             if this.step != Step::RecipientInfos {
-                this.out.writer()?.write_header(&[0x31])?;
-                this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+                this.out.get()?.write_header(&[0x31])?;
+                this.out.get()?.write_len(Asn1Length::Indefinite)?;
                 this.step = Step::RecipientInfos;
             }
-            this.out.writer()?.write_value(recipient_info)
+            this.out.get()?.write_value(recipient_info)
         })
     }
 
@@ -110,7 +110,7 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
                     Step::RecipientInfos,
                     "encrypted_content_info after write_recipient_info, once",
                 )?;
-                this.out.writer()?.write_foot()?;
+                this.out.get()?.write_foot()?;
                 this.step = Step::EncryptedContentInfo;
                 if let Err(error) = this
                     .out
@@ -134,7 +134,7 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
             )?;
             let attrs = Asn1SetOf::new(attrs.to_vec());
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Implicit::new(&[0xA1], &attrs))?;
             this.step = Step::UnprotectedAttrs;
             Ok(())
@@ -148,7 +148,7 @@ impl<'a, T: Asn1Write + ?Sized> EnvelopedDataWriter<'a, T> {
                 Step::UnprotectedAttrs,
                 "end after encrypted_content_info, once",
             )?;
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -191,7 +191,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for EnvelopedDataWriter<'a, T> {
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

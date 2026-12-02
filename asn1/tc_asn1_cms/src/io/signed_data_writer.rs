@@ -94,8 +94,8 @@ impl<'a, T: Asn1Write + ?Sized> SignedDataWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -104,7 +104,7 @@ impl<'a, T: Asn1Write + ?Sized> SignedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.out.writer()?.write_value(version)?;
+            this.out.get()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -121,7 +121,7 @@ impl<'a, T: Asn1Write + ?Sized> SignedDataWriter<'a, T> {
                 "write_digest_algorithms right after write_version",
             )?;
             this.out
-                .writer()?
+                .get()?
                 .write_value(&Asn1SetOf::new(algorithms.to_vec()))?;
             this.step = Step::DigestAlgorithms;
             Ok(())
@@ -193,8 +193,8 @@ impl<'a, T: Asn1Write + ?Sized> SignedDataWriter<'a, T> {
             if this.step != Step::SignerInfos {
                 this.open_set(0x31, Step::SignerInfos)?;
             }
-            this.out.writer()?.write_foot()?;
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -211,16 +211,16 @@ impl<'a, T: Asn1Write + ?Sized> SignedDataWriter<'a, T> {
         if self.step != set {
             self.open_set(tag, set)?;
         }
-        self.out.writer()?.write_value(value)
+        self.out.get()?.write_value(value)
     }
 
     // 關掉目前所在的 SET（如果有），再開新的
     fn open_set(&mut self, tag: u8, set: Step) -> io::Result<()> {
         if self.step >= Step::Certificates {
-            self.out.writer()?.write_foot()?;
+            self.out.get()?.write_foot()?;
         }
-        self.out.writer()?.write_header(&[tag])?;
-        self.out.writer()?.write_len(Asn1Length::Indefinite)?;
+        self.out.get()?.write_header(&[tag])?;
+        self.out.get()?.write_len(Asn1Length::Indefinite)?;
         self.step = set;
         Ok(())
     }
@@ -262,7 +262,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for SignedDataWriter<'a, T> {
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

@@ -46,8 +46,8 @@ impl<'a, T: Asn1Write + ?Sized> CompressedDataWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, "begin once, first")?;
-            this.out.writer()?.write_header(&[0x30])?;
-            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
+            this.out.get()?.write_header(&[0x30])?;
+            this.out.get()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -56,7 +56,7 @@ impl<'a, T: Asn1Write + ?Sized> CompressedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, "write_version right after begin")?;
-            this.out.writer()?.write_value(version)?;
+            this.out.get()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -71,7 +71,7 @@ impl<'a, T: Asn1Write + ?Sized> CompressedDataWriter<'a, T> {
                 Step::Version,
                 "write_compression_algorithm right after write_version",
             )?;
-            this.out.writer()?.write_value(algorithm)?;
+            this.out.get()?.write_value(algorithm)?;
             this.step = Step::CompressionAlgorithm;
             Ok(())
         })
@@ -101,7 +101,7 @@ impl<'a, T: Asn1Write + ?Sized> CompressedDataWriter<'a, T> {
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::EncapContentInfo, "end after encap_content_info, once")?;
-            this.out.writer()?.write_foot()?;
+            this.out.get()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -144,7 +144,7 @@ impl<'a, T: Asn1Write + ?Sized> Lent<'a, T> for CompressedDataWriter<'a, T> {
         self.step == Step::Ended
     }
 
-    fn into_writer(self) -> Option<&'a mut T> {
-        self.out.into_writer()
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
     }
 }

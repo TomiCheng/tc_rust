@@ -21,6 +21,7 @@ use std::vec::Vec;
 use tc_asn1::{Asn1Error, Asn1Integer, Asn1SetOf, Decode};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
+use super::field::{Lender, Lent};
 use super::{Asn1PeekRead, EncapsulatedContentInfoReader};
 use crate::content::{CertificateChoices, RevocationInfoChoice};
 use crate::signed::SignerInfo;
@@ -67,14 +68,14 @@ const SETS: [(u8, Step, Step); 3] = [
 /// # let mut info = ContentInfoWriter::new(&mut cursor);
 /// # info.begin()?;
 /// # info.write_content_type(&ContentType::SIGNED_DATA.oid())?;
-/// # let mut signed = info.content_signed_data()?;
+/// # let signed = info.content_signed_data()?;
 /// # signed.begin()?;
 /// # signed.write_version(&Asn1Integer::from(1))?;
 /// # signed.write_digest_algorithms(&[AlgorithmIdentifier::new("2.16.840.1.101.3.4.2.1".parse()?)])?;
-/// # let mut encap = signed.encap_content_info()?;
+/// # let encap = signed.encap_content_info()?;
 /// # encap.begin()?;
 /// # encap.write_content_type(&ContentType::DATA.oid())?;
-/// # let mut content = encap.content_octet()?;
+/// # let content = encap.content_octet()?;
 /// # content.write_all(b"hello")?;
 /// # content.end()?;
 /// # encap.end()?;
@@ -89,17 +90,18 @@ const SETS: [(u8, Step, Step); 3] = [
 /// info.begin()?;
 /// info.content_type()?;
 /// if info.has_content()? {
-///     let mut signed = info.content_signed_data()?;
+///     let signed = info.content_signed_data()?;
 ///     signed.begin()?;
 ///     let version = signed.read_version()?;
 ///     let digest_algorithms = signed.read_digest_algorithms()?;
 ///
-///     let mut encap = signed.encap_content_info()?;
+///     let encap = signed.encap_content_info()?;
 ///     encap.begin()?;
 ///     encap.content_type()?;
 ///     if encap.has_content()? {
 ///         let mut data = Vec::new();
 ///         encap.content_octet()?.read_to_end(&mut data)?;
+///         encap.content_octet()?.end()?;
 ///         println!("{}", String::from_utf8_lossy(&data));
 ///     }
 ///     encap.end()?;
@@ -117,14 +119,14 @@ const SETS: [(u8, Step, Step); 3] = [
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct SignedDataReader<'a, T: Asn1PeekRead> {
-    reader: &'a mut T,
+    out: Lender<'a, T, EncapsulatedContentInfoReader<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
     pub fn new(reader: &'a mut T) -> Self {
         Self {
-            reader,
+            out: Lender::new(reader),
             step: Step::Start,
         }
     }
@@ -133,13 +135,14 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
             let tag = this
-                .reader
+                .out
+                .get()?
                 .read_header()?
                 .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
             if tag.as_bytes() != [0x30] {
                 return Err(invalid(Asn1Error::UnexpectedTag));
             }
-            this.reader.read_len()?;
+            this.out.get()?.read_len()?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -149,7 +152,8 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "read_version right after begin")?;
             let version = this
-                .reader
+                .out
+                .get()?
                 .read_value::<Asn1Integer>()?
                 .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
             this.step = Step::Version;
@@ -165,7 +169,8 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
                 "read_digest_algorithms right after read_version",
             )?;
             let algorithms = this
-                .reader
+                .out
+                .get()?
                 .read_value::<Asn1SetOf<AlgorithmIdentifier>>()?
                 .ok_or_else(|| invalid(Asn1Error::MalformedValue))?;
             this.step = Step::DigestAlgorithms;
@@ -173,17 +178,26 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         })
     }
 
-    pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoReader<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::DigestAlgorithms,
-                Step::DigestAlgorithms,
-                "encap_content_info right after read_digest_algorithms",
-            )?;
-            this.step = Step::EncapContentInfo;
-            Ok(())
-        })?;
-        Ok(EncapsulatedContentInfoReader::new(&mut *self.reader))
+    pub fn encap_content_info(&mut self) -> io::Result<&mut EncapsulatedContentInfoReader<'a, T>> {
+        if self.step != Step::EncapContentInfo {
+            self.guard(|this| {
+                this.expect(
+                    Step::DigestAlgorithms,
+                    Step::DigestAlgorithms,
+                    "encap_content_info right after read_digest_algorithms",
+                )?;
+                this.step = Step::EncapContentInfo;
+                if let Err(error) = this
+                    .out
+                    .lend(|reader| Ok(EncapsulatedContentInfoReader::new(reader)))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        self.lent("encap_content_info again before the next field")
     }
 
     pub fn next_certificate(&mut self) -> io::Result<Option<CertificateChoices>> {
@@ -212,7 +226,7 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
         }
         if self.step == before {
             let present =
-                matches!(self.reader.peek_header()?, Some(found) if found.as_bytes() == [tag]);
+                matches!(self.out.get()?.peek_header()?, Some(found) if found.as_bytes() == [tag]);
             if !present {
                 if index == 2 {
                     return Err(invalid(Asn1Error::UnexpectedTag));
@@ -220,11 +234,11 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
                 self.step = ended;
                 return Ok(None);
             }
-            self.reader.read_header()?;
-            self.reader.read_len()?;
+            self.out.get()?.read_header()?;
+            self.out.get()?.read_len()?;
             self.step = inside;
         }
-        let value = self.reader.read_value::<V>()?;
+        let value = self.out.get()?.read_value::<V>()?;
         if value.is_none() {
             self.step = ended;
         }
@@ -238,7 +252,7 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
                 Step::SignerInfosEnded,
                 "end after next_signer_info gives None",
             )?;
-            while this.reader.read_header()?.is_some() {}
+            while this.out.get()?.read_header()?.is_some() {}
             this.step = Step::Ended;
             Ok(())
         })
@@ -266,4 +280,26 @@ impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
 
 fn invalid(error: Asn1Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+impl<'a, T: Asn1PeekRead> SignedDataReader<'a, T> {
+    fn lent(
+        &mut self,
+        message: &'static str,
+    ) -> io::Result<&mut EncapsulatedContentInfoReader<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1PeekRead> Lent<'a, T> for SignedDataReader<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_inner(self) -> Option<&'a mut T> {
+        self.out.into_inner()
+    }
 }
