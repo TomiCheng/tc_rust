@@ -74,3 +74,58 @@ pub(super) fn drain<T: Asn1Read>(reader: &mut T) -> io::Result<()> {
     while reader.read_header()?.is_some() {}
     Ok(())
 }
+
+// 借出 &mut T 的子 writer：end 之後父 writer 才能收回
+pub(super) trait Lent<'a, T> {
+    fn is_ended(&self) -> bool;
+    fn into_writer(self) -> Option<&'a mut T>;
+}
+
+// 父 writer 拿著 &mut T，或把它借給子 writer；下一次取用時收回已 end 的子 writer
+pub(super) struct Lender<'a, T, C> {
+    writer: Option<&'a mut T>,
+    child: Option<C>,
+}
+
+impl<'a, T, C: Lent<'a, T>> Lender<'a, T, C> {
+    pub(super) fn new(writer: &'a mut T) -> Self {
+        Self {
+            writer: Some(writer),
+            child: None,
+        }
+    }
+
+    pub(super) fn writer(&mut self) -> io::Result<&mut T> {
+        if let Some(child) = self.child.take() {
+            if !child.is_ended() {
+                self.child = Some(child);
+                return Err(misuse("end the lent writer first"));
+            }
+            self.writer = child.into_writer();
+        }
+        match self.writer.as_deref_mut() {
+            Some(writer) => Ok(writer),
+            None => Err(failed()),
+        }
+    }
+
+    pub(super) fn lend(&mut self, open: impl FnOnce(&'a mut T) -> io::Result<C>) -> io::Result<()> {
+        self.writer()?;
+        let Some(writer) = self.writer.take() else {
+            return Err(failed());
+        };
+        self.child = Some(open(writer)?);
+        Ok(())
+    }
+
+    pub(super) fn lent(&mut self) -> Option<&mut C> {
+        self.child.as_mut()
+    }
+
+    pub(super) fn into_writer(self) -> Option<&'a mut T> {
+        match self.child {
+            Some(child) => child.into_writer(),
+            None => self.writer,
+        }
+    }
+}

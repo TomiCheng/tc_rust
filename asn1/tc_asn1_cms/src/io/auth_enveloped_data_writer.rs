@@ -25,6 +25,7 @@ use tc_asn1::{Asn1Integer, Asn1OctetString, Asn1SetOf, Implicit};
 use tc_asn1_x500::Attribute;
 
 use super::EncryptedContentInfoWriter;
+use super::field::{Lender, Lent};
 use super::field::{failed, misuse};
 use crate::content::OriginatorInfo;
 use crate::recipient::RecipientInfo;
@@ -45,31 +46,23 @@ enum Step {
 }
 
 pub struct AuthEnvelopedDataWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, EncryptedContentInfoWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.step == Step::Ended
-    }
-
-    pub(crate) fn into_writer(self) -> &'a mut T {
-        self.writer
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -78,7 +71,7 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.writer.write_value(version)?;
+            this.out.writer()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -91,7 +84,8 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
                 Step::Version,
                 "write_originator_info right after write_version",
             )?;
-            this.writer
+            this.out
+                .writer()?
                 .write_value(&Implicit::new(&[0xA0], originator_info))?;
             this.step = Step::OriginatorInfo;
             Ok(())
@@ -106,26 +100,37 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
                 "write_recipient_info after write_version, before auth_encrypted_content_info",
             )?;
             if this.step != Step::RecipientInfos {
-                this.writer.write_header(&[0x31])?;
-                this.writer.write_len(Asn1Length::Indefinite)?;
+                this.out.writer()?.write_header(&[0x31])?;
+                this.out.writer()?.write_len(Asn1Length::Indefinite)?;
                 this.step = Step::RecipientInfos;
             }
-            this.writer.write_value(recipient_info)
+            this.out.writer()?.write_value(recipient_info)
         })
     }
 
-    pub fn auth_encrypted_content_info(&mut self) -> io::Result<EncryptedContentInfoWriter<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::RecipientInfos,
-                Step::RecipientInfos,
-                "auth_encrypted_content_info after write_recipient_info, once",
-            )?;
-            this.writer.write_foot()?;
-            this.step = Step::AuthEncryptedContentInfo;
-            Ok(())
-        })?;
-        Ok(EncryptedContentInfoWriter::new(&mut *self.writer))
+    pub fn auth_encrypted_content_info(
+        &mut self,
+    ) -> io::Result<&mut EncryptedContentInfoWriter<'a, T>> {
+        if self.step != Step::AuthEncryptedContentInfo {
+            self.guard(|this| {
+                this.expect(
+                    Step::RecipientInfos,
+                    Step::RecipientInfos,
+                    "auth_encrypted_content_info after write_recipient_info, once",
+                )?;
+                this.out.writer()?.write_foot()?;
+                this.step = Step::AuthEncryptedContentInfo;
+                if let Err(error) = this
+                    .out
+                    .lend(|writer| Ok(EncryptedContentInfoWriter::new(writer)))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        self.lent("auth_encrypted_content_info again before the next field")
     }
 
     pub fn write_auth_attrs(&mut self, attrs: &[Attribute]) -> io::Result<()> {
@@ -136,7 +141,9 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
                 "write_auth_attrs right after auth_encrypted_content_info",
             )?;
             let attrs = Asn1SetOf::new(attrs.to_vec());
-            this.writer.write_value(&Implicit::new(&[0xA1], &attrs))?;
+            this.out
+                .writer()?
+                .write_value(&Implicit::new(&[0xA1], &attrs))?;
             this.step = Step::AuthAttrs;
             Ok(())
         })
@@ -149,7 +156,7 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
                 Step::AuthAttrs,
                 "write_mac after auth_encrypted_content_info, once",
             )?;
-            this.writer.write_value(mac)?;
+            this.out.writer()?.write_value(mac)?;
             this.step = Step::Mac;
             Ok(())
         })
@@ -163,7 +170,9 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
                 "write_unauth_attrs right after write_mac",
             )?;
             let attrs = Asn1SetOf::new(attrs.to_vec());
-            this.writer.write_value(&Implicit::new(&[0xA2], &attrs))?;
+            this.out
+                .writer()?
+                .write_value(&Implicit::new(&[0xA2], &attrs))?;
             this.step = Step::UnauthAttrs;
             Ok(())
         })
@@ -172,7 +181,7 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Mac, Step::UnauthAttrs, "end after write_mac, once")?;
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -195,5 +204,27 @@ impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1Write> AuthEnvelopedDataWriter<'a, T> {
+    fn lent(
+        &mut self,
+        message: &'static str,
+    ) -> io::Result<&mut EncryptedContentInfoWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for AuthEnvelopedDataWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
     }
 }

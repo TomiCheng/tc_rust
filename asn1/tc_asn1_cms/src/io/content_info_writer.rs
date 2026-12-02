@@ -13,7 +13,7 @@ use std::io;
 use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1Write};
 
-use super::field::failed;
+use super::field::{Lender, Lent, failed};
 use super::{
     Asn1OctetWriter, AuthEnvelopedDataWriter, AuthenticatedDataWriter, CompressedDataWriter,
     DigestedDataWriter, EncryptedDataWriter, EnvelopedDataWriter, SignedDataWriter,
@@ -26,6 +26,7 @@ enum Step {
     Begun,
     ContentType,
     InContent,
+    InRaw,
     Ended,
     Failed,
 }
@@ -51,12 +52,10 @@ enum Step {
 /// # Ok::<(), std::io::Error>(())
 /// ```
 pub struct ContentInfoWriter<'a, T: Asn1Write> {
-    writer: Option<&'a mut T>,
+    out: Lender<'a, T, Content<'a, T>>,
     step: Step,
-    child: Option<Content<'a, T>>,
 }
 
-// 開啟後 &mut T 移到子 writer，子 writer end 之後才在 end 收回
 enum Content<'a, T: Asn1Write> {
     SignedData(SignedDataWriter<'a, T>),
     EnvelopedData(EnvelopedDataWriter<'a, T>),
@@ -69,7 +68,7 @@ enum Content<'a, T: Asn1Write> {
     Octet(Asn1OctetWriter<'a, T>),
 }
 
-impl<'a, T: Asn1Write> Content<'a, T> {
+impl<'a, T: Asn1Write> Lent<'a, T> for Content<'a, T> {
     fn is_ended(&self) -> bool {
         match self {
             Self::SignedData(child) => child.is_ended(),
@@ -84,7 +83,7 @@ impl<'a, T: Asn1Write> Content<'a, T> {
         }
     }
 
-    fn into_writer(self) -> &'a mut T {
+    fn into_writer(self) -> Option<&'a mut T> {
         match self {
             Self::SignedData(child) => child.into_writer(),
             Self::EnvelopedData(child) => child.into_writer(),
@@ -102,9 +101,8 @@ impl<'a, T: Asn1Write> Content<'a, T> {
 impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer: Some(writer),
+            out: Lender::new(writer),
             step: Step::Start,
-            child: None,
         }
     }
 
@@ -129,7 +127,9 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
     }
 
     pub fn content(&mut self) -> io::Result<&mut T> {
-        self.guard(|this| this.open_content("content after write_content_type, once"))?;
+        if self.step != Step::InRaw {
+            self.guard(|this| this.open_content("content after write_content_type", Step::InRaw))?;
+        }
         self.writer()
     }
 
@@ -246,17 +246,10 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
 
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
-            if this.step != Step::ContentType && this.step != Step::InContent {
+            if !matches!(this.step, Step::ContentType | Step::InContent | Step::InRaw) {
                 return Err(misuse("end after write_content_type, once"));
             }
-            if let Some(child) = this.child.take() {
-                if !child.is_ended() {
-                    this.child = Some(child);
-                    return Err(misuse("end after the content writer ends"));
-                }
-                this.writer = Some(child.into_writer());
-            }
-            let in_content = this.step == Step::InContent;
+            let in_content = this.step != Step::ContentType;
             let writer = this.writer()?;
             if in_content {
                 writer.write_foot()?;
@@ -274,42 +267,36 @@ impl<'a, T: Asn1Write> ContentInfoWriter<'a, T> {
         open: fn(&'a mut T) -> io::Result<Content<'a, T>>,
         get: for<'c> fn(&'c mut Content<'a, T>) -> Option<&'c mut W>,
     ) -> io::Result<&mut W> {
-        if self.step == Step::Failed {
-            return Err(failed());
-        }
-        if self.step == Step::ContentType {
-            self.guard(|this| this.open_content(message))?;
-            let Some(writer) = self.writer.take() else {
-                return Err(misuse(message));
-            };
-            match open(writer) {
-                Ok(child) => self.child = Some(child),
-                Err(error) => {
-                    self.step = Step::Failed;
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.open_content(message, Step::InContent)?;
+                if let Err(error) = this.out.lend(open) {
+                    this.step = Step::Failed;
                     return Err(error);
                 }
-            }
+                Ok(())
+            })?;
         }
-        match self.child.as_mut().and_then(get) {
+        match self.out.lent().and_then(get) {
             Some(child) => Ok(child),
             None => Err(misuse(message)),
         }
     }
 
-    fn open_content(&mut self, message: &'static str) -> io::Result<()> {
+    fn open_content(&mut self, message: &'static str, step: Step) -> io::Result<()> {
         self.expect(Step::ContentType, message)?;
         let writer = self.writer()?;
         writer.write_header(&[0xA0])?;
         writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::InContent;
+        self.step = step;
         Ok(())
     }
 
     fn writer(&mut self) -> io::Result<&mut T> {
-        match self.writer.as_deref_mut() {
-            Some(writer) => Ok(writer),
-            None => Err(misuse("the content writer holds the output until it ends")),
+        if self.step == Step::Failed {
+            return Err(failed());
         }
+        self.out.writer()
     }
 
     // 讀寫出錯後停在 Failed，之後都拒絕；呼叫順序錯誤（InvalidInput）什麼都沒動，不算

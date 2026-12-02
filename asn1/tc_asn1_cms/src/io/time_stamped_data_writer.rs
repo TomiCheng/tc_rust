@@ -15,6 +15,7 @@ use std::io;
 use tc_asn1::io::{Asn1Length, Asn1Write};
 
 use super::Asn1OctetWriter;
+use super::field::{Lender, Lent};
 use tc_asn1::{Asn1Ia5String, Asn1Integer};
 
 use super::field::{failed, misuse};
@@ -34,31 +35,23 @@ enum Step {
 }
 
 pub struct TimeStampedDataWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, Asn1OctetWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.step == Step::Ended
-    }
-
-    pub(crate) fn into_writer(self) -> &'a mut T {
-        self.writer
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -67,7 +60,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.writer.write_value(version)?;
+            this.out.writer()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -80,7 +73,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
                 Step::Version,
                 "write_data_uri right after write_version",
             )?;
-            this.writer.write_value(data_uri)?;
+            this.out.writer()?.write_value(data_uri)?;
             this.step = Step::DataUri;
             Ok(())
         })
@@ -93,29 +86,26 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
                 Step::DataUri,
                 "write_meta_data after write_version, once",
             )?;
-            this.writer.write_value(meta_data)?;
+            this.out.writer()?.write_value(meta_data)?;
             this.step = Step::MetaData;
             Ok(())
         })
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::Version,
-                Step::MetaData,
-                "content_octet after write_version, once",
-            )?;
-            this.step = Step::Content;
-            Ok(())
-        })?;
-        match Asn1OctetWriter::with_writer(&mut *self.writer) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        const MESSAGE: &str = "content_octet after write_version";
+        if self.step != Step::Content {
+            self.guard(|this| {
+                this.expect(Step::Version, Step::MetaData, MESSAGE)?;
+                this.step = Step::Content;
+                if let Err(error) = this.out.lend(Asn1OctetWriter::with_writer) {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
         }
+        self.lent(MESSAGE)
     }
 
     pub fn write_temporal_evidence(&mut self, evidence: &Evidence) -> io::Result<()> {
@@ -125,7 +115,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
                 Step::Content,
                 "write_temporal_evidence after write_version, once",
             )?;
-            this.writer.write_value(evidence)?;
+            this.out.writer()?.write_value(evidence)?;
             this.step = Step::TemporalEvidence;
             Ok(())
         })
@@ -138,7 +128,7 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
                 Step::TemporalEvidence,
                 "end after write_temporal_evidence, once",
             )?;
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -161,5 +151,24 @@ impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1Write> TimeStampedDataWriter<'a, T> {
+    fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for TimeStampedDataWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
     }
 }

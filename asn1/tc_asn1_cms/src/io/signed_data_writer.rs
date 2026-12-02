@@ -22,6 +22,7 @@ use tc_asn1::{Asn1Integer, Asn1SetOf, Encode};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::EncapsulatedContentInfoWriter;
+use super::field::{Lender, Lent};
 use crate::content::{CertificateChoices, RevocationInfoChoice};
 use crate::signed::SignerInfo;
 
@@ -78,31 +79,23 @@ enum Step {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct SignedDataWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, EncapsulatedContentInfoWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.step == Step::Ended
-    }
-
-    pub(crate) fn into_writer(self) -> &'a mut T {
-        self.writer
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -111,7 +104,7 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, Step::Begun, "write_version right after begin")?;
-            this.writer.write_value(version)?;
+            this.out.writer()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -127,24 +120,34 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
                 Step::Version,
                 "write_digest_algorithms right after write_version",
             )?;
-            this.writer
+            this.out
+                .writer()?
                 .write_value(&Asn1SetOf::new(algorithms.to_vec()))?;
             this.step = Step::DigestAlgorithms;
             Ok(())
         })
     }
 
-    pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoWriter<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::DigestAlgorithms,
-                Step::DigestAlgorithms,
-                "encap_content_info right after write_digest_algorithms",
-            )?;
-            this.step = Step::EncapContentInfo;
-            Ok(())
-        })?;
-        Ok(EncapsulatedContentInfoWriter::new(&mut *self.writer))
+    pub fn encap_content_info(&mut self) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, T>> {
+        if self.step != Step::EncapContentInfo {
+            self.guard(|this| {
+                this.expect(
+                    Step::DigestAlgorithms,
+                    Step::DigestAlgorithms,
+                    "encap_content_info right after write_digest_algorithms",
+                )?;
+                this.step = Step::EncapContentInfo;
+                if let Err(error) = this
+                    .out
+                    .lend(|writer| Ok(EncapsulatedContentInfoWriter::new(writer)))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        self.lent("encap_content_info again before the next field")
     }
 
     pub fn write_certificate(&mut self, certificate: &CertificateChoices) -> io::Result<()> {
@@ -190,8 +193,8 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
             if this.step != Step::SignerInfos {
                 this.open_set(0x31, Step::SignerInfos)?;
             }
-            this.writer.write_foot()?;
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -208,16 +211,16 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
         if self.step != set {
             self.open_set(tag, set)?;
         }
-        self.writer.write_value(value)
+        self.out.writer()?.write_value(value)
     }
 
     // 關掉目前所在的 SET（如果有），再開新的
     fn open_set(&mut self, tag: u8, set: Step) -> io::Result<()> {
         if self.step >= Step::Certificates {
-            self.writer.write_foot()?;
+            self.out.writer()?.write_foot()?;
         }
-        self.writer.write_header(&[tag])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
+        self.out.writer()?.write_header(&[tag])?;
+        self.out.writer()?.write_len(Asn1Length::Indefinite)?;
         self.step = set;
         Ok(())
     }
@@ -239,5 +242,27 @@ impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1Write> SignedDataWriter<'a, T> {
+    fn lent(
+        &mut self,
+        message: &'static str,
+    ) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for SignedDataWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
     }
 }

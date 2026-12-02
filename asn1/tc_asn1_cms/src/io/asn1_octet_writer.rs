@@ -4,7 +4,7 @@ use std::vec::Vec;
 
 use tc_asn1::io::{Asn1Length, Asn1Write};
 
-use super::field::failed;
+use super::field::{Lent, failed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -57,14 +57,6 @@ impl<'a, T: Asn1Write> Asn1OctetWriter<'a, T> {
             this.step = Step::Ended;
             Ok(())
         })
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.step == Step::Ended
-    }
-
-    pub(crate) fn into_writer(self) -> &'a mut T {
-        self.writer
     }
 
     // 讀寫出錯後停在 Failed，之後都拒絕；end 之後再寫是呼叫順序錯誤
@@ -120,4 +112,14 @@ fn write_segment<T: Asn1Write>(writer: &mut T, octets: &[u8]) -> io::Result<()> 
 
 fn misuse(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for Asn1OctetWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        Some(self.writer)
+    }
 }

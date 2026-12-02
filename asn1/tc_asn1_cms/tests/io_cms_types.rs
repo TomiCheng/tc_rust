@@ -69,13 +69,13 @@ fn evidence() -> Evidence {
 // 共用的子結構讀寫
 
 fn write_encap(
-    mut encap: EncapsulatedContentInfoWriter<'_, Out>,
+    encap: &mut EncapsulatedContentInfoWriter<'_, Out>,
     info: &ContentInfo,
 ) -> io::Result<()> {
     encap.begin()?;
     encap.write_content_type(info.content_type())?;
     if let Some(content) = info.content() {
-        let mut octets = encap.content_octet()?;
+        let octets = encap.content_octet()?;
         octets.write_all(content.as_ref().value())?;
         octets.end()?;
     }
@@ -95,14 +95,14 @@ fn read_encap(mut encap: EncapsulatedContentInfoReader<'_, Cursor<'_>>) -> io::R
 }
 
 fn write_encrypted(
-    mut encrypted: EncryptedContentInfoWriter<'_, Out>,
+    encrypted: &mut EncryptedContentInfoWriter<'_, Out>,
     info: &EncryptedContentInfo,
 ) -> io::Result<()> {
     encrypted.begin()?;
     encrypted.write_content_type(info.content_type())?;
     encrypted.write_content_encryption_algorithm(info.content_encryption_algorithm())?;
     if let Some(content) = info.encrypted_content() {
-        let mut octets = encrypted.content_octet()?;
+        let octets = encrypted.content_octet()?;
         octets.write_all(content.as_bytes())?;
         octets.end()?;
     }
@@ -610,7 +610,7 @@ fn write_time_stamped(
         stamped.write_meta_data(meta_data)?;
     }
     if let Some(content) = value.content() {
-        let mut octets = stamped.content_octet()?;
+        let octets = stamped.content_octet()?;
         octets.write_all(content.as_bytes())?;
         octets.end()?;
     }
@@ -748,5 +748,45 @@ fn time_stamped_data_refuses_the_evidence_while_the_content_is_unread() -> Resul
         Ok(evidence)
     })?;
     assert_eq!(read_back, evidence());
+    Ok(())
+}
+
+#[test]
+fn every_writer_lends_the_same_child_again_so_content_can_be_written_call_by_call() -> Result<()> {
+    let chunks: [&[u8]; 3] = [b"hel", b"lo, ", b"world"];
+    let algorithm = alg("2.16.840.1.101.3.4.2.1");
+    let digest = Asn1OctetString::new(&[0xd1; 32]);
+
+    let mut cursor = Asn1Writer::new(Vec::new(), EncodingOptions::BER);
+    let mut info = ContentInfoWriter::new(&mut cursor);
+    info.begin()?;
+    info.write_content_type(&ContentType::DIGESTED_DATA.oid())?;
+    let digested = info.content_digested_data()?;
+    digested.begin()?;
+    digested.write_version(&0.into())?;
+    digested.write_digest_algorithm(&algorithm)?;
+    let encap = digested.encap_content_info()?;
+    encap.begin()?;
+    encap.write_content_type(&ContentType::DATA.oid())?;
+    for chunk in chunks {
+        info.content_digested_data()?
+            .encap_content_info()?
+            .content_octet()?
+            .write_all(chunk)?;
+    }
+    let encap = info.content_digested_data()?.encap_content_info()?;
+    encap.content_octet()?.end()?;
+    encap.end()?;
+    let digested = info.content_digested_data()?;
+    digested.write_digest(&digest)?;
+    digested.end()?;
+    info.end()?;
+    let encoding = cursor.finish()?;
+
+    let (_, read) = stream_read(&encoding, read_digested)?;
+    assert_eq!(
+        read,
+        DigestedData::new(algorithm, data(b"hello, world"), digest)
+    );
     Ok(())
 }

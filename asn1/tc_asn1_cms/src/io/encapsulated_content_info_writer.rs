@@ -15,6 +15,7 @@ use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1Write};
 
 use super::Asn1OctetWriter;
+use super::field::{Lender, Lent};
 
 use super::field::failed;
 
@@ -24,19 +25,20 @@ enum Step {
     Begun,
     ContentType,
     InContent,
+    InRaw,
     Ended,
     Failed,
 }
 
 pub struct EncapsulatedContentInfoWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, Asn1OctetWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> EncapsulatedContentInfoWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
     }
@@ -44,8 +46,8 @@ impl<'a, T: Asn1Write> EncapsulatedContentInfoWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -54,45 +56,53 @@ impl<'a, T: Asn1Write> EncapsulatedContentInfoWriter<'a, T> {
     pub fn write_content_type(&mut self, content_type: &Asn1Oid) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, "write_content_type right after begin")?;
-            this.writer.write_value(content_type)?;
+            this.out.writer()?.write_value(content_type)?;
             this.step = Step::ContentType;
             Ok(())
         })
     }
 
     pub fn content(&mut self) -> io::Result<&mut T> {
-        self.guard(|this| this.open_content("content after write_content_type, once"))?;
-        Ok(&mut *self.writer)
-    }
-
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.guard(|this| this.open_content("content_octet after write_content_type, once"))?;
-        match Asn1OctetWriter::with_writer(&mut *self.writer) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+        const MESSAGE: &str = "content after write_content_type";
+        if self.step != Step::InRaw {
+            self.guard(|this| this.open_content(MESSAGE, Step::InRaw))?;
         }
+        self.out.writer()
     }
 
-    fn open_content(&mut self, message: &'static str) -> io::Result<()> {
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        const MESSAGE: &str = "content_octet after write_content_type";
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.open_content(MESSAGE, Step::InContent)?;
+                if let Err(error) = this.out.lend(Asn1OctetWriter::with_writer) {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        self.lent(MESSAGE)
+    }
+
+    fn open_content(&mut self, message: &'static str, step: Step) -> io::Result<()> {
         self.expect(Step::ContentType, message)?;
-        self.writer.write_header(&[0xA0])?;
-        self.writer.write_len(Asn1Length::Indefinite)?;
-        self.step = Step::InContent;
+        let writer = self.out.writer()?;
+        writer.write_header(&[0xA0])?;
+        writer.write_len(Asn1Length::Indefinite)?;
+        self.step = step;
         Ok(())
     }
 
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
-            if this.step != Step::ContentType && this.step != Step::InContent {
+            if !matches!(this.step, Step::ContentType | Step::InContent | Step::InRaw) {
                 return Err(misuse("end after write_content_type, once"));
             }
-            if this.step == Step::InContent {
-                this.writer.write_foot()?;
+            if this.step != Step::ContentType {
+                this.out.writer()?.write_foot()?;
             }
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -120,4 +130,23 @@ impl<'a, T: Asn1Write> EncapsulatedContentInfoWriter<'a, T> {
 
 fn misuse(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+impl<'a, T: Asn1Write> EncapsulatedContentInfoWriter<'a, T> {
+    fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for EncapsulatedContentInfoWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
+    }
 }

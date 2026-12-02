@@ -17,6 +17,7 @@ use tc_asn1::{Asn1Integer, Asn1OctetString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::EncapsulatedContentInfoWriter;
+use super::field::{Lender, Lent};
 use super::field::{failed, misuse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,31 +33,23 @@ enum Step {
 }
 
 pub struct DigestedDataWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, EncapsulatedContentInfoWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
-    }
-
-    pub(crate) fn is_ended(&self) -> bool {
-        self.step == Step::Ended
-    }
-
-    pub(crate) fn into_writer(self) -> &'a mut T {
-        self.writer
     }
 
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -65,7 +58,7 @@ impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
     pub fn write_version(&mut self, version: &Asn1Integer) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Begun, "write_version right after begin")?;
-            this.writer.write_value(version)?;
+            this.out.writer()?.write_value(version)?;
             this.step = Step::Version;
             Ok(())
         })
@@ -77,22 +70,31 @@ impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
                 Step::Version,
                 "write_digest_algorithm right after write_version",
             )?;
-            this.writer.write_value(algorithm)?;
+            this.out.writer()?.write_value(algorithm)?;
             this.step = Step::DigestAlgorithm;
             Ok(())
         })
     }
 
-    pub fn encap_content_info(&mut self) -> io::Result<EncapsulatedContentInfoWriter<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::DigestAlgorithm,
-                "encap_content_info right after write_digest_algorithm",
-            )?;
-            this.step = Step::EncapContentInfo;
-            Ok(())
-        })?;
-        Ok(EncapsulatedContentInfoWriter::new(&mut *self.writer))
+    pub fn encap_content_info(&mut self) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, T>> {
+        if self.step != Step::EncapContentInfo {
+            self.guard(|this| {
+                this.expect(
+                    Step::DigestAlgorithm,
+                    "encap_content_info right after write_digest_algorithm",
+                )?;
+                this.step = Step::EncapContentInfo;
+                if let Err(error) = this
+                    .out
+                    .lend(|writer| Ok(EncapsulatedContentInfoWriter::new(writer)))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
+        }
+        self.lent("encap_content_info again before the next field")
     }
 
     pub fn write_digest(&mut self, digest: &Asn1OctetString) -> io::Result<()> {
@@ -101,7 +103,7 @@ impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
                 Step::EncapContentInfo,
                 "write_digest after encap_content_info, once",
             )?;
-            this.writer.write_value(digest)?;
+            this.out.writer()?.write_value(digest)?;
             this.step = Step::Digest;
             Ok(())
         })
@@ -110,7 +112,7 @@ impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
     pub fn end(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Digest, "end after write_digest, once")?;
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -133,5 +135,27 @@ impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1Write> DigestedDataWriter<'a, T> {
+    fn lent(
+        &mut self,
+        message: &'static str,
+    ) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for DigestedDataWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
     }
 }

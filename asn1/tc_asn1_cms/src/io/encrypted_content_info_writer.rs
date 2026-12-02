@@ -17,6 +17,7 @@ use tc_asn1::Asn1Oid;
 use tc_asn1::io::{Asn1Length, Asn1Write};
 
 use super::Asn1OctetWriter;
+use super::field::{Lender, Lent};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::field::{failed, misuse};
@@ -33,14 +34,14 @@ enum Step {
 }
 
 pub struct EncryptedContentInfoWriter<'a, T: Asn1Write> {
-    writer: &'a mut T,
+    out: Lender<'a, T, Asn1OctetWriter<'a, T>>,
     step: Step,
 }
 
 impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
     pub fn new(writer: &'a mut T) -> Self {
         Self {
-            writer,
+            out: Lender::new(writer),
             step: Step::Start,
         }
     }
@@ -48,8 +49,8 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
     pub fn begin(&mut self) -> io::Result<()> {
         self.guard(|this| {
             this.expect(Step::Start, Step::Start, "begin once, first")?;
-            this.writer.write_header(&[0x30])?;
-            this.writer.write_len(Asn1Length::Indefinite)?;
+            this.out.writer()?.write_header(&[0x30])?;
+            this.out.writer()?.write_len(Asn1Length::Indefinite)?;
             this.step = Step::Begun;
             Ok(())
         })
@@ -62,7 +63,7 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
                 Step::Begun,
                 "write_content_type right after begin",
             )?;
-            this.writer.write_value(content_type)?;
+            this.out.writer()?.write_value(content_type)?;
             this.step = Step::ContentType;
             Ok(())
         })
@@ -78,29 +79,29 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
                 Step::ContentType,
                 "write_content_encryption_algorithm right after write_content_type",
             )?;
-            this.writer.write_value(algorithm)?;
+            this.out.writer()?.write_value(algorithm)?;
             this.step = Step::Algorithm;
             Ok(())
         })
     }
 
-    pub fn content_octet(&mut self) -> io::Result<Asn1OctetWriter<'_, T>> {
-        self.guard(|this| {
-            this.expect(
-                Step::Algorithm,
-                Step::Algorithm,
-                "content_octet after write_content_encryption_algorithm, once",
-            )?;
-            this.step = Step::InContent;
-            Ok(())
-        })?;
-        match Asn1OctetWriter::with_tag(&mut *self.writer, &[0xA0]) {
-            Ok(octets) => Ok(octets),
-            Err(error) => {
-                self.step = Step::Failed;
-                Err(error)
-            }
+    pub fn content_octet(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        const MESSAGE: &str = "content_octet after write_content_encryption_algorithm";
+        if self.step != Step::InContent {
+            self.guard(|this| {
+                this.expect(Step::Algorithm, Step::Algorithm, MESSAGE)?;
+                this.step = Step::InContent;
+                if let Err(error) = this
+                    .out
+                    .lend(|writer| Asn1OctetWriter::with_tag(writer, &[0xA0]))
+                {
+                    this.step = Step::Failed;
+                    return Err(error);
+                }
+                Ok(())
+            })?;
         }
+        self.lent(MESSAGE)
     }
 
     pub fn end(&mut self) -> io::Result<()> {
@@ -110,7 +111,7 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
                 Step::InContent,
                 "end after write_content_encryption_algorithm, once",
             )?;
-            this.writer.write_foot()?;
+            this.out.writer()?.write_foot()?;
             this.step = Step::Ended;
             Ok(())
         })
@@ -133,5 +134,24 @@ impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
             return Err(misuse(message));
         }
         Ok(())
+    }
+}
+
+impl<'a, T: Asn1Write> EncryptedContentInfoWriter<'a, T> {
+    fn lent(&mut self, message: &'static str) -> io::Result<&mut Asn1OctetWriter<'a, T>> {
+        if self.step == Step::Failed {
+            return Err(super::field::failed());
+        }
+        self.out.lent().ok_or_else(|| super::field::misuse(message))
+    }
+}
+
+impl<'a, T: Asn1Write> Lent<'a, T> for EncryptedContentInfoWriter<'a, T> {
+    fn is_ended(&self) -> bool {
+        self.step == Step::Ended
+    }
+
+    fn into_writer(self) -> Option<&'a mut T> {
+        self.out.into_writer()
     }
 }
