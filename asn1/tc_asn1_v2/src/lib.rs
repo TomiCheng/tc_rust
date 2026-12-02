@@ -2,6 +2,7 @@
 
 mod asn1_any;
 mod asn1_class;
+mod asn1_constructed;
 mod asn1_error;
 mod asn1_length;
 mod asn1_reader;
@@ -12,6 +13,7 @@ mod decoding_options;
 mod encoding_options;
 mod encoding_type;
 mod kind;
+mod tagging;
 mod traits;
 mod universal;
 #[cfg(feature = "zeroize")]
@@ -19,6 +21,7 @@ mod wipe;
 
 pub use asn1_any::Asn1Any;
 pub use asn1_class::Asn1Class;
+pub use asn1_constructed::Asn1Constructed;
 pub use asn1_error::Asn1Error;
 pub use asn1_length::Asn1Length;
 pub use asn1_reader::Asn1Reader;
@@ -28,6 +31,7 @@ pub use decoding_options::DecodingOptions;
 pub use encoding_options::EncodingOptions;
 pub use encoding_type::{EncodingType, LengthForm};
 pub use kind::Kind;
+pub use tagging::{Explicit, Implicit};
 pub use traits::{Decode, DecodeContent, DecodeInner, Encode, EncodeContent, EncodeTagged, Tagged};
 pub use universal::tag;
 pub use universal::{

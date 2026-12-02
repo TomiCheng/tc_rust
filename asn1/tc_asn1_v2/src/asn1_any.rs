@@ -1,7 +1,6 @@
 use std::io::{self, Read, Write};
 
-use crate::decoding::check_der_tag;
-use crate::traits::decode_inner::check_der_length;
+use crate::decoding::{check_der_header, tag_len};
 use crate::traits::encode_tagged::length_octets;
 use crate::{
     Asn1Length, Asn1Reader, Asn1Writer, Decode, DecodeInner, DecodingContext, Encode,
@@ -48,33 +47,16 @@ impl Asn1Any {
     }
 }
 
-fn tag_len(header: &[u8]) -> usize {
-    if header[0] & 0x1F != 0x1F {
-        return 1;
-    }
-    header[1..]
-        .iter()
-        .position(|octet| octet & 0x80 == 0)
-        .map_or(header.len(), |index| index + 2)
-}
-
 // 把 reader 目前所在的節點（含標頭）接到 raw 後面；DER 下順便檢查標頭
 fn append_header<R: Read>(
     reader: &Asn1Reader<R>,
     context: &DecodingContext,
     raw: &mut Vec<u8>,
 ) -> io::Result<()> {
-    let header = reader.header();
-    let tag_len = tag_len(header);
     if context.is_der() {
-        let tag = &header[..tag_len];
-        if tag == [0x00] {
-            return Err(crate::Asn1Error::NotDer.into());
-        }
-        check_der_tag(tag)?;
-        check_der_length(reader, tag_len)?;
+        check_der_header(reader)?;
     }
-    raw.extend_from_slice(header);
+    raw.extend_from_slice(reader.header());
     Ok(())
 }
 
