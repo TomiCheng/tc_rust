@@ -598,6 +598,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_cmp_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_cms_v2",
+ "tc_asn1_pkcs_v2",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+]
+
+[[package]]
 name = "tc_asn1_cms"
 version = "0.1.0"
 dependencies = [
@@ -623,6 +634,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_dstu_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
+]
+
+[[package]]
 name = "tc_asn1_esf"
 version = "0.1.0"
 dependencies = [
@@ -630,6 +648,16 @@ dependencies = [
  "tc_asn1_ocsp",
  "tc_asn1_x500",
  "tc_asn1_x509",
+]
+
+[[package]]
+name = "tc_asn1_esf_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_ocsp_v2",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
 ]
 
 [[package]]
@@ -643,10 +671,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_ess_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_cms_v2",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+]
+
+[[package]]
 name = "tc_asn1_gost"
 version = "0.1.0"
 dependencies = [
  "tc_asn1 0.2.1",
+]
+
+[[package]]
+name = "tc_asn1_gost_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
 ]
 
 [[package]]
@@ -655,6 +700,14 @@ version = "0.1.0"
 dependencies = [
  "tc_asn1 0.2.1",
  "tc_asn1_x509",
+]
+
+[[package]]
+name = "tc_asn1_icao_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
+ "tc_asn1_x509_v2",
 ]
 
 [[package]]
@@ -667,6 +720,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_isismtt_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+]
+
+[[package]]
 name = "tc_asn1_ocsp"
 version = "0.1.0"
 dependencies = [
@@ -676,10 +738,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_ocsp_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+]
+
+[[package]]
 name = "tc_asn1_oid"
 version = "0.1.0"
 dependencies = [
  "tc_asn1 0.2.1",
+]
+
+[[package]]
+name = "tc_asn1_oid_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
 ]
 
 [[package]]
@@ -694,6 +772,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_pkcs_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_cms_v2",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+ "tc_zeroize",
+]
+
+[[package]]
 name = "tc_asn1_tsp"
 version = "0.1.0"
 dependencies = [
@@ -702,6 +791,17 @@ dependencies = [
  "tc_asn1_cms",
  "tc_asn1_x500",
  "tc_asn1_x509",
+]
+
+[[package]]
+name = "tc_asn1_tsp_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_cmp_v2",
+ "tc_asn1_cms_v2",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
 ]
 
 [[package]]
@@ -753,6 +853,14 @@ name = "tc_asn1_x9"
 version = "0.1.0"
 dependencies = [
  "tc_asn1 0.2.1",
+ "tc_zeroize",
+]
+
+[[package]]
+name = "tc_asn1_x9_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
  "tc_zeroize",
 ]
 

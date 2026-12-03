@@ -1,0 +1,16 @@
+[package]
+name = "tc_asn1_cmp_v2"
+publish = false
+description = "Certificate management protocol (RFC 4210) and certificate request message format (RFC 4211) structures, after Bouncy Castle's Asn1.Cmp and Asn1.Crmf."
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tc_asn1_v2 = { version = "0.3.0", path = "../tc_asn1_v2" }
+tc_asn1_x500_v2 = { version = "0.3.0", path = "../tc_asn1_x500_v2" }
+tc_asn1_cms_v2 = { version = "0.1.0", path = "../tc_asn1_cms_v2" }
+tc_asn1_pkcs_v2 = { version = "0.1.0", path = "../tc_asn1_pkcs_v2" }
+tc_asn1_x509_v2 = { version = "0.3.0", path = "../tc_asn1_x509_v2" }
