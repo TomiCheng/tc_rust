@@ -1,15 +1,11 @@
 //! tc_asn1 0.3.0 的重新設計。
 
 mod asn1_any;
-mod asn1_bit_string_reader;
-mod asn1_bit_string_writer;
 mod asn1_class;
 mod asn1_constructed;
 mod asn1_error;
 mod asn1_length;
 mod asn1_object;
-mod asn1_octet_reader;
-mod asn1_octet_writer;
 mod asn1_reader;
 mod asn1_ref;
 mod asn1_writer;
@@ -19,6 +15,7 @@ mod decoding_context;
 mod decoding_options;
 mod encoding_options;
 mod encoding_type;
+pub mod io;
 mod kind;
 mod tagging;
 mod traits;
@@ -27,15 +24,11 @@ mod universal;
 mod wipe;
 
 pub use asn1_any::Asn1Any;
-pub use asn1_bit_string_reader::Asn1BitStringReader;
-pub use asn1_bit_string_writer::Asn1BitStringWriter;
 pub use asn1_class::Asn1Class;
 pub use asn1_constructed::Asn1Constructed;
 pub use asn1_error::Asn1Error;
 pub use asn1_length::Asn1Length;
 pub use asn1_object::Asn1Object;
-pub use asn1_octet_reader::Asn1OctetReader;
-pub use asn1_octet_writer::Asn1OctetWriter;
 pub use asn1_reader::Asn1Reader;
 pub use asn1_ref::Asn1Ref;
 pub use asn1_writer::Asn1Writer;

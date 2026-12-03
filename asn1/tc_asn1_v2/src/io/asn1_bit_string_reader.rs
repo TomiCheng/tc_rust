@@ -143,9 +143,9 @@ mod tests {
 
     use super::*;
     use crate::asn1_error::asn1_result;
+    use crate::io::Asn1BitStringWriter;
     use crate::{
-        Asn1BitString, Asn1BitStringWriter, Asn1Integer, Asn1Writer, Decode, DecodingOptions,
-        Encode, EncodingOptions,
+        Asn1BitString, Asn1Integer, Asn1Writer, Decode, DecodingOptions, Encode, EncodingOptions,
     };
 
     fn written(octets: &[u8], unused: u8, size: usize) -> Vec<u8> {
