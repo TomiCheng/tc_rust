@@ -6,6 +6,42 @@ use crate::{Asn1Length, Asn1Writer};
 
 // 用 Write 寫出分段的 OCTET STRING：外層不定長的建構形式，每段是緩衝區大小的 04
 // A 可以是 Asn1Writer 本身或 &mut Asn1Writer，finish 時交還
+/// ```
+/// use std::io::{self, Write};
+/// use tc_asn1_v2::io::Asn1OctetWriter;
+/// use tc_asn1_v2::{Asn1Length, Asn1Writer};
+///
+/// // 輸出可以是檔案或 socket；這裡用 Vec
+/// let mut writer = Asn1Writer::new(Vec::new());
+///
+/// // 放在 SEQUENCE 裡
+/// writer.begin(&[0x30], Asn1Length::Indefinite)?;
+///
+/// // 借用 writer；大小未知的內容一路寫進去
+/// let mut octets = Asn1OctetWriter::with_writer(&mut writer)?;
+/// let mut source: &[u8] = b"contents of unknown size";
+/// io::copy(&mut source, &mut octets)?;
+/// octets.write_all(b", and more")?;
+/// octets.finish()?;
+///
+/// // finish 之後 writer 回到 SEQUENCE 這層，可以繼續寫下一個欄位
+/// writer.end()?;
+/// let encoded = writer.into_inner();
+///
+/// // 自己給緩衝區：可以放在 stack 上，標籤用 [0] IMPLICIT
+/// let mut writer = Asn1Writer::new(Vec::new());
+/// let mut buffer = [0u8; 512];
+/// let mut octets = Asn1OctetWriter::new(&mut writer, &[0xA0], &mut buffer)?;
+/// octets.write_all(b"encrypted content")?;
+/// octets.finish()?;
+///
+/// // 擁有 writer：finish 交還它
+/// let mut octets = Asn1OctetWriter::with_writer(Asn1Writer::new(Vec::new()))?;
+/// octets.write_all(b"hi")?;
+/// let encoded = octets.finish()?.into_inner();
+/// assert_eq!(encoded, [0x24, 0x80, 0x04, 0x02, b'h', b'i', 0x00, 0x00]);
+/// # Ok::<(), io::Error>(())
+/// ```
 pub struct Asn1OctetWriter<W: Write, A: BorrowMut<Asn1Writer<W>>, B: AsMut<[u8]> = Vec<u8>> {
     // finish 時取出；Drop 要清緩衝區，所以不能直接搬出欄位
     writer: Option<A>,
