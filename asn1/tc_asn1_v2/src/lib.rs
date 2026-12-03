@@ -1,6 +1,8 @@
 //! tc_asn1 0.3.0 的重新設計。
 
 mod asn1_any;
+mod asn1_bit_string_reader;
+mod asn1_bit_string_writer;
 mod asn1_class;
 mod asn1_constructed;
 mod asn1_error;
@@ -23,6 +25,8 @@ mod universal;
 mod wipe;
 
 pub use asn1_any::Asn1Any;
+pub use asn1_bit_string_reader::Asn1BitStringReader;
+pub use asn1_bit_string_writer::Asn1BitStringWriter;
 pub use asn1_class::Asn1Class;
 pub use asn1_constructed::Asn1Constructed;
 pub use asn1_error::Asn1Error;
