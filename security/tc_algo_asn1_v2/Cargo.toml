@@ -1,0 +1,36 @@
+[package]
+name = "tc_algo_asn1_v2"
+publish = false
+description = "The ASN.1 side of tc_algo_v2: keys as SubjectPublicKeyInfo and PKCS#8, and AlgorithmIdentifier parameters, for the X.509, PKCS and CMS crates."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tc_algo_v2 = { version = "0.1.0", path = "../../crypto/tc_algo_v2", features = ["rsa", "ec-signer", "dsa", "sha", "fp-custom", "fp-curve", "f2m-custom", "f2m-curve", "cfrg-curves", "sm2", "sm3", "keccak", "md", "ripemd", "gost3411", "macs", "aes", "des", "camellia", "seed", "aria", "sm4", "chacha-aead", "elgamal"] }
+tc_signer = "0.1.0"
+tc_digest = "0.1.1"
+tc_macs = "0.1.1"
+tc_constant_time = "0.1.0"
+tc_buffered_cipher = "0.2.0"
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+rand_core = "0.10"
+tc_asn1_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_v2" }
+tc_asn1_cms_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cms_v2" }
+tc_asn1_pkcs_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_pkcs_v2" }
+tc_asn1_x509_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x509_v2" }
+tc_asn1_x9_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_x9_v2" }
+tc_asym_cipher = "0.2.0"
+tc_bigint = "0.1.0"
+tc_ec_core = "0.1.0"
+tc_f2m_curve = { version = "0.1.1", features = ["small-curves"] }
+tc_f2m_custom = { version = "0.1.0", features = ["small-curves"] }
+tc_fp_curve = { version = "0.1.1", features = ["small-curves"] }
+tc_fp_custom = { version = "0.1.0", features = ["small-curves"] }
+tc_rsa = "0.2.0"
+tc_zeroize = "0.1.0"
+
+[dev-dependencies]
+tc_dh_key = "0.1.0"

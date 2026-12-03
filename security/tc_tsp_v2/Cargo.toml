@@ -1,0 +1,26 @@
+[package]
+name = "tc_tsp_v2"
+publish = false
+description = "RFC 3161 time-stamp requests, tokens and responses, after Bouncy Castle C#'s Org.BouncyCastle.Tsp."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.85"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
+tc_algo_v2 = { version = "0.1.0", path = "../../crypto/tc_algo_v2", features = ["rsa", "sha"] }
+tc_asn1_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_v2", features = ["chrono"] }
+tc_asn1_cmp_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cmp_v2" }
+tc_asn1_cms_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cms_v2" }
+tc_asn1_ess_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_ess_v2" }
+tc_asn1_tsp_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_tsp_v2" }
+tc_asn1_x500_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x500_v2" }
+tc_asn1_x509_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x509_v2", features = ["chrono"] }
+tc_cms_v2 = { version = "0.1.0", path = "../tc_cms_v2" }
+tc_x509_v2 = { version = "0.1.0", path = "../tc_x509_v2" }
+
+[dev-dependencies]
+tc_asn1_pkcs_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_pkcs_v2" }
+tc_pkcs_v2 = { version = "0.1.0", path = "../tc_pkcs_v2" }
