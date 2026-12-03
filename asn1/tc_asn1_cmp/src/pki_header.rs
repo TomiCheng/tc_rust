@@ -18,12 +18,17 @@
 //!
 //! The module uses explicit tags.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1GeneralizedTime, Asn1Integer, Asn1OctetString, Asn1Ref, Asn1SequenceOf,
-    Children, Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1GeneralizedTime, Asn1Integer, Asn1OctetString, Asn1SequenceOf, Decode, DecodeContent,
+    DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit,
+    Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::name::GeneralName;
@@ -205,22 +210,28 @@ impl PkiHeader {
 }
 
 impl DecodeContent for PkiHeader {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let pvno = fields.get()?;
-        let sender = fields.get()?;
-        let recipient = fields.get()?;
-        let message_time = fields.get_explicit_opt::<Asn1GeneralizedTime>([0xa0])?;
-        let protection_alg = fields.get_explicit_opt::<AlgorithmIdentifier>([0xa1])?;
-        let sender_kid = fields.get_explicit_opt::<Asn1OctetString>([0xa2])?;
-        let recip_kid = fields.get_explicit_opt::<Asn1OctetString>([0xa3])?;
-        let transaction_id = fields.get_explicit_opt::<Asn1OctetString>([0xa4])?;
-        let sender_nonce = fields.get_explicit_opt::<Asn1OctetString>([0xa5])?;
-        let recip_nonce = fields.get_explicit_opt::<Asn1OctetString>([0xa6])?;
-        let free_text = fields.get_explicit_opt::<PkiFreeText>([0xa7])?;
-        let general_info = fields.get_explicit_opt::<Asn1SequenceOf<InfoTypeAndValue>>([0xa8])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let pvno = fields.field(context)?;
+        let sender = fields.field(context)?;
+        let recipient = fields.field(context)?;
+        let message_time = fields.field_explicit_opt::<Asn1GeneralizedTime>([0xa0], context)?;
+        let protection_alg = fields.field_explicit_opt::<AlgorithmIdentifier>([0xa1], context)?;
+        let sender_kid = fields.field_explicit_opt::<Asn1OctetString>([0xa2], context)?;
+        let recip_kid = fields.field_explicit_opt::<Asn1OctetString>([0xa3], context)?;
+        let transaction_id = fields.field_explicit_opt::<Asn1OctetString>([0xa4], context)?;
+        let sender_nonce = fields.field_explicit_opt::<Asn1OctetString>([0xa5], context)?;
+        let recip_nonce = fields.field_explicit_opt::<Asn1OctetString>([0xa6], context)?;
+        let free_text = fields.field_explicit_opt::<PkiFreeText>([0xa7], context)?;
+        let general_info =
+            fields.field_explicit_opt::<Asn1SequenceOf<InfoTypeAndValue>>([0xa8], context)?;
+        fields.finish()?;
         let value = Self {
             pvno,
             sender,
@@ -241,19 +252,17 @@ impl DecodeContent for PkiHeader {
 
 impl DecodeInner for PkiHeader {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for PkiHeader {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.pvno.encoded_len(rules)
             + self.sender.encoded_len(rules)
             + self.recipient.encoded_len(rules)
@@ -296,38 +305,42 @@ impl EncodeContent for PkiHeader {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.pvno.encode(rules, out)?;
-        at += self.sender.encode(rules, &mut out[at..])?;
-        at += self.recipient.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.pvno.encode_to_writer(rules, out)?;
+        self.sender.encode_to_writer(rules, out)?;
+        self.recipient.encode_to_writer(rules, out)?;
         if let Some(v) = &self.message_time {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.protection_alg {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.sender_kid {
-            at += Explicit::new(&[0xa2], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa2], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.recip_kid {
-            at += Explicit::new(&[0xa3], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa3], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.transaction_id {
-            at += Explicit::new(&[0xa4], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa4], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.sender_nonce {
-            at += Explicit::new(&[0xa5], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa5], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.recip_nonce {
-            at += Explicit::new(&[0xa6], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa6], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.free_text {
-            at += Explicit::new(&[0xa7], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa7], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.general_info {
-            at += Explicit::new(&[0xa8], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa8], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -341,12 +354,16 @@ impl EncodeTagged for PkiHeader {}
 
 impl Encode for PkiHeader {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

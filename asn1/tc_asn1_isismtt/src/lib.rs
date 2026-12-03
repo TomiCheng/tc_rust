@@ -3,10 +3,6 @@
 //! procuration, monetary limits, declarations of majority, and the certHash
 //! and requestedCertificate OCSP extensions.
 
-#![no_std]
-
-extern crate alloc;
-
 mod additional_information_syntax;
 mod admission_syntax;
 mod admissions;
@@ -36,3 +32,4 @@ pub use profession_info::ProfessionInfo;
 pub use requested_certificate::RequestedCertificate;
 pub use restriction::Restriction;
 pub use signing_for::SigningFor;
+

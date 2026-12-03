@@ -51,9 +51,14 @@ fn spki(key: &DsaPublicKey) -> Result<SubjectPublicKeyInfo, X509Error> {
         integer(params.q()),
         integer(params.g()),
     );
-    let der = parameter.encode_to_vec(&EncodingOptions::DER)?;
-    let (_, object) = Asn1Object::decode(&der, &DecodingOptions::default())?;
-    let y = integer(key.y()).encode_to_vec(&EncodingOptions::DER)?;
+    let der = parameter
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(X509Error::Asn1)?;
+    let (_, object) =
+        Asn1Object::decode(&der, &DecodingOptions::default()).map_err(X509Error::Asn1)?;
+    let y = integer(key.y())
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(X509Error::Asn1)?;
     Ok(SubjectPublicKeyInfo::new(
         AlgorithmIdentifier::with_parameters(ID_DSA.oid(), object),
         Asn1BitString::from_bytes(&y),
@@ -64,17 +69,25 @@ fn key(spki: &SubjectPublicKeyInfo) -> Result<Box<dyn Params>, X509Error> {
     let Some(parameters) = spki.algorithm().parameters() else {
         return Err(X509Error::InvalidPublicKey);
     };
-    let der = parameters.encode_to_vec(&EncodingOptions::DER)?;
-    let (_, parameter) = DsaParameter::decode(&der, &DecodingOptions::default())?;
+    let der = parameters
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(X509Error::Asn1)?;
+    let (_, parameter) =
+        DsaParameter::decode(&der, &DecodingOptions::default()).map_err(X509Error::Asn1)?;
     let bits = spki.subject_public_key();
     if bits.unused_bits() != 0 {
         return Err(X509Error::InvalidPublicKey);
     }
-    let (used, y) = Asn1Integer::decode(bits.as_bytes(), &DecodingOptions::default())?;
+    let (used, y) = Asn1Integer::decode(bits.as_bytes(), &DecodingOptions::default())
+        .map_err(X509Error::Asn1)?;
     if used != bits.as_bytes().len() {
         return Err(X509Error::InvalidPublicKey);
     }
-    let width = parameter.p().as_unsigned_bytes()?.len();
+    let width = parameter
+        .p()
+        .as_unsigned_bytes()
+        .map_err(X509Error::Asn1)?
+        .len();
     let params = DsaParameters::new(
         padded(parameter.p(), width)?,
         padded(parameter.q(), width)?,
@@ -88,7 +101,7 @@ fn integer(value: &PaddedBigUint) -> Asn1Integer {
 }
 
 fn padded(value: &Asn1Integer, width: usize) -> Result<PaddedBigUint, X509Error> {
-    let bytes = value.as_unsigned_bytes()?;
+    let bytes = value.as_unsigned_bytes().map_err(X509Error::Asn1)?;
     let mut buffer = vec![0; width.max(bytes.len())];
     let start = buffer.len() - bytes.len();
     buffer[start..].copy_from_slice(bytes);

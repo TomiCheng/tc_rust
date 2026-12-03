@@ -1,6 +1,6 @@
 use core::fmt;
 
-use tc_asn1::Asn1Error;
+use std::io;
 use tc_asym_encoding::EncodingError;
 
 /// What can go wrong in an RSA signer. `E` is the error of the RSA engine.
@@ -13,7 +13,7 @@ pub enum RsaDigestSignerError<E> {
     /// The signer was initialized with a private key, and asked to verify.
     NotForVerifying,
     /// The `DigestInfo` could not be DER encoded.
-    Encoding(Asn1Error),
+    Encoding(io::ErrorKind),
     /// The PKCS#1 encoding or the engine failed, such as a key too short for the `DigestInfo`.
     Cipher(EncodingError<E>),
 }

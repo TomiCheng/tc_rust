@@ -1,5 +1,6 @@
 use std::any::Any;
 
+use tc_algo_asn1::{AlgoAsn1, AlgoAsn1Builder, AlgoAsn1Error, DefaultAlgoAsn1Builder};
 use tc_algo::Params;
 use tc_algo::generate::KeyPair;
 use tc_algo::params::{
@@ -8,9 +9,8 @@ use tc_algo::params::{
     key::X448PrivateKey, key::X25519PrivateKey,
 };
 use tc_algo::{Algo, AlgoBuilder, DefaultAlgoBuilder};
-use tc_algo_asn1::{AlgoAsn1, AlgoAsn1Builder, AlgoAsn1Error, DefaultAlgoAsn1Builder};
-use tc_asn1::{Asn1Object, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_pkcs::PrivateKeyInfo;
+use tc_asn1::{Asn1Object, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 fn algo() -> Box<dyn Algo> {

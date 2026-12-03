@@ -12,6 +12,9 @@
 //! }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
@@ -27,7 +30,7 @@ use tc_asn1::{
 ///
 /// assert_eq!(OcspResponseStatus::TryLater.encode_to_vec(&EncodingOptions::DER)?, [10, 1, 3]);
 /// assert_eq!(OcspResponseStatus::SigRequired.to_string(), "sigRequired");
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum OcspResponseStatus {
@@ -83,27 +86,30 @@ impl fmt::Display for OcspResponseStatus {
 
 impl DecodeInner for OcspResponseStatus {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let (used, value) = Asn1Enumerated::decode_inner(buff, context)?;
+    ) -> io::Result<Self> {
+        let value = Asn1Enumerated::decode_inner_from_reader(reader, context)?;
         let number = u64::try_from(&value).map_err(|_| Asn1Error::MalformedValue)?;
         let number = u8::try_from(number).map_err(|_| Asn1Error::MalformedValue)?;
-        Ok((used, Self::from_number(number)?))
+        Ok(Self::from_number(number)?)
     }
 }
 
 impl EncodeContent for OcspResponseStatus {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, _rules: &EncodingOptions) -> usize {
+    fn content_len(&self, _rules: &EncodingOptions) -> u64 {
         1
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, _rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        *out.first_mut().ok_or(Asn1Error::BufferTooSmall)? = self.number();
-        Ok(1)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        _rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        out.value(&[self.number()])
     }
 }
 
@@ -117,12 +123,16 @@ impl EncodeTagged for OcspResponseStatus {}
 
 impl Encode for OcspResponseStatus {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

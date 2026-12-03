@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use tc_asn1::{Asn1Oid, tag};
 use tc_asn1_cms::content::{CompressedData, ContentInfo, ContentType};
+use tc_asn1::{Asn1Oid, tag};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zlib::{DeflateOptions, ZlibWriter};
 
@@ -36,8 +36,9 @@ impl CmsCompressedDataGenerator {
         let mut writer = ZlibWriter::compress(Vec::new(), DeflateOptions::default());
         writer.write_all(content).map_err(CmsError::Io)?;
         let compressed = writer.finish().map_err(CmsError::Io)?;
-        let encapsulated = ContentInfo::new(self.content_type.clone())
-            .with_content(tc_asn1::Asn1Any::primitive(tag::OCTET_STRING, &compressed));
+        let encapsulated = ContentInfo::new(self.content_type.clone()).with_content(
+            tc_asn1::Asn1Any::primitive(tag::OCTET_STRING, &compressed),
+        );
         Ok(CmsCompressedData::new(CompressedData::new(
             AlgorithmIdentifier::new(CompressedData::ZLIB_COMPRESS.oid()),
             encapsulated,

@@ -8,9 +8,13 @@
 //!     attributeCertificate [1] EXPLICIT OCTET STRING }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Explicit, tag,
+    Asn1Error, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Explicit, tag,
 };
 use tc_asn1_x509::cert::Certificate;
 
@@ -32,28 +36,22 @@ pub enum RequestedCertificate {
 impl DecodeInner for RequestedCertificate {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::SEQUENCE => Self::Certificate(element.decode_as(context)?),
-            [0xa0] => {
-                let mut inner = element.children(context)?;
-                let value = Self::PublicKeyCertificate(inner.get()?);
-                inner.end()?;
-                value
+    ) -> io::Result<Self> {
+        match reader.tag() {
+            tag::SEQUENCE => {
+                Certificate::decode_inner_from_reader(reader, context).map(Self::Certificate)
             }
-            [0xa1] => {
-                let mut inner = element.children(context)?;
-                let value = Self::AttributeCertificate(inner.get()?);
-                inner.end()?;
-                value
-            }
-            _ => return Err(Asn1Error::UnexpectedTag),
-        };
-        Ok((element.total_len(), value))
+            [0xa0] => reader
+                .decode_explicit(context)
+                .map(Self::PublicKeyCertificate),
+            [0xa1] => reader
+                .decode_explicit(context)
+                .map(Self::AttributeCertificate),
+            _ => Err(Asn1Error::UnexpectedTag.into()),
+        }
     }
 }
 
@@ -62,7 +60,7 @@ impl Decode for RequestedCertificate {}
 impl EncodeContent for RequestedCertificate {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Certificate(inner) => inner.content_len(rules),
             Self::PublicKeyCertificate(inner) => inner.encoded_len(rules),
@@ -71,11 +69,15 @@ impl EncodeContent for RequestedCertificate {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Certificate(inner) => inner.encode_content(rules, out),
-            Self::PublicKeyCertificate(inner) => inner.encode(rules, out),
-            Self::AttributeCertificate(inner) => inner.encode(rules, out),
+            Self::Certificate(inner) => inner.encode_content_to_writer(rules, out),
+            Self::PublicKeyCertificate(inner) => inner.encode_to_writer(rules, out),
+            Self::AttributeCertificate(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }
@@ -84,7 +86,7 @@ impl EncodeTagged for RequestedCertificate {}
 
 impl Encode for RequestedCertificate {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Certificate(inner) => inner.encoded_len(rules),
             Self::PublicKeyCertificate(inner) => Explicit::new(&[0xa0], inner).encoded_len(rules),
@@ -93,11 +95,19 @@ impl Encode for RequestedCertificate {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Certificate(inner) => inner.encode(rules, out),
-            Self::PublicKeyCertificate(inner) => Explicit::new(&[0xa0], inner).encode(rules, out),
-            Self::AttributeCertificate(inner) => Explicit::new(&[0xa1], inner).encode(rules, out),
+            Self::Certificate(inner) => inner.encode_to_writer(rules, out),
+            Self::PublicKeyCertificate(inner) => {
+                Explicit::new(&[0xa0], inner).encode_to_writer(rules, out)
+            }
+            Self::AttributeCertificate(inner) => {
+                Explicit::new(&[0xa1], inner).encode_to_writer(rules, out)
+            }
         }
     }
 }

@@ -13,9 +13,14 @@
 //! A written default version is accepted under BER and rejected under DER;
 //! encoding omits it.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeContent, DecodeInner, DecodingContext,
+    Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 
 use crate::Dstu4145BinaryField;
@@ -96,20 +101,25 @@ impl Dstu4145EcBinary {
 }
 
 impl DecodeContent for Dstu4145EcBinary {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version = fields.get_explicit_opt::<Asn1Integer>([0xa0])?;
-        if version == Some(Asn1Integer::from(0)) && fields.context().is_der() {
-            return Err(Asn1Error::NotDer);
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version = fields.field_explicit_opt::<Asn1Integer>([0xa0], context)?;
+        if version == Some(Asn1Integer::from(0)) && context.is_der() {
+            return Err(Asn1Error::NotDer.into());
         }
         let version = version.filter(|version| *version != Asn1Integer::from(0));
-        let f = fields.get()?;
-        let a = fields.get()?;
-        let b = fields.get()?;
-        let n = fields.get()?;
-        let bp = fields.get()?;
-        fields.end()?;
+        let f = fields.field(context)?;
+        let a = fields.field(context)?;
+        let b = fields.field(context)?;
+        let n = fields.field(context)?;
+        let bp = fields.field(context)?;
+        fields.finish()?;
         let value = Self {
             version,
             f,
@@ -124,19 +134,17 @@ impl DecodeContent for Dstu4145EcBinary {
 
 impl DecodeInner for Dstu4145EcBinary {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for Dstu4145EcBinary {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa0], v).encoded_len(rules))
@@ -148,17 +156,20 @@ impl EncodeContent for Dstu4145EcBinary {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.version {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
-        at += self.f.encode(rules, &mut out[at..])?;
-        at += self.a.encode(rules, &mut out[at..])?;
-        at += self.b.encode(rules, &mut out[at..])?;
-        at += self.n.encode(rules, &mut out[at..])?;
-        at += self.bp.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.f.encode_to_writer(rules, out)?;
+        self.a.encode_to_writer(rules, out)?;
+        self.b.encode_to_writer(rules, out)?;
+        self.n.encode_to_writer(rules, out)?;
+        self.bp.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -172,12 +183,16 @@ impl EncodeTagged for Dstu4145EcBinary {}
 
 impl Encode for Dstu4145EcBinary {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

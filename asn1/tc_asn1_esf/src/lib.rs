@@ -6,10 +6,6 @@
 //! These types are attribute values; wrapping them in an X.501 `Attribute` with
 //! the identifier from [`EsfAttribute`] is the caller's job.
 
-#![no_std]
-
-extern crate alloc;
-
 mod certificate_values;
 mod commitment_type_identifier;
 mod commitment_type_indication;

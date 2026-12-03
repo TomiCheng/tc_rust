@@ -6,10 +6,6 @@
 //! and transaction state is the caller's job. The status types are shared
 //! with RFC 3161 time-stamp responses.
 
-#![no_std]
-
-extern crate alloc;
-
 pub mod crmf;
 
 mod ca_key_upd_ann_content;

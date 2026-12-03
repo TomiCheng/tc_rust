@@ -9,9 +9,13 @@
 //! The values are carried as encoded; regenerating the domain parameters
 //! from the seed belongs to the validator.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
+    Asn1BitString, Asn1Integer, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
 /// The seed and counter that generated a set of X9.42 domain parameters.
@@ -23,7 +27,7 @@ use tc_asn1::{
 /// let params = ValidationParams::new(Asn1BitString::from_bytes(&[0x5a; 20]), 42.into());
 /// let der = params.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(ValidationParams::decode_der(&der, &DecodingOptions::default())?.1, params);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ValidationParams {
@@ -53,30 +57,34 @@ impl ValidationParams {
 
 impl DecodeInner for ValidationParams {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let seed = fields.get()?;
-        let pgen_counter = fields.get()?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(seed, pgen_counter)))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let seed = fields.field(context)?;
+        let pgen_counter = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(seed, pgen_counter))
     }
 }
 
 impl EncodeContent for ValidationParams {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.seed.encoded_len(rules) + self.pgen_counter.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.seed.encode(rules, out)?;
-        at += self.pgen_counter.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.seed.encode_to_writer(rules, out)?;
+        self.pgen_counter.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -90,18 +98,23 @@ impl EncodeTagged for ValidationParams {}
 
 impl Encode for ValidationParams {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::test_util::{Failure, failure};
     use tc_asn1::{Asn1BitString, Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
 
     use super::ValidationParams;
@@ -133,18 +146,24 @@ mod tests {
     #[test]
     fn missing_swapped_or_extra_fields_are_rejected() {
         for (wire, error) in [
-            (&b"\x30\x04\x03\x02\x00\xab"[..], Asn1Error::Truncated),
+            (
+                &b"\x30\x04\x03\x02\x00\xab"[..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
             (
                 &b"\x30\x07\x02\x01\x01\x03\x02\x00\xab"[..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
             (
                 &b"\x30\x0a\x03\x02\x00\xab\x02\x01\x01\x02\x01\x01"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
         ] {
             assert_eq!(
-                ValidationParams::decode_der(wire, &DecodingOptions::default()),
+                failure(ValidationParams::decode_der(
+                    wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }

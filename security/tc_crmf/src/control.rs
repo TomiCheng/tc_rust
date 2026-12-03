@@ -1,7 +1,7 @@
-use tc_asn1::{Asn1Oid, Asn1Utf8String, Encode};
 use tc_asn1_cmp::crmf::{
     AttributeTypeAndValue, CertId, CrmfId, PkiArchiveOptions, PkiPublicationInfo,
 };
+use tc_asn1::{Asn1Oid, Asn1Utf8String};
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 
 use crate::{CrmfError, der};
@@ -30,14 +30,14 @@ impl Control {
     }
 
     pub fn to_asn1(&self) -> Result<AttributeTypeAndValue, CrmfError> {
-        let value: &dyn Encode = match self {
-            Self::RegToken(value) | Self::Authenticator(value) => value,
-            Self::PkiPublicationInfo(value) => value,
-            Self::PkiArchive(value) => value.as_ref(),
-            Self::OldCertId(value) => value,
-            Self::ProtocolEncrKey(value) => value,
+        let value = match self {
+            Self::RegToken(value) | Self::Authenticator(value) => der::convert(value),
+            Self::PkiPublicationInfo(value) => der::convert(value),
+            Self::PkiArchive(value) => der::convert(value.as_ref()),
+            Self::OldCertId(value) => der::convert(value),
+            Self::ProtocolEncrKey(value) => der::convert(value),
         };
-        Ok(AttributeTypeAndValue::new(self.oid(), der::convert(value)?))
+        Ok(AttributeTypeAndValue::new(self.oid(), value?))
     }
 
     pub(crate) fn decode(attribute: &AttributeTypeAndValue) -> Result<Option<Self>, CrmfError> {

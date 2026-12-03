@@ -4,8 +4,6 @@
 //! Bouncy Castle's named curve and parameter tables build curves, so they
 //! belong with the algorithm factories, not here.
 
-#![no_std]
-
 mod crypto_pro_id;
 mod ec_gost3410_param_set_parameters;
 mod gost28147_parameters;

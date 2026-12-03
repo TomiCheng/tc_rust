@@ -10,7 +10,7 @@ use tc_x509::X509Error;
 #[non_exhaustive]
 pub enum PkcsError {
     Algo(AlgoError),
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     X509(X509Error),
     // No row knows the key
     UnknownPrivateKey,
@@ -84,12 +84,18 @@ impl From<AlgoError> for PkcsError {
 
 impl From<Asn1Error> for PkcsError {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 
 impl From<X509Error> for PkcsError {
     fn from(error: X509Error) -> Self {
         Self::X509(error)
+    }
+}
+
+impl From<std::io::Error> for PkcsError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Asn1(error)
     }
 }

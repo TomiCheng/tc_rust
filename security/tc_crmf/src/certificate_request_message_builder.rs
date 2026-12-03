@@ -1,9 +1,9 @@
 use tc_algo::Params;
-use tc_asn1::{Asn1Integer, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cmp::crmf::{
     AttributeTypeAndValue, CertReqMsg, CertRequest, CertTemplate, Controls, OptionalValidity,
     PkMacValue, PopoPrivKey, ProofOfPossession, SubsequentMessage,
 };
+use tc_asn1::{Asn1Integer, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x500::Name;
 use tc_asn1_x509::{
     cert::{SubjectPublicKeyInfo, Time},
@@ -113,7 +113,13 @@ impl<'a> CertificateRequestMessageBuilder<'a> {
         critical: bool,
         value: &(impl Encode + ?Sized),
     ) -> Result<&mut Self, CrmfError> {
-        self.add_extension_der(oid, critical, &value.encode_to_vec(&EncodingOptions::DER)?)
+        self.add_extension_der(
+            oid,
+            critical,
+            &value
+                .encode_to_vec(&EncodingOptions::DER)
+                .map_err(CrmfError::Asn1)?,
+        )
     }
 
     pub fn add_extension_der(
@@ -201,7 +207,9 @@ impl<'a> CertificateRequestMessageBuilder<'a> {
     pub fn build(&self) -> Result<CertificateRequestMessage, CrmfError> {
         let mut template = self.template.clone();
         if !self.extensions.is_empty() {
-            template = template.with_extensions(Extensions::new(self.extensions.clone())?);
+            template = template.with_extensions(
+                Extensions::new(self.extensions.clone()).map_err(CrmfError::Asn1)?,
+            );
         }
         let mut request = CertRequest::new(self.id.clone(), template);
         if !self.controls.is_empty() {

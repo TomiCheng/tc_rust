@@ -9,10 +9,14 @@
 //! The version encodes the effective key bits; translating it is left to the
 //! caller, as is the IV length.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -24,7 +28,7 @@ use tc_asn1::{
 ///
 /// let params = Rc2CbcParameter::new(Some(58.into()), Asn1OctetString::new(&[0; 8]))?;
 /// assert_eq!(params.version().map(|v| v.as_bytes()), Some(&[58][..]));
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Rc2CbcParameter {
@@ -67,33 +71,36 @@ impl fmt::Display for Rc2CbcParameter {
 
 impl DecodeInner for Rc2CbcParameter {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let version = fields.get_opt()?;
-        let iv = fields.get()?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(version, iv)?))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let version = fields.field_opt(context)?;
+        let iv = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(version, iv)?)
     }
 }
 
 impl EncodeContent for Rc2CbcParameter {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version.as_ref().map_or(0, |v| v.encoded_len(rules)) + self.iv.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(version) = &self.version {
-            at += version.encode(rules, &mut out[at..])?;
+            version.encode_to_writer(rules, out)?;
         }
-        at += self.iv.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.iv.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -107,21 +114,28 @@ impl EncodeTagged for Rc2CbcParameter {}
 
 impl Encode for Rc2CbcParameter {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
 
-    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
+    use tc_asn1::{
+        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
+    };
 
     use super::Rc2CbcParameter;
 
@@ -164,8 +178,11 @@ mod tests {
             Err(Asn1Error::MalformedValue)
         );
         assert_eq!(
-            Rc2CbcParameter::decode_der(&[0x30, 0], &DecodingOptions::default()),
-            Err(Asn1Error::Truncated)
+            failure(Rc2CbcParameter::decode_der(
+                &[0x30, 0],
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::UnexpectedEof))
         );
     }
 }

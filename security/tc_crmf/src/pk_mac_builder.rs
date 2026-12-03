@@ -1,8 +1,8 @@
 use rand::rngs::SysRng;
 use rand_core::TryCryptoRng;
 use tc_algo::{digest::DigestProvider, mac::MacProvider, params::key::KeyOwned};
-use tc_asn1::{Asn1Integer, Asn1Null, Asn1OctetString};
 use tc_asn1_cmp::{PbmParameter, crmf::CrmfId};
+use tc_asn1::{Asn1Integer, Asn1Null, Asn1OctetString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
 
@@ -92,8 +92,11 @@ impl<'a> PkMacBuilder<'a> {
         let (owf, mac) = match &self.algorithms {
             Some(algorithms) => algorithms.clone(),
             None => (
-                AlgorithmIdentifier::new("1.3.14.3.2.26".parse()?),
-                AlgorithmIdentifier::with_parameters("1.3.6.1.5.5.8.1.2".parse()?, Asn1Null),
+                AlgorithmIdentifier::new("1.3.14.3.2.26".parse().map_err(CrmfError::Asn1)?),
+                AlgorithmIdentifier::with_parameters(
+                    "1.3.6.1.5.5.8.1.2".parse().map_err(CrmfError::Asn1)?,
+                    Asn1Null,
+                ),
             ),
         };
         self.derive(

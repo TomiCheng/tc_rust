@@ -9,12 +9,17 @@
 //!     addProfessionInfo  OCTET STRING OPTIONAL }
 //! ```
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Oid, Asn1PrintableString, Asn1Ref, Asn1SequenceOf, Children,
-    Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions, Explicit, Tagged, tag,
+    Asn1OctetString, Asn1Oid, Asn1PrintableString, Asn1SequenceOf, Decode, DecodeContent,
+    DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit,
+    Tagged, tag,
 };
 use tc_asn1_x500::DirectoryString;
 
@@ -103,15 +108,20 @@ impl ProfessionInfo {
 }
 
 impl DecodeContent for ProfessionInfo {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let naming_authority = fields.get_explicit_opt::<NamingAuthority>([0xa0])?;
-        let profession_items = fields.get()?;
-        let profession_oids = fields.get_opt()?;
-        let registration_number = fields.get_opt()?;
-        let add_profession_info = fields.get_opt()?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let naming_authority = fields.field_explicit_opt::<NamingAuthority>([0xa0], context)?;
+        let profession_items = fields.field(context)?;
+        let profession_oids = fields.field_opt(context)?;
+        let registration_number = fields.field_opt(context)?;
+        let add_profession_info = fields.field_opt(context)?;
+        fields.finish()?;
         let value = Self {
             naming_authority,
             profession_items,
@@ -125,19 +135,17 @@ impl DecodeContent for ProfessionInfo {
 
 impl DecodeInner for ProfessionInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for ProfessionInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.naming_authority
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa0], v).encoded_len(rules))
@@ -157,22 +165,25 @@ impl EncodeContent for ProfessionInfo {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.naming_authority {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
-        at += self.profession_items.encode(rules, &mut out[at..])?;
+        self.profession_items.encode_to_writer(rules, out)?;
         if let Some(v) = &self.profession_oids {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.registration_number {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.add_profession_info {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -186,12 +197,16 @@ impl EncodeTagged for ProfessionInfo {}
 
 impl Encode for ProfessionInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

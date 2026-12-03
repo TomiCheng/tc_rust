@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use std::vec::Vec;
 
 /// Bouncy Castle's `ParametersWithUkm`: the private-key parameters of the
 /// agreement underneath, and the sender's UKM (user keying material), which

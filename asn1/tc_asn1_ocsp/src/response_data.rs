@@ -12,12 +12,16 @@
 //! A version written as its default v1 is kept and written back, as Bouncy
 //! Castle does, so a signature over the encoding still verifies.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1GeneralizedTime, Asn1Integer, Asn1Ref, Asn1SequenceOf, Children, Decode,
-    DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions, Explicit, Tagged, tag,
+    Asn1GeneralizedTime, Asn1Integer, Asn1SequenceOf, Decode, DecodeContent, DecodeInner,
+    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x509::ext::Extensions;
 
@@ -98,15 +102,20 @@ impl ResponseData {
 }
 
 impl DecodeContent for ResponseData {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version = fields.get_explicit_opt::<Asn1Integer>([0xa0])?;
-        let responder_id = fields.get()?;
-        let produced_at = fields.get()?;
-        let responses = fields.get()?;
-        let response_extensions = fields.get_explicit_opt::<Extensions>([0xa1])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version = fields.field_explicit_opt::<Asn1Integer>([0xa0], context)?;
+        let responder_id = fields.field(context)?;
+        let produced_at = fields.field(context)?;
+        let responses = fields.field(context)?;
+        let response_extensions = fields.field_explicit_opt::<Extensions>([0xa1], context)?;
+        fields.finish()?;
         let value = Self {
             version,
             responder_id,
@@ -120,19 +129,17 @@ impl DecodeContent for ResponseData {
 
 impl DecodeInner for ResponseData {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for ResponseData {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa0], v).encoded_len(rules))
@@ -146,18 +153,21 @@ impl EncodeContent for ResponseData {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.version {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
-        at += self.responder_id.encode(rules, &mut out[at..])?;
-        at += self.produced_at.encode(rules, &mut out[at..])?;
-        at += self.responses.encode(rules, &mut out[at..])?;
+        self.responder_id.encode_to_writer(rules, out)?;
+        self.produced_at.encode_to_writer(rules, out)?;
+        self.responses.encode_to_writer(rules, out)?;
         if let Some(v) = &self.response_extensions {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -171,12 +181,16 @@ impl EncodeTagged for ResponseData {}
 
 impl Encode for ResponseData {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

@@ -1,9 +1,9 @@
 use tc_algo::Params;
 use tc_algo::params::cipher::AeadParamsOwned;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions};
 use tc_asn1_cms::content::{AuthEnvelopedData, ContentType, EncryptedContentInfo};
 use tc_asn1_cms::params::{CcmParameters, GcmParameters};
 use tc_asn1_cms::signed::CmsAttribute;
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions};
 use tc_asn1_x500::{Attribute, AttributeValue};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
@@ -41,12 +41,15 @@ impl AuthEnvelopedDataProvider for DefaultCmsOperator {
                 .iter()
                 .any(|attribute| *attribute.attribute_type() == content_type)
         {
-            auth_attributes.push(Attribute::new(
-                content_type,
-                vec![AttributeValue::Other(Asn1Object::Oid(
-                    generator.content_type.clone(),
-                ))],
-            )?);
+            auth_attributes.push(
+                Attribute::new(
+                    content_type,
+                    vec![AttributeValue::Other(Asn1Object::Oid(
+                        generator.content_type.clone(),
+                    ))],
+                )
+                .map_err(CmsError::Asn1)?,
+            );
         }
         let aad = aad(&auth_attributes)?;
 
@@ -63,9 +66,13 @@ impl AuthEnvelopedDataProvider for DefaultCmsOperator {
         }
 
         let params: Asn1Object = if gcm {
-            convert(&GcmParameters::new(Asn1OctetString::new(&nonce), ICV)?)?
+            convert(
+                &GcmParameters::new(Asn1OctetString::new(&nonce), ICV).map_err(CmsError::Asn1)?,
+            )?
         } else {
-            convert(&CcmParameters::new(Asn1OctetString::new(&nonce), ICV)?)?
+            convert(
+                &CcmParameters::new(Asn1OctetString::new(&nonce), ICV).map_err(CmsError::Asn1)?,
+            )?
         };
         let info = EncryptedContentInfo::new(
             generator.content_type.clone(),
@@ -127,5 +134,7 @@ fn aad(attributes: &[Attribute]) -> Result<Vec<u8>, CmsError> {
     if attributes.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(Asn1SetOf::new(attributes.to_vec()).encode_to_vec(&EncodingOptions::DER)?)
+    Asn1SetOf::new(attributes.to_vec())
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(CmsError::Asn1)
 }

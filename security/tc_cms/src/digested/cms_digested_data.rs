@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cms::content::{ContentInfo, ContentType, DigestedData};
+use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use crate::CmsError;
@@ -30,7 +30,8 @@ impl CmsDigestedData {
     pub fn encode(&self) -> Result<Vec<u8>, CmsError> {
         let info =
             ContentInfo::new(ContentType::DIGESTED_DATA.oid()).with_content(convert(&self.data)?);
-        Ok(info.encode_to_vec(&EncodingOptions::DER)?)
+        info.encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)
     }
 
     pub fn digested_data(&self) -> &DigestedData {

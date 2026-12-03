@@ -16,6 +16,9 @@
 //! A named-bit BIT STRING: bit 0 is the most significant bit of the first
 //! octet, and DER drops the trailing zero bits (X.690 §11.2.2).
 
+use std::io::{self, Read, Write};
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 use core::ops::{BitOr, BitOrAssign};
 
@@ -34,7 +37,7 @@ use tc_asn1::{
 /// assert!(info.contains(PkiFailureInfo::BAD_TIME));
 /// assert_eq!(info.to_string(), "badAlg, badTime");
 /// assert_eq!(info.encode_to_vec(&EncodingOptions::DER)?, [3, 2, 4, 0x90]);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct PkiFailureInfo {
@@ -178,23 +181,23 @@ impl DecodeInner for PkiFailureInfo {
     /// Bits past the 27th must be zero. Under DER a trailing zero bit is
     /// `NotDer`, since X.690 §11.2.2 wants it dropped.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let (used, bit_string) = Asn1BitString::decode_inner(buff, context)?;
+    ) -> io::Result<Self> {
+        let bit_string = Asn1BitString::decode_inner_from_reader(reader, context)?;
         let bytes = bit_string.as_bytes();
         let (head, rest) = bytes.split_at(bytes.len().min(4));
         if rest.iter().any(|byte| *byte != 0) {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         let mut octets = [0; 4];
         octets[..head.len()].copy_from_slice(head);
         let info = Self::from_bits(u32::from_be_bytes(octets))?;
         if context.is_der() && bit_string.bit_len() != info.bit_string().bit_len() {
-            return Err(Asn1Error::NotDer);
+            return Err(Asn1Error::NotDer.into());
         }
-        Ok((used, info))
+        Ok(info)
     }
 }
 
@@ -207,13 +210,17 @@ impl Tagged for PkiFailureInfo {
 impl EncodeContent for PkiFailureInfo {
     /// Always the shortest form, under every rule set.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.bit_string().content_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.bit_string().encode_content(rules, out)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.bit_string().encode_content_to_writer(rules, out)
     }
 }
 
@@ -221,12 +228,16 @@ impl EncodeTagged for PkiFailureInfo {}
 
 impl Encode for PkiFailureInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

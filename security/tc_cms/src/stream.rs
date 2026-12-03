@@ -1,7 +1,12 @@
-use std::io;
+use std::io::{self, Read, Write};
 
-use tc_asn1::io::{Asn1Length, Asn1Write};
-use tc_asn1::{Asn1Error, DecodingOptions, Encode, EncodeContent, EncodeTagged, EncodingOptions};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{
+    Asn1Error, Asn1Length, Asn1Oid, Asn1Reader, Asn1Writer, DecodeInner, DecodingContext,
+    DecodingOptions, Encode, EncodingOptions, Kind, tag,
+};
+
+use crate::CmsError;
 
 // 串流讀取時內容不設上限：它不會留在記憶體裡。
 pub(crate) fn options() -> DecodingOptions {
@@ -10,91 +15,78 @@ pub(crate) fn options() -> DecodingOptions {
 }
 
 /// 讓 CMS provider 借用任意底層輸出型別的 ASN.1 寫入游標。
-///
-/// 此介面由所有 `Asn1Write` 實作者自動提供。
-pub trait CmsStreamOutput {
-    #[doc(hidden)]
-    fn cms_options(&self) -> &EncodingOptions;
-    #[doc(hidden)]
-    fn cms_write_header(&mut self, tag: &[u8]) -> io::Result<()>;
-    #[doc(hidden)]
-    fn cms_write_len(&mut self, length: Asn1Length) -> io::Result<()>;
-    #[doc(hidden)]
-    fn cms_write_body(&mut self, bytes: &[u8]) -> io::Result<()>;
-    #[doc(hidden)]
-    fn cms_write_foot(&mut self) -> io::Result<()>;
-    #[doc(hidden)]
-    fn cms_write_value(&mut self, value: &dyn Encode) -> io::Result<()>;
-    #[doc(hidden)]
-    fn cms_flush(&mut self) -> io::Result<()>;
+pub type CmsStreamOutput<'out> = Asn1Writer<&'out mut dyn Write>;
+
+pub(crate) fn begin_content(
+    output: &mut CmsStreamOutput<'_>,
+    content_type: &Asn1Oid,
+) -> io::Result<()> {
+    output.begin(tag::SEQUENCE, Asn1Length::Indefinite)?;
+    content_type.encode_to_writer(&EncodingOptions::BER, output)?;
+    output.begin(&[0xa0], Asn1Length::Indefinite)
 }
 
-impl<T: Asn1Write> CmsStreamOutput for T {
-    fn cms_options(&self) -> &EncodingOptions {
-        self.options()
-    }
-    fn cms_write_header(&mut self, tag: &[u8]) -> io::Result<()> {
-        self.write_header(tag)
-    }
-    fn cms_write_len(&mut self, length: Asn1Length) -> io::Result<()> {
-        self.write_len(length)
-    }
-    fn cms_write_body(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.write_body(bytes)
-    }
-    fn cms_write_foot(&mut self) -> io::Result<()> {
-        self.write_foot()
-    }
-    fn cms_write_value(&mut self, value: &dyn Encode) -> io::Result<()> {
-        self.write_value(value)
-    }
-    fn cms_flush(&mut self) -> io::Result<()> {
-        self.flush()
-    }
+pub(crate) fn end_content(output: &mut CmsStreamOutput<'_>) -> io::Result<()> {
+    output.end()?;
+    output.end()
 }
 
-impl Asn1Write for dyn CmsStreamOutput + '_ {
-    fn options(&self) -> &EncodingOptions {
-        self.cms_options()
+pub(crate) fn read_content<R: Read>(
+    reader: &mut Asn1Reader<R>,
+    context: &mut DecodingContext,
+    expected: &Asn1Oid,
+) -> Result<(), CmsError> {
+    if !read_begin(reader, tag::SEQUENCE)? {
+        return Err(CmsError::Asn1(Asn1Error::UnexpectedTag.into()));
     }
-    fn write_header(&mut self, tag: &[u8]) -> io::Result<()> {
-        self.cms_write_header(tag)
+    match reader.read().map_err(stream_error)? {
+        Some(Kind::Primitive) => {}
+        Some(Kind::Begin | Kind::End) => {
+            return Err(CmsError::Asn1(Asn1Error::UnexpectedTag.into()));
+        }
+        None => return Err(CmsError::Io(io::ErrorKind::UnexpectedEof.into())),
     }
-    fn write_len(&mut self, length: Asn1Length) -> io::Result<()> {
-        self.cms_write_len(length)
+    let oid = Asn1Oid::decode_inner_from_reader(reader, context).map_err(stream_error)?;
+    if &oid != expected || !read_begin(reader, &[0xa0])? {
+        return Err(CmsError::UnexpectedContentType);
     }
-    fn write_body(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.cms_write_body(bytes)
+    if !read_begin(reader, tag::SEQUENCE)? {
+        return Err(CmsError::Asn1(Asn1Error::UnexpectedTag.into()));
     }
-    fn write_foot(&mut self) -> io::Result<()> {
-        self.cms_write_foot()
-    }
-    fn write_value<T: Encode + ?Sized>(&mut self, value: &T) -> io::Result<()> {
-        self.cms_write_value(&ValueRef(value))
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.cms_flush()
+    Ok(())
+}
+
+fn read_begin<R: Read>(reader: &mut Asn1Reader<R>, tag: &[u8]) -> Result<bool, CmsError> {
+    match reader.read().map_err(stream_error)? {
+        Some(Kind::Begin) => Ok(reader.tag() == tag),
+        Some(Kind::Primitive | Kind::End) => Ok(false),
+        None => Err(CmsError::Io(io::ErrorKind::UnexpectedEof.into())),
     }
 }
 
-struct ValueRef<'a, T: Encode + ?Sized>(&'a T);
-
-impl<T: Encode + ?Sized> EncodeContent for ValueRef<'_, T> {
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
-        self.0.content_len(rules)
+pub(crate) fn finish_content(reader: &mut Asn1Reader<impl Read>) -> Result<(), CmsError> {
+    for _ in 0..2 {
+        match reader.read().map_err(stream_error)? {
+            Some(Kind::End) => {}
+            Some(_) => {
+                return Err(CmsError::Asn1(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "trailing elements in ContentInfo",
+                )));
+            }
+            None => return Err(CmsError::Io(io::ErrorKind::UnexpectedEof.into())),
+        }
     }
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.0.encode_content(rules, out)
-    }
+    Ok(())
 }
 
-impl<T: Encode + ?Sized> EncodeTagged for ValueRef<'_, T> {}
-
-impl<T: Encode + ?Sized> Encode for ValueRef<'_, T> {
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
-        self.0.encoded_len(rules)
-    }
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.0.encode(rules, out)
+pub(crate) fn stream_error(error: io::Error) -> CmsError {
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<Asn1Error>())
+    {
+        CmsError::Asn1(error)
+    } else {
+        CmsError::Io(error)
     }
 }

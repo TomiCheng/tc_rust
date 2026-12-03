@@ -10,9 +10,14 @@
 //!
 //! The module uses explicit tags.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Ref, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1BitString, Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -71,13 +76,18 @@ impl OobCertHash {
 }
 
 impl DecodeContent for OobCertHash {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let hash_alg = fields.get_explicit_opt::<AlgorithmIdentifier>([0xa0])?;
-        let cert_id = fields.get_explicit_opt::<CertId>([0xa1])?;
-        let hash_val = fields.get()?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let hash_alg = fields.field_explicit_opt::<AlgorithmIdentifier>([0xa0], context)?;
+        let cert_id = fields.field_explicit_opt::<CertId>([0xa1], context)?;
+        let hash_val = fields.field(context)?;
+        fields.finish()?;
         let value = Self {
             hash_alg,
             cert_id,
@@ -89,19 +99,17 @@ impl DecodeContent for OobCertHash {
 
 impl DecodeInner for OobCertHash {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for OobCertHash {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.hash_alg
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa0], v).encoded_len(rules))
@@ -113,16 +121,19 @@ impl EncodeContent for OobCertHash {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.hash_alg {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.cert_id {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
-        at += self.hash_val.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.hash_val.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -136,12 +147,16 @@ impl EncodeTagged for OobCertHash {}
 
 impl Encode for OobCertHash {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

@@ -21,12 +21,12 @@ pub trait EnvelopedDataProvider: Send + Sync {
 
     // BC 的 CmsEnvelopedDataStreamGenerator.Open：收件人在這時就算好寫出，給出寫內容的串流，內容
     // 邊加密邊以 BER 不定長度分段寫到 output；寫完呼叫 finish
-    fn open<'a>(
+    fn open<'a, 'out>(
         &self,
         generator: &CmsEnvelopedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encryption: &Asn1Oid,
-    ) -> Result<EnvelopedDataWriter<'a>, CmsError>;
+    ) -> Result<EnvelopedDataWriter<'a, 'out>, CmsError>;
 
     // BC 的 CmsEnvelopedDataParser 加 GetContentStream：select 挑出自己的收件人（第一個符合的），
     // key 同 decrypt；密文邊讀邊解密寫到 output，不整份放進記憶體。最後的 padding 錯誤要讀完才

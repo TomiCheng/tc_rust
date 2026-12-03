@@ -2,23 +2,28 @@ use std::io::{self, Write};
 
 use tc_algo::Algo;
 use tc_algo::digest::Digest;
-use tc_asn1::{Asn1Integer, Asn1Oid};
 use tc_asn1_cms::content::{CertificateChoices, ContentType};
-use tc_asn1_cms::signed::{SignerIdentifier, SignerInfo};
+use tc_asn1_cms::signed::SignerIdentifier;
+use tc_asn1::{Asn1Integer, Asn1Oid, Asn1SetOf, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_x509::operator::{BlockResult, StreamCalculator};
 
 use crate::signed::CmsSignedDataGenerator;
 use crate::signed::default_signed_data_provider::{finish_signer_info, sign_digest};
 use crate::{CmsError, CmsStreamOutput};
-use tc_asn1_cms::io::{ContentInfoWriter, EncapsulatedContentInfoWriter};
+use tc_asn1_cms::io::{EncapsulatedContentInfoWriter, SignedDataWriter as Asn1SignedDataWriter};
+
+use crate::stream::{begin_content, end_content, stream_error};
+
+type SignedDataWriterState<'a, 'out> =
+    Asn1SignedDataWriter<'static, &'out mut dyn Write, &'a mut CmsStreamOutput<'out>>;
 
 type Calculator = Box<dyn StreamCalculator<Box<dyn BlockResult>>>;
 
 // BC 的 CmsSignedDataStreamGenerator.Open 給的串流：寫進來的內容邊算摘要，封裝時以 BER 不定長度
 // 分段寫出，finish 時寫出簽署者並收尾。沒有呼叫 finish 就丟掉，輸出是不完整的
-pub struct SignedDataWriter<'a> {
-    output: ContentInfoWriter<'a, dyn CmsStreamOutput + 'a>,
+pub struct SignedDataWriter<'a, 'out> {
+    output: SignedDataWriterState<'a, 'out>,
     encapsulate: bool,
     generator: &'a CmsSignedDataGenerator,
     digests: Vec<(Asn1Oid, Box<dyn Digest>)>,
@@ -26,11 +31,11 @@ pub struct SignedDataWriter<'a> {
     direct: Vec<Option<Calculator>>,
 }
 
-impl<'a> SignedDataWriter<'a> {
+impl<'a, 'out> SignedDataWriter<'a, 'out> {
     pub(crate) fn open(
         algo: &dyn Algo,
         generator: &'a CmsSignedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encapsulate: bool,
     ) -> Result<Self, CmsError> {
         let mut digests: Vec<(Asn1Oid, Box<dyn Digest>)> = Vec::new();
@@ -57,7 +62,8 @@ impl<'a> SignedDataWriter<'a> {
                 }
                 unique
             });
-        let mut output = ContentInfoWriter::new(output);
+        begin_content(output, &ContentType::SIGNED_DATA.oid()).map_err(stream_error)?;
+        let mut output = Asn1SignedDataWriter::new(output, &EncodingOptions::BER);
         open_content(
             &mut output,
             &Asn1Integer::from(version(generator)),
@@ -65,7 +71,7 @@ impl<'a> SignedDataWriter<'a> {
             &generator.content_type,
             encapsulate,
         )
-        .map_err(CmsError::Io)?;
+        .map_err(stream_error)?;
 
         Ok(Self {
             output,
@@ -105,40 +111,31 @@ impl<'a> SignedDataWriter<'a> {
             };
             signer_infos.push(info);
         }
-        self.close(&certificates, &signer_infos)
-            .map_err(CmsError::Io)
+        if !certificates.is_empty() {
+            self.output
+                .write_certificates(&Asn1SetOf::new(certificates))
+                .map_err(stream_error)?;
+        }
+        self.output
+            .write_signer_infos(&Asn1SetOf::new(signer_infos))
+            .map_err(stream_error)?;
+        end_content(self.output.finish().map_err(stream_error)?).map_err(stream_error)
     }
 
     fn encap(
         &mut self,
-    ) -> io::Result<&mut EncapsulatedContentInfoWriter<'a, dyn CmsStreamOutput + 'a>> {
-        self.output.content_signed_data()?.encap_content_info()
-    }
-
-    fn close(
-        &mut self,
-        certificates: &[CertificateChoices],
-        signer_infos: &[SignerInfo],
-    ) -> io::Result<()> {
-        let encapsulate = self.encapsulate;
-        let encap = self.encap()?;
-        if encapsulate {
-            encap.content_octet()?.end()?;
-        }
-        encap.end()?;
-        let signed = self.output.content_signed_data()?;
-        for certificate in certificates {
-            signed.write_certificate(certificate)?;
-        }
-        for signer_info in signer_infos {
-            signed.write_signer_info(signer_info)?;
-        }
-        signed.end()?;
-        self.output.end()
+    ) -> io::Result<
+        &mut EncapsulatedContentInfoWriter<
+            'static,
+            &'out mut dyn Write,
+            &'a mut CmsStreamOutput<'out>,
+        >,
+    > {
+        self.output.encap_content_info()
     }
 }
 
-impl Write for SignedDataWriter<'_> {
+impl Write for SignedDataWriter<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         for (_, digest) in &mut self.digests {
             digest.try_update(buf).map_err(io::Error::other)?;
@@ -147,14 +144,14 @@ impl Write for SignedDataWriter<'_> {
             calculator.write_all(buf)?;
         }
         if self.encapsulate {
-            self.encap()?.content_octet()?.write_all(buf)?;
+            self.encap()?.content()?.write_all(buf)?;
         }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         if self.encapsulate {
-            self.encap()?.content_octet()?.flush()?;
+            self.encap()?.content()?.flush()?;
         }
         Ok(())
     }
@@ -175,23 +172,19 @@ fn version(generator: &CmsSignedDataGenerator) -> u64 {
 
 // 摘要演算法與內容型別寫在內容之前；封裝時開啟 eContent 等內容寫入
 fn open_content(
-    output: &mut ContentInfoWriter<'_, dyn CmsStreamOutput + '_>,
+    output: &mut SignedDataWriterState<'_, '_>,
     version: &Asn1Integer,
     algorithms: &[AlgorithmIdentifier],
     content_type: &Asn1Oid,
     encapsulate: bool,
 ) -> io::Result<()> {
-    output.begin()?;
-    output.write_content_type(&ContentType::SIGNED_DATA.oid())?;
-    let signed = output.content_signed_data()?;
-    signed.begin()?;
-    signed.write_version(version)?;
-    signed.write_digest_algorithms(algorithms)?;
-    let encap = signed.encap_content_info()?;
-    encap.begin()?;
+    output.init()?;
+    output.write_version(version)?;
+    output.write_digest_algorithms(&Asn1SetOf::new(algorithms.to_vec()))?;
+    let encap = output.encap_content_info()?;
     encap.write_content_type(content_type)?;
     if encapsulate {
-        encap.content_octet()?;
+        encap.content()?;
     }
     Ok(())
 }

@@ -1,12 +1,16 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Error, Asn1GeneralizedTime, Asn1Ia5String, Asn1OctetString, Decode, DecodingOptions,
-    Encode, EncodingOptions,
-};
 use tc_asn1_ocsp::{
     CertId, CertStatus, CrlId, OcspId, OcspResponse, OcspResponseStatus, Request, ResponderId,
     ResponseData, RevokedInfo, ServiceLocator, SingleResponse, TbsRequest,
+};
+use tc_asn1::{
+    Asn1Error, Asn1GeneralizedTime, Asn1Ia5String, Asn1OctetString, Decode, DecodingOptions,
+    Encode, EncodingOptions,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::crl::CrlReason;
@@ -50,12 +54,12 @@ fn every_certificate_status_round_trips_under_its_implicit_tag() {
 fn null_statuses_with_contents_and_unknown_tags_are_rejected() {
     let options = DecodingOptions::default();
     assert_eq!(
-        CertStatus::decode_der(&[0x80, 1, 0], &options),
-        Err(Asn1Error::MalformedValue)
+        failure(CertStatus::decode_der(&[0x80, 1, 0], &options)),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
     assert_eq!(
-        CertStatus::decode_der(&[0x83, 0], &options),
-        Err(Asn1Error::UnexpectedTag)
+        failure(CertStatus::decode_der(&[0x83, 0], &options)),
+        Err(Failure::Asn1(Asn1Error::UnexpectedTag))
     );
 }
 
@@ -93,8 +97,11 @@ fn an_error_status_is_sent_without_response_bytes() {
     let response = OcspResponse::new(OcspResponseStatus::TryLater);
     assert_eq!(round_trip(&response), [0x30, 3, 0x0a, 1, 3]);
     assert_eq!(
-        OcspResponse::decode_der(&[0x30, 3, 0x0a, 1, 4], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(OcspResponse::decode_der(
+            &[0x30, 3, 0x0a, 1, 4],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 

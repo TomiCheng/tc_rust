@@ -21,7 +21,7 @@ use tc_asn1::{Asn1Oid, NamedOid};
 /// let der = oid.encode_to_vec(&EncodingOptions::DER)?;
 /// let back = Asn1Oid::decode_der(&der, &DecodingOptions::default())?.1;
 /// assert_eq!(EcNamedCurve::from_oid(&back), Some(EcNamedCurve::SECP256K1));
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct EcNamedCurve;
@@ -425,7 +425,7 @@ impl EcNamedCurve {
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use std::string::ToString;
 
     use tc_asn1::{Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions};
 

@@ -39,7 +39,9 @@ impl SignerInfoGenerator {
 
     // 改以 subjectKeyIdentifier 識別，SignerInfo 成為 version 3
     pub fn with_subject_key_identifier(mut self, key_identifier: &[u8]) -> Result<Self, CmsError> {
-        self.sid = SubjectKeyIdentifier::new(key_identifier.to_vec())?.into();
+        self.sid = SubjectKeyIdentifier::new(key_identifier.to_vec())
+            .map_err(CmsError::Asn1)?
+            .into();
         Ok(self)
     }
 

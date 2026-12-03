@@ -122,7 +122,7 @@ impl X509V3CertificateGenerator {
 
     /// The issuer from a string such as `"CN=My CA,O=Acme"`; `Asn1` when it does not parse.
     pub fn set_issuer_by_str(&mut self, issuer: &str) -> Result<(), X509Error> {
-        self.issuer = Some(issuer.parse()?);
+        self.issuer = Some(issuer.parse().map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -141,8 +141,8 @@ impl X509V3CertificateGenerator {
         let end = now
             .checked_add_signed(TimeDelta::days(i64::from(days)))
             .ok_or(Asn1Error::MalformedValue)?;
-        self.not_before = Some(Time::try_from(now)?);
-        self.not_after = Some(Time::try_from(end)?);
+        self.not_before = Some(Time::try_from(now).map_err(X509Error::Asn1)?);
+        self.not_after = Some(Time::try_from(end).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -153,7 +153,11 @@ impl X509V3CertificateGenerator {
         not_before: DateTime<Utc>,
         not_after: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        let validity = Validity::new(Time::try_from(not_before)?, Time::try_from(not_after)?)?;
+        let validity = Validity::new(
+            Time::try_from(not_before).map_err(X509Error::Asn1)?,
+            Time::try_from(not_after).map_err(X509Error::Asn1)?,
+        )
+        .map_err(X509Error::Asn1)?;
         self.set_validity(validity);
         Ok(())
     }
@@ -175,7 +179,7 @@ impl X509V3CertificateGenerator {
         &mut self,
         not_before: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        self.not_before = Some(Time::try_from(not_before)?);
+        self.not_before = Some(Time::try_from(not_before).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -191,7 +195,7 @@ impl X509V3CertificateGenerator {
 
     /// The end of the validity, to the second; `Asn1` when it falls outside 1950-9999.
     pub fn set_not_after_by_datetime(&mut self, not_after: DateTime<Utc>) -> Result<(), X509Error> {
-        self.not_after = Some(Time::try_from(not_after)?);
+        self.not_after = Some(Time::try_from(not_after).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -205,7 +209,7 @@ impl X509V3CertificateGenerator {
 
     /// The subject from a string such as `"CN=Alice,O=Acme"`; `Asn1` when it does not parse.
     pub fn set_subject_by_str(&mut self, subject: &str) -> Result<(), X509Error> {
-        self.subject = Some(subject.parse()?);
+        self.subject = Some(subject.parse().map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -238,28 +242,28 @@ impl X509V3CertificateGenerator {
     /// Whether the subject is a CA, marked critical as RFC 5280 section 4.2.1.9 requires of a
     /// CA; `BasicConstraints::end_entity()` for any other.
     pub fn add_basic_constraints(&mut self, value: BasicConstraints) -> Result<(), X509Error> {
-        self.add_extension(Extension::with_value(
-            ExtensionId::BASIC_CONSTRAINTS,
-            true,
-            &value,
-        )?)
+        self.add_extension(
+            Extension::with_value(ExtensionId::BASIC_CONSTRAINTS, true, &value)
+                .map_err(X509Error::Asn1)?,
+        )
     }
 
     /// What the key may be used for, such as `KeyUsage::DIGITAL_SIGNATURE | KeyUsage::KEY_CERT_SIGN`,
     /// marked critical as RFC 5280 section 4.2.1.3 recommends.
     pub fn add_key_usage(&mut self, value: KeyUsage) -> Result<(), X509Error> {
-        self.add_extension(Extension::with_value(ExtensionId::KEY_USAGE, true, &value)?)
+        self.add_extension(
+            Extension::with_value(ExtensionId::KEY_USAGE, true, &value).map_err(X509Error::Asn1)?,
+        )
     }
 
     /// The other names of the subject, such as its DNS names, not marked critical. A certificate
     /// with an empty subject needs this marked critical, so add it with `add_extension` then, as
     /// RFC 5280 section 4.2.1.6 requires.
     pub fn add_subject_alt_name(&mut self, value: GeneralNames) -> Result<(), X509Error> {
-        self.add_extension(Extension::with_value(
-            ExtensionId::SUBJECT_ALT_NAME,
-            false,
-            &value,
-        )?)
+        self.add_extension(
+            Extension::with_value(ExtensionId::SUBJECT_ALT_NAME, false, &value)
+                .map_err(X509Error::Asn1)?,
+        )
     }
 
     /// `add_subject_alt_name` with DNS names only, such as `&["example.com", "www.example.com"]`;
@@ -268,8 +272,9 @@ impl X509V3CertificateGenerator {
         let names = names
             .iter()
             .map(|name| GeneralName::dns_name(name))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.add_subject_alt_name(GeneralNames::new(names)?)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(X509Error::Asn1)?;
+        self.add_subject_alt_name(GeneralNames::new(names).map_err(X509Error::Asn1)?)
     }
 
     /// Takes out the extension with the OID, and returns whether there was one.
@@ -292,13 +297,16 @@ impl X509V3CertificateGenerator {
     /// algorithm of the factory goes into the signed part. The generator is left as it was.
     pub fn generate(&self, factory: &dyn SignatureFactory) -> Result<X509Certificate, X509Error> {
         let tbs = self.tbs(factory.algorithm().clone())?;
-        let der = tbs.encode_to_vec(&EncodingOptions::DER)?;
+        let der = tbs
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?;
 
         let mut calculator = factory.create_calculator()?;
         calculator.write_all(&der)?;
         let signature = calculator.result().collect()?;
 
-        let certificate = Certificate::new(tbs, Asn1BitString::from_bytes(&signature))?;
+        let certificate = Certificate::new(tbs, Asn1BitString::from_bytes(&signature))
+            .map_err(X509Error::Asn1)?;
         Ok(X509Certificate::new(certificate))
     }
 
@@ -333,14 +341,15 @@ impl X509V3CertificateGenerator {
             serial_number,
             signature,
             issuer,
-            Validity::new(not_before, not_after)?,
+            Validity::new(not_before, not_after).map_err(X509Error::Asn1)?,
             subject,
             subject_public_key_info,
         );
         if self.extensions.is_empty() {
             return Ok(tbs);
         }
-        Ok(tbs.with_extensions(Extensions::new(self.extensions.clone())?)?)
+        tbs.with_extensions(Extensions::new(self.extensions.clone()).map_err(X509Error::Asn1)?)
+            .map_err(X509Error::Asn1)
     }
 
     fn has_critical_subject_alt_name(&self) -> bool {

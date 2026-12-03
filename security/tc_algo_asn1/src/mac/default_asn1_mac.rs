@@ -11,7 +11,10 @@ pub(crate) struct DefaultAsn1Mac {
 }
 
 impl DefaultAsn1Mac {
-    pub(crate) fn new(algorithm: AlgorithmIdentifier, inner: Box<dyn tc_algo::mac::Mac>) -> Self {
+    pub(crate) fn new(
+        algorithm: AlgorithmIdentifier,
+        inner: Box<dyn tc_algo::mac::Mac>,
+    ) -> Self {
         Self { algorithm, inner }
     }
 }

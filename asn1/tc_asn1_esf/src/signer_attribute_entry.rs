@@ -10,11 +10,15 @@
 //!
 //! The module uses explicit tags.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Asn1SequenceOf, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Explicit,
+    Asn1Error, Asn1SequenceOf, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Explicit,
 };
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::attr::AttributeCertificate;
@@ -38,20 +42,6 @@ impl SignerAttributeEntry {
     pub fn claimed(attributes: Vec<Attribute>) -> Self {
         Self::ClaimedAttributes(Asn1SequenceOf::new(attributes))
     }
-
-    fn tag(&self) -> &'static [u8] {
-        match self {
-            Self::ClaimedAttributes(_) => &[0xa0],
-            Self::CertifiedAttributes(_) => &[0xa1],
-        }
-    }
-
-    fn inner(&self) -> &dyn Encode {
-        match self {
-            Self::ClaimedAttributes(inner) => inner,
-            Self::CertifiedAttributes(inner) => inner,
-        }
-    }
 }
 
 impl From<AttributeCertificate> for SignerAttributeEntry {
@@ -64,23 +54,15 @@ impl From<AttributeCertificate> for SignerAttributeEntry {
 impl DecodeInner for SignerAttributeEntry {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let tag = element.tag();
-        if tag != [0xa0] && tag != [0xa1] {
-            return Err(Asn1Error::UnexpectedTag);
+    ) -> io::Result<Self> {
+        match reader.tag() {
+            [0xa0] => Ok(Self::ClaimedAttributes(reader.decode_explicit(context)?)),
+            [0xa1] => Ok(Self::CertifiedAttributes(reader.decode_explicit(context)?)),
+            _ => Err(Asn1Error::UnexpectedTag.into()),
         }
-        let mut inner = element.children(context)?;
-        let value = if tag == [0xa0] {
-            Self::ClaimedAttributes(inner.get()?)
-        } else {
-            Self::CertifiedAttributes(inner.get()?)
-        };
-        inner.end()?;
-        Ok((element.total_len(), value))
     }
 }
 
@@ -89,13 +71,23 @@ impl Decode for SignerAttributeEntry {}
 impl EncodeContent for SignerAttributeEntry {
     /// The contents under the alternative's identifier: the inner element.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
-        self.inner().encoded_len(rules)
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
+        match self {
+            Self::ClaimedAttributes(inner) => inner.encoded_len(rules),
+            Self::CertifiedAttributes(inner) => inner.encoded_len(rules),
+        }
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.inner().encode(rules, out)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        match self {
+            Self::ClaimedAttributes(inner) => inner.encode_to_writer(rules, out),
+            Self::CertifiedAttributes(inner) => inner.encode_to_writer(rules, out),
+        }
     }
 }
 
@@ -103,12 +95,26 @@ impl EncodeTagged for SignerAttributeEntry {}
 
 impl Encode for SignerAttributeEntry {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
-        Explicit::new(self.tag(), self.inner()).encoded_len(rules)
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
+        match self {
+            Self::ClaimedAttributes(inner) => Explicit::new(&[0xa0], inner).encoded_len(rules),
+            Self::CertifiedAttributes(inner) => Explicit::new(&[0xa1], inner).encoded_len(rules),
+        }
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        Explicit::new(self.tag(), self.inner()).encode(rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        match self {
+            Self::ClaimedAttributes(inner) => {
+                Explicit::new(&[0xa0], inner).encode_to_writer(rules, out)
+            }
+            Self::CertifiedAttributes(inner) => {
+                Explicit::new(&[0xa1], inner).encode_to_writer(rules, out)
+            }
+        }
     }
 }

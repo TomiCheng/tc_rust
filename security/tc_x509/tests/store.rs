@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
 use tc_algo::Params;
+use tc_asn1_cms::content::{CertificateChoices, ContentInfo, ContentType};
+use tc_asn1_pkcs::SignedData;
 use tc_asn1::{
     Asn1Any, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode,
     EncodingOptions,
 };
-use tc_asn1_cms::content::{CertificateChoices, ContentInfo, ContentType};
-use tc_asn1_pkcs::SignedData;
 use tc_asn1_x500::{Attribute, DirectoryString, Name};
 use tc_asn1_x509::cert::Time;
 use tc_asn1_x509::crl::CrlReason;

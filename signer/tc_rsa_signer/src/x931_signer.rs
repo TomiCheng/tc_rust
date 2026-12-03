@@ -1,9 +1,9 @@
 use crate::X931SignerError;
 use crate::iso_trailers::{self, TRAILER_IMPLICIT};
-use alloc::string::ToString;
-use alloc::vec;
-use alloc::vec::Vec;
 use core::fmt::Display;
+use std::string::ToString;
+use std::vec;
+use std::vec::Vec;
 use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDirection};
 use tc_bigint::{ArrayEncoding, BigUint, PaddedBigUint};
 use tc_constant_time::fixed_time_eq;

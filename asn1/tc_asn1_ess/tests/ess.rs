@@ -1,14 +1,18 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1Object, Asn1OctetString, Asn1Utf8String, Decode,
-    DecodingOptions, Encode, EncodingOptions, tag,
-};
 use tc_asn1_cms::recipient::RecipientKeyIdentifier;
 use tc_asn1_ess::{
     ContentHints, EssAttribute, EssCertId, EssCertIdV2, SigningCertificate, SigningCertificateV2,
     SmimeAttribute, SmimeCapabilities, SmimeCapability, SmimeCapabilityId,
     SmimeEncryptionKeyPreference,
+};
+use tc_asn1::{
+    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1Object, Asn1OctetString, Asn1Utf8String, Decode,
+    DecodingOptions, Encode, EncodingOptions, tag,
 };
 use tc_asn1_x500::{Attribute, AttributeValue};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -124,8 +128,8 @@ fn bc_ess_cert_id_v2_omits_the_default_sha256_algorithm() {
     encoding.extend(written);
     let options = DecodingOptions::default();
     assert_eq!(
-        EssCertIdV2::decode_der(&encoding, &options),
-        Err(Asn1Error::NotDer)
+        failure(EssCertIdV2::decode_der(&encoding, &options)),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
     assert_eq!(EssCertIdV2::decode(&encoding, &options).unwrap().1, id);
 }
@@ -141,7 +145,9 @@ fn a_sha512_ess_cert_id_v2_writes_its_algorithm() {
 fn signing_certificates_round_trip_with_and_without_policies() {
     let v1 = SigningCertificate::new(vec![EssCertId::new(Asn1OctetString::new(&[1; 20]))]);
     round_trip(&v1);
-    let policy = tc_asn1_x509::ext::PolicyInformation::new("2.5.29.32.0".parse::<tc_asn1::Asn1Oid>().unwrap());
+    let policy = tc_asn1_x509::ext::PolicyInformation::new(
+        "2.5.29.32.0".parse::<tc_asn1::Asn1Oid>().unwrap(),
+    );
     let v2 = SigningCertificateV2::new(vec![EssCertIdV2::new(Asn1OctetString::new(&[2; 32]))])
         .with_policies(vec![policy]);
     round_trip(&v2);

@@ -18,8 +18,7 @@ pub(crate) fn from_io(error: io::Error) -> X509Error {
             .get_ref()
             .is_some_and(|inner| inner.downcast_ref::<Asn1Error>().is_some())
     {
-        let inner = error.into_inner().expect("checked above");
-        return X509Error::Asn1(*inner.downcast::<Asn1Error>().expect("checked above"));
+        return X509Error::Asn1(error);
     }
     X509Error::Io(error)
 }

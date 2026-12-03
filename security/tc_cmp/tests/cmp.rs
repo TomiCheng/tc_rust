@@ -1,6 +1,6 @@
 use tc_algo::{AlgoBuilder, DefaultAlgoBuilder};
-use tc_asn1::{Asn1BitString, Asn1OctetString};
 use tc_asn1_cmp::{CmpCertificate, PkiBody, PkiHeader, PkiMessage, RevReqContent};
+use tc_asn1::{Asn1BitString, Asn1OctetString};
 use tc_asn1_x509::{alg::AlgorithmIdentifier, name::GeneralName};
 use tc_cmp::{
     CertificateConfirmationContent, CertificateConfirmationContentBuilder, CertificateRequestType,
@@ -11,7 +11,9 @@ use tc_crmf::{
     CertificateReqMessages, CertificateReqMessagesBuilder, CertificateRequestMessageBuilder,
     PkMacBuilder,
 };
-use tc_x509::{DefaultX509OperatorBuilder, X509OperatorBuilder, cert::X509V3CertificateGenerator};
+use tc_x509::{
+    DefaultX509OperatorBuilder, X509OperatorBuilder, cert::X509V3CertificateGenerator,
+};
 
 fn name(name: &str) -> GeneralName {
     GeneralName::DirectoryName(name.parse().unwrap())
@@ -174,10 +176,8 @@ fn certificate_confirmation_checks_the_hash_and_preserves_the_request_identifier
     certificate.set_serial_number(1.into()).unwrap();
     let issued = certificate.generate(&*factory).unwrap();
     let mut rsa = x509.key_pair_generator().get_by_name("RSA").unwrap();
-    rsa.init(&tc_x509::operator::params::generate::RsaKeyGenParams::new(
-        1024,
-    ))
-    .unwrap();
+    rsa.init(&tc_x509::operator::params::generate::RsaKeyGenParams::new(1024))
+        .unwrap();
     let (_, rsa_private) = rsa.generate().unwrap().into_parts();
     let rsa_factory = x509
         .signature_factory("SHA-256withRSA", rsa_private.into())

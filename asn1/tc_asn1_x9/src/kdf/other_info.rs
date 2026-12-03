@@ -11,9 +11,13 @@
 //! `suppPubInfo`; that rule belongs to the derivation, so any octets are
 //! carried here.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Explicit, Tagged, tag,
 };
 
 use crate::kdf::KeySpecificInfo;
@@ -28,7 +32,7 @@ use crate::kdf::KeySpecificInfo;
 /// let info = OtherInfo::new(key_info, Asn1OctetString::new(&192u32.to_be_bytes()));
 /// let der = info.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(OtherInfo::decode_der(&der, &DecodingOptions::default())?.1, info);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct OtherInfo {
@@ -76,25 +80,25 @@ impl OtherInfo {
 
 impl DecodeInner for OtherInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let key_info = fields.get()?;
-        let party_a_info = fields.get_explicit_opt::<Asn1OctetString>([0xa0])?;
-        let supp_pub_info = fields.get_explicit::<Asn1OctetString>([0xa2])?;
-        fields.end()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let key_info = fields.field(context)?;
+        let party_a_info = fields.field_explicit_opt::<Asn1OctetString>([0xa0], context)?;
+        let supp_pub_info = fields.field_explicit::<Asn1OctetString>([0xa2], context)?;
+        fields.finish()?;
         let mut value = Self::new(key_info, supp_pub_info);
         value.party_a_info = party_a_info;
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for OtherInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.key_info.encoded_len(rules)
             + self
                 .party_a_info
@@ -104,13 +108,17 @@ impl EncodeContent for OtherInfo {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.key_info.encode(rules, out)?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.key_info.encode_to_writer(rules, out)?;
         if let Some(v) = &self.party_a_info {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
-        at += Explicit::new(&[0xa2], &self.supp_pub_info).encode(rules, &mut out[at..])?;
-        Ok(at)
+        Explicit::new(&[0xa2], &self.supp_pub_info).encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -124,27 +132,34 @@ impl EncodeTagged for OtherInfo {}
 
 impl Encode for OtherInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
+    use crate::test_util::{Failure, failure};
+    use std::vec;
 
-    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
+    use tc_asn1::{
+        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
+    };
 
     use super::OtherInfo;
     use crate::kdf::KeySpecificInfo;
 
     fn key_info(arc: u8) -> KeySpecificInfo {
-        let oid = alloc::format!("1.2.840.113549.1.9.16.3.{arc}");
+        let oid = std::format!("1.2.840.113549.1.9.16.3.{arc}");
         KeySpecificInfo::new(oid.parse().unwrap(), 1)
     }
 
@@ -209,24 +224,24 @@ mod tests {
         let supp = [0xa2, 0x06, 0x04, 0x04, 0, 0, 0, 0xc0];
         let party = [0xa0, 0x03, 0x04, 0x01, 0xaa];
         for (tail, error) in [
-            (&[][..], Asn1Error::Truncated),
-            (&party[..], Asn1Error::Truncated),
+            (&[][..], Failure::Kind(std::io::ErrorKind::UnexpectedEof)),
+            (&party[..], Failure::Kind(std::io::ErrorKind::UnexpectedEof)),
             // suppPubInfo under [1] instead of [2].
             (
                 &[0xa1, 0x06, 0x04, 0x04, 0, 0, 0, 0xc0][..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
             // An INTEGER inside [2], rather than an OCTET STRING.
             (
                 &[0xa2, 0x06, 0x02, 0x04, 0, 0, 0, 0xc0][..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
         ] {
             let mut wire = vec![0x30, (key.len() + tail.len()) as u8];
             wire.extend_from_slice(&key);
             wire.extend_from_slice(tail);
             assert_eq!(
-                OtherInfo::decode_der(&wire, &DecodingOptions::default()),
+                failure(OtherInfo::decode_der(&wire, &DecodingOptions::default())),
                 Err(error),
                 "tail {tail:02x?}"
             );
@@ -236,8 +251,11 @@ mod tests {
         reordered.extend_from_slice(&supp);
         reordered.extend_from_slice(&party);
         assert_eq!(
-            OtherInfo::decode_der(&reordered, &DecodingOptions::default()),
-            Err(Asn1Error::TrailingData)
+            failure(OtherInfo::decode_der(
+                &reordered,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::InvalidData))
         );
     }
 }

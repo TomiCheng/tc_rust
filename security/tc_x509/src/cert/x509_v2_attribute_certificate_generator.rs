@@ -21,7 +21,7 @@ use crate::cert::{X509AttributeCertificate, X509Certificate};
 use crate::operator::signer::SignatureFactory;
 
 fn directory_names(name: Name) -> Result<GeneralNames, X509Error> {
-    Ok(GeneralNames::new(vec![GeneralName::DirectoryName(name)])?)
+    GeneralNames::new(vec![GeneralName::DirectoryName(name)]).map_err(X509Error::Asn1)
 }
 
 /// BC's `X509V2AttributeCertificateGenerator`: the fields of an attribute certificate (RFC 5755)
@@ -66,20 +66,21 @@ impl X509V2AttributeCertificateGenerator {
             directory_names(certificate.issuer().clone())?,
             certificate.serial_number().clone(),
         );
-        self.holder = Some(Holder::new(Some(issuer_serial), None, None)?);
+        self.holder = Some(Holder::new(Some(issuer_serial), None, None).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
     /// The holder by its name, the `entityName` form.
     pub fn set_holder_by_name(&mut self, name: Name) -> Result<(), X509Error> {
-        self.holder = Some(Holder::new(None, Some(directory_names(name)?), None)?);
+        self.holder =
+            Some(Holder::new(None, Some(directory_names(name)?), None).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
     /// `set_holder_by_name` from a string such as `"CN=Alice,O=Acme"`; `Asn1` when it does not
     /// parse.
     pub fn set_holder_by_str(&mut self, name: &str) -> Result<(), X509Error> {
-        self.set_holder_by_name(name.parse()?)
+        self.set_holder_by_name(name.parse().map_err(X509Error::Asn1)?)
     }
 
     pub fn clear_holder(&mut self) {
@@ -93,7 +94,8 @@ impl X509V2AttributeCertificateGenerator {
     /// The issuer by its name, in the `v2Form` with only an `issuerName` that RFC 5755 section
     /// 4.2.3 requires.
     pub fn set_issuer_by_name(&mut self, name: Name) -> Result<(), X509Error> {
-        let form = V2Form::new(Some(directory_names(name)?), None, None)?;
+        let form =
+            V2Form::new(Some(directory_names(name)?), None, None).map_err(X509Error::Asn1)?;
         self.issuer = Some(form.into());
         Ok(())
     }
@@ -101,7 +103,7 @@ impl X509V2AttributeCertificateGenerator {
     /// `set_issuer_by_name` from a string such as `"CN=My AA,O=Acme"`; `Asn1` when it does not
     /// parse.
     pub fn set_issuer_by_str(&mut self, name: &str) -> Result<(), X509Error> {
-        self.set_issuer_by_name(name.parse()?)
+        self.set_issuer_by_name(name.parse().map_err(X509Error::Asn1)?)
     }
 
     pub fn clear_issuer(&mut self) {
@@ -133,8 +135,8 @@ impl X509V2AttributeCertificateGenerator {
         let end = now
             .checked_add_signed(TimeDelta::days(i64::from(days)))
             .ok_or(Asn1Error::MalformedValue)?;
-        self.not_before = Some(Asn1GeneralizedTime::try_from(now)?);
-        self.not_after = Some(Asn1GeneralizedTime::try_from(end)?);
+        self.not_before = Some(Asn1GeneralizedTime::try_from(now).map_err(X509Error::Asn1)?);
+        self.not_after = Some(Asn1GeneralizedTime::try_from(end).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -146,9 +148,10 @@ impl X509V2AttributeCertificateGenerator {
         not_after: DateTime<Utc>,
     ) -> Result<(), X509Error> {
         let validity = AttCertValidityPeriod::new(
-            Asn1GeneralizedTime::try_from(not_before)?,
-            Asn1GeneralizedTime::try_from(not_after)?,
-        )?;
+            Asn1GeneralizedTime::try_from(not_before).map_err(X509Error::Asn1)?,
+            Asn1GeneralizedTime::try_from(not_after).map_err(X509Error::Asn1)?,
+        )
+        .map_err(X509Error::Asn1)?;
         self.set_validity(validity);
         Ok(())
     }
@@ -170,7 +173,7 @@ impl X509V2AttributeCertificateGenerator {
         &mut self,
         not_before: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        self.not_before = Some(Asn1GeneralizedTime::try_from(not_before)?);
+        self.not_before = Some(Asn1GeneralizedTime::try_from(not_before).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -186,7 +189,7 @@ impl X509V2AttributeCertificateGenerator {
 
     /// The end of the validity, to the second; `Asn1` when it falls past 9999.
     pub fn set_not_after_by_datetime(&mut self, not_after: DateTime<Utc>) -> Result<(), X509Error> {
-        self.not_after = Some(Asn1GeneralizedTime::try_from(not_after)?);
+        self.not_after = Some(Asn1GeneralizedTime::try_from(not_after).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -267,13 +270,16 @@ impl X509V2AttributeCertificateGenerator {
         factory: &dyn SignatureFactory,
     ) -> Result<X509AttributeCertificate, X509Error> {
         let acinfo = self.acinfo(factory.algorithm().clone())?;
-        let der = acinfo.encode_to_vec(&EncodingOptions::DER)?;
+        let der = acinfo
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?;
 
         let mut calculator = factory.create_calculator()?;
         calculator.write_all(&der)?;
         let signature = calculator.result().collect()?;
 
-        let certificate = AttributeCertificate::new(acinfo, Asn1BitString::from_bytes(&signature))?;
+        let certificate = AttributeCertificate::new(acinfo, Asn1BitString::from_bytes(&signature))
+            .map_err(X509Error::Asn1)?;
         Ok(X509AttributeCertificate::new(certificate))
     }
 
@@ -306,14 +312,17 @@ impl X509V2AttributeCertificateGenerator {
             issuer,
             signature,
             serial_number,
-            AttCertValidityPeriod::new(not_before, not_after)?,
+            AttCertValidityPeriod::new(not_before, not_after).map_err(X509Error::Asn1)?,
             self.attributes.clone(),
-        )?;
+        )
+        .map_err(X509Error::Asn1)?;
         if let Some(issuer_unique_id) = &self.issuer_unique_id {
             acinfo = acinfo.with_issuer_unique_id(issuer_unique_id.clone());
         }
         if !self.extensions.is_empty() {
-            acinfo = acinfo.with_extensions(Extensions::new(self.extensions.clone())?);
+            acinfo = acinfo.with_extensions(
+                Extensions::new(self.extensions.clone()).map_err(X509Error::Asn1)?,
+            );
         }
         Ok(acinfo)
     }

@@ -4,7 +4,11 @@
 //! PKIFreeText ::= SEQUENCE SIZE (1..MAX) OF UTF8String
 //! ```
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
     Asn1Error, Asn1SequenceOf, Asn1Utf8String, Decode, DecodeContent, DecodeInner, DecodingContext,
@@ -20,7 +24,7 @@ use tc_asn1::{
 /// let text = PkiFreeText::new(vec![Asn1Utf8String::new("bad request")])?;
 /// let der = text.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(PkiFreeText::decode_der(&der, &DecodingOptions::default())?.1, text);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct PkiFreeText {
@@ -47,12 +51,16 @@ impl PkiFreeText {
 }
 
 impl DecodeContent for PkiFreeText {
+    const CONSTRUCTED: bool = true;
     /// An empty sequence is `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let strings = Asn1SequenceOf::decode_content(value, context)?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let strings = Asn1SequenceOf::decode_content_from_reader(reader, context)?;
         if strings.elements().is_empty() {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self { strings })
     }
@@ -60,27 +68,27 @@ impl DecodeContent for PkiFreeText {
 
 impl DecodeInner for PkiFreeText {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let (len, strings) = Asn1SequenceOf::<Asn1Utf8String>::decode_inner(buff, context)?;
-        if strings.elements().is_empty() {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok((len, Self { strings }))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for PkiFreeText {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.strings.content_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.strings.encode_content(rules, out)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.strings.encode_content_to_writer(rules, out)
     }
 }
 
@@ -94,12 +102,16 @@ impl EncodeTagged for PkiFreeText {}
 
 impl Encode for PkiFreeText {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

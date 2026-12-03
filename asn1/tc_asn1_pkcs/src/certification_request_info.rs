@@ -12,11 +12,16 @@
 //! RFC 2986 requires `attributes`, possibly empty; Bouncy Castle also reads it
 //! absent, and so does this type.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Asn1SetOf, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
+    Asn1Integer, Asn1SetOf, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
 };
 use tc_asn1_x500::{Attribute, Name};
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
@@ -82,14 +87,19 @@ impl CertificationRequestInfo {
 }
 
 impl DecodeContent for CertificationRequestInfo {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version: Asn1Integer = fields.get()?;
-        let subject = fields.get()?;
-        let subject_pk_info = fields.get()?;
-        let attributes = fields.get_implicit_opt([0xa0])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version: Asn1Integer = fields.field(context)?;
+        let subject = fields.field(context)?;
+        let subject_pk_info = fields.field(context)?;
+        let attributes = fields.field_implicit_opt([0xa0], context)?;
+        fields.finish()?;
         let mut value = Self {
             version: None,
             subject,
@@ -105,19 +115,17 @@ impl DecodeContent for CertificationRequestInfo {
 
 impl DecodeInner for CertificationRequestInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for CertificationRequestInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version().encoded_len(rules)
             + self.subject.encoded_len(rules)
             + self.subject_pk_info.encoded_len(rules)
@@ -128,14 +136,18 @@ impl EncodeContent for CertificationRequestInfo {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.version().encode(rules, out)?;
-        at += self.subject.encode(rules, &mut out[at..])?;
-        at += self.subject_pk_info.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.version().encode_to_writer(rules, out)?;
+        self.subject.encode_to_writer(rules, out)?;
+        self.subject_pk_info.encode_to_writer(rules, out)?;
         if let Some(v) = &self.attributes {
-            at += Implicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -149,12 +161,16 @@ impl EncodeTagged for CertificationRequestInfo {}
 
 impl Encode for CertificationRequestInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

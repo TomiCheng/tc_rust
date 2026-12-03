@@ -1,8 +1,8 @@
 use tc_algo::Params;
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions, tag};
 use tc_asn1_cms::content::{AuthenticatedData, ContentInfo};
 use tc_asn1_cms::signed::CmsAttribute;
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions, tag};
 use tc_asn1_x500::{Attribute, AttributeValue};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
@@ -32,9 +32,9 @@ impl AuthenticatedDataProvider for DefaultCmsOperator {
             None => None,
         };
         let authenticated = match &auth_attributes {
-            Some(attributes) => {
-                Asn1SetOf::new(attributes.clone()).encode_to_vec(&EncodingOptions::DER)?
-            }
+            Some(attributes) => Asn1SetOf::new(attributes.clone())
+                .encode_to_vec(&EncodingOptions::DER)
+                .map_err(CmsError::Asn1)?,
             None => content.to_vec(),
         };
         let tag =
@@ -102,7 +102,9 @@ impl AuthenticatedDataProvider for DefaultCmsOperator {
                 if content_type != *data.content_type() {
                     return Err(CmsError::ContentTypeMismatch);
                 }
-                Asn1SetOf::new(attributes.to_vec()).encode_to_vec(&EncodingOptions::DER)?
+                Asn1SetOf::new(attributes.to_vec())
+                    .encode_to_vec(&EncodingOptions::DER)
+                    .map_err(CmsError::Asn1)?
             }
             None => content.clone(),
         };
@@ -133,18 +135,18 @@ fn standard_attributes(
     let content_type = CmsAttribute::CONTENT_TYPE.oid();
     if !has(&attributes, &content_type) {
         let value = Asn1Object::Oid(generator.content_type.clone());
-        attributes.push(Attribute::new(
-            content_type,
-            vec![AttributeValue::Other(value)],
-        )?);
+        attributes.push(
+            Attribute::new(content_type, vec![AttributeValue::Other(value)])
+                .map_err(CmsError::Asn1)?,
+        );
     }
     let message_digest = CmsAttribute::MESSAGE_DIGEST.oid();
     if !has(&attributes, &message_digest) {
         let value = Asn1Object::OctetString(Asn1OctetString::new(digest));
-        attributes.push(Attribute::new(
-            message_digest,
-            vec![AttributeValue::Other(value)],
-        )?);
+        attributes.push(
+            Attribute::new(message_digest, vec![AttributeValue::Other(value)])
+                .map_err(CmsError::Asn1)?,
+        );
     }
     Ok(attributes)
 }

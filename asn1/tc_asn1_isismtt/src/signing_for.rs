@@ -6,9 +6,12 @@
 //!     certRef     IssuerSerial }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions, tag,
+    Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, tag,
 };
 use tc_asn1_x509::attr::IssuerSerial;
 use tc_asn1_x509::name::GeneralName;
@@ -27,16 +30,15 @@ pub enum SigningFor {
 impl DecodeInner for SigningFor {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::SEQUENCE => Self::CertRef(element.decode_as(context)?),
-            _ => Self::ThirdPerson(element.decode_as(context)?),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::SEQUENCE => Self::CertRef(DecodeInner::decode_inner_from_reader(reader, context)?),
+            _ => Self::ThirdPerson(DecodeInner::decode_inner_from_reader(reader, context)?),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -45,7 +47,7 @@ impl Decode for SigningFor {}
 impl EncodeContent for SigningFor {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::CertRef(inner) => inner.content_len(rules),
             Self::ThirdPerson(inner) => inner.content_len(rules),
@@ -53,10 +55,14 @@ impl EncodeContent for SigningFor {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::CertRef(inner) => inner.encode_content(rules, out),
-            Self::ThirdPerson(inner) => inner.encode_content(rules, out),
+            Self::CertRef(inner) => inner.encode_content_to_writer(rules, out),
+            Self::ThirdPerson(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -65,7 +71,7 @@ impl EncodeTagged for SigningFor {}
 
 impl Encode for SigningFor {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::CertRef(inner) => inner.encoded_len(rules),
             Self::ThirdPerson(inner) => inner.encoded_len(rules),
@@ -73,10 +79,14 @@ impl Encode for SigningFor {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::CertRef(inner) => inner.encode(rules, out),
-            Self::ThirdPerson(inner) => inner.encode(rules, out),
+            Self::CertRef(inner) => inner.encode_to_writer(rules, out),
+            Self::ThirdPerson(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }

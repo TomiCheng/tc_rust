@@ -1,18 +1,30 @@
-use tc_asn1::{Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
+use tc_asn1::{Decode, DecodingOptions, Encode, EncodingOptions};
 
 use crate::CrmfError;
 
 pub(crate) fn decode<T: Decode + Encode>(bytes: &[u8]) -> Result<T, CrmfError> {
-    let (used, value) = T::decode_der(bytes, &DecodingOptions::default())?;
+    let (used, value) =
+        T::decode_der(bytes, &DecodingOptions::default()).map_err(CrmfError::Asn1)?;
     if used != bytes.len() {
-        return Err(Asn1Error::TrailingData.into());
+        return Err(CrmfError::Asn1(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "trailing bytes after ASN.1 value",
+        )));
     }
-    if value.encode_to_vec(&EncodingOptions::DER)? != bytes {
+    if value
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(CrmfError::Asn1)?
+        != bytes
+    {
         return Err(CrmfError::Invalid("noncanonical CRMF DER"));
     }
     Ok(value)
 }
 
 pub(crate) fn convert<T: Decode + Encode>(value: &(impl Encode + ?Sized)) -> Result<T, CrmfError> {
-    decode(&value.encode_to_vec(&EncodingOptions::DER)?)
+    decode(
+        &value
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CrmfError::Asn1)?,
+    )
 }

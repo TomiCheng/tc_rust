@@ -10,11 +10,15 @@
 //! PBKDF2 with [`Pbkdf2Params`](crate::Pbkdf2Params), the encryption scheme a
 //! block cipher in CBC mode with its IV as parameters.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions, Tagged, tag,
+    Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions,
+    Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -33,7 +37,7 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 ///     ),
 /// );
 /// assert_eq!(params.key_derivation_func().algorithm(), &Pkcs5Algorithm::PBKDF2.oid());
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Pbes2Params {
@@ -81,34 +85,34 @@ impl fmt::Display for Pbes2Params {
 
 impl DecodeInner for Pbes2Params {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let key_derivation_func = fields.get()?;
-        let encryption_scheme = fields.get()?;
-        fields.end()?;
-        Ok((
-            element.total_len(),
-            Self::new(key_derivation_func, encryption_scheme),
-        ))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let key_derivation_func = fields.field(context)?;
+        let encryption_scheme = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(key_derivation_func, encryption_scheme))
     }
 }
 
 impl EncodeContent for Pbes2Params {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.key_derivation_func.encoded_len(rules) + self.encryption_scheme.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.key_derivation_func.encode(rules, &mut out[at..])?;
-        at += self.encryption_scheme.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.key_derivation_func.encode_to_writer(rules, out)?;
+        self.encryption_scheme.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -122,20 +126,25 @@ impl EncodeTagged for Pbes2Params {}
 
 impl Encode for Pbes2Params {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
-    use alloc::vec::Vec;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
+    use std::vec::Vec;
 
     use tc_asn1::{Asn1Error, Asn1Object, Decode, DecodingOptions, Encode, EncodingOptions};
 
@@ -189,12 +198,21 @@ mod tests {
     #[test]
     fn pbes2_parameters_need_both_identifiers_and_nothing_more() {
         for (wire, error) in [
-            (&[0x30, 0][..], Asn1Error::Truncated),
-            (&[0x30, 4, 0x30, 2, 6, 0][..], Asn1Error::MalformedValue),
-            (&[0x30, 2, 4, 0][..], Asn1Error::UnexpectedTag),
+            (
+                &[0x30, 0][..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
+            (
+                &[0x30, 4, 0x30, 2, 6, 0][..],
+                Failure::Asn1(Asn1Error::MalformedValue),
+            ),
+            (
+                &[0x30, 2, 4, 0][..],
+                Failure::Asn1(Asn1Error::UnexpectedTag),
+            ),
         ] {
             assert_eq!(
-                Pbes2Params::decode_der(wire, &DecodingOptions::default()),
+                failure(Pbes2Params::decode_der(wire, &DecodingOptions::default())),
                 Err(error)
             );
         }

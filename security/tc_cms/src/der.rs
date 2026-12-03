@@ -1,47 +1,39 @@
-use tc_asn1::{Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
+use tc_asn1::{Decode, DecodingOptions, Encode, EncodingOptions};
 
 use crate::CmsError;
 
 // bytes 裡剛好一個結構，後面沒有東西
 pub(crate) fn decode_all<T: Decode>(bytes: &[u8]) -> Result<T, CmsError> {
-    let (used, value) = T::decode(bytes, &DecodingOptions::default())?;
+    let (used, value) = T::decode(bytes, &DecodingOptions::default()).map_err(CmsError::Asn1)?;
     if used != bytes.len() {
-        return Err(Asn1Error::TrailingData.into());
+        return Err(CmsError::Asn1(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "trailing bytes after ASN.1 value",
+        )));
     }
     Ok(value)
 }
 
 // 以 DER 重新編碼後照 U 解讀，例如把結構轉成 Asn1Object 或 Asn1Any
 pub(crate) fn convert<T: Encode, U: Decode>(value: &T) -> Result<U, CmsError> {
-    decode_all(&value.encode_to_vec(&EncodingOptions::DER)?)
+    decode_all(
+        &value
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)?,
+    )
 }
 
-// DER 的長度八位元組，接在 out 後面
-
-// eContent 的 OCTET STRING，BER 分段的（constructed，0x24）也接受，各段依序串起來；tc_asn1 的
-// Asn1OctetString 只讀單一段
+// eContent 的 OCTET STRING，BER 分段的（constructed，0x24）也接受，各段依序串起來。
 pub(crate) fn octets(any: &tc_asn1::Asn1Any) -> Result<Vec<u8>, CmsError> {
-    let mut context = tc_asn1::DecodingContext::new(DecodingOptions::default());
-    let mut out = Vec::new();
-    collect(&any.as_ref(), &mut context, &mut out)?;
-    Ok(out)
-}
+    use std::io::Read;
+    use tc_asn1::Asn1Reader;
+    use tc_asn1::io::Asn1OctetReader;
 
-fn collect(
-    element: &tc_asn1::Asn1Ref<'_>,
-    context: &mut tc_asn1::DecodingContext,
-    out: &mut Vec<u8>,
-) -> Result<(), CmsError> {
-    match element.tag() {
-        [0x04] => out.extend_from_slice(element.value()),
-        [0x24] => {
-            let mut children = element.children(context)?;
-            while children.peek().is_some() {
-                let child: tc_asn1::Asn1Any = children.get()?;
-                collect(&child.as_ref(), children.context(), out)?;
-            }
-        }
-        _ => return Err(Asn1Error::UnexpectedTag.into()),
-    }
-    Ok(())
+    let mut reader = Asn1Reader::new(any.raw(), DecodingOptions::default());
+    reader.read().map_err(CmsError::Asn1)?;
+    let mut octets = Asn1OctetReader::with_reader(&mut reader);
+    octets.init().map_err(CmsError::Asn1)?;
+    let mut out = Vec::new();
+    octets.read_to_end(&mut out).map_err(CmsError::Asn1)?;
+    Ok(out)
 }

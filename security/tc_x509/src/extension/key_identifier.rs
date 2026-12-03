@@ -38,11 +38,14 @@ pub fn key_identifier_of(public_key: &SubjectPublicKeyInfo) -> [u8; 20] {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn subject_key_identifier(public_key: &SubjectPublicKeyInfo) -> Result<Extension, X509Error> {
-    let value = SubjectKeyIdentifier::new(key_identifier_of(public_key))?;
+    let value =
+        SubjectKeyIdentifier::new(key_identifier_of(public_key)).map_err(X509Error::Asn1)?;
     Ok(Extension::new(
         ExtensionId::SUBJECT_KEY_IDENTIFIER,
         false,
-        &value.encode_to_vec(&EncodingOptions::DER)?,
+        &value
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?,
     ))
 }
 
@@ -70,20 +73,26 @@ pub fn subject_key_identifier(public_key: &SubjectPublicKeyInfo) -> Result<Exten
 pub fn authority_key_identifier(issuer: &X509Certificate) -> Result<Extension, X509Error> {
     let mut context = DecodingContext::new(DecodingOptions::default());
     let carried = match issuer.extensions() {
-        Some(extensions) => extensions.get_subject_key_identifier(&mut context)?,
+        Some(extensions) => extensions
+            .get_subject_key_identifier(&mut context)
+            .map_err(X509Error::Asn1)?,
         None => None,
     };
     let value = match carried {
         Some(identifier) => {
-            AuthorityKeyIdentifier::from_key_identifier(identifier.key_identifier())?
+            AuthorityKeyIdentifier::from_key_identifier(identifier.key_identifier())
+                .map_err(X509Error::Asn1)?
         }
         None => AuthorityKeyIdentifier::from_key_identifier(&key_identifier_of(
             issuer.subject_public_key_info(),
-        ))?,
+        ))
+        .map_err(X509Error::Asn1)?,
     };
     Ok(Extension::new(
         ExtensionId::AUTHORITY_KEY_IDENTIFIER,
         false,
-        &value.encode_to_vec(&EncodingOptions::DER)?,
+        &value
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?,
     ))
 }

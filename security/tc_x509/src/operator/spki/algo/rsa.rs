@@ -1,10 +1,9 @@
 use tc_algo::Params;
 use tc_algo::params::{key::RsaKey, key::RsaKeyParams};
-use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode,
-    EncodingOptions, NamedOid,
-};
 use tc_asn1_pkcs::{Pkcs1Algorithm, RsaPublicKey};
+use tc_asn1::{
+    Asn1BitString, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions, NamedOid,
+};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_asym_cipher::AsymmetricKeyParams;
@@ -58,7 +57,8 @@ fn is_rsa(oid: &Asn1Oid) -> bool {
 
 fn spki(key: &RsaKey) -> Result<SubjectPublicKeyInfo, X509Error> {
     let der = RsaPublicKey::new(integer(key.modulus()), integer(key.exponent()))?
-        .encode_to_vec(&EncodingOptions::DER)?;
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(X509Error::Asn1)?;
     Ok(SubjectPublicKeyInfo::new(
         AlgorithmIdentifier::with_null(Pkcs1Algorithm::RSA_ENCRYPTION.oid()),
         Asn1BitString::from_bytes(&der),
@@ -73,11 +73,19 @@ fn public_key(spki: &SubjectPublicKeyInfo) -> Result<RsaKey, X509Error> {
         return Err(X509Error::InvalidPublicKey);
     }
     let bytes = bits.as_bytes();
-    let (used, key) = RsaPublicKey::decode(bytes, &DecodingOptions::default())?;
+    let (used, key) =
+        RsaPublicKey::decode(bytes, &DecodingOptions::default()).map_err(X509Error::Asn1)?;
     if used != bytes.len() {
-        return Err(Asn1Error::TrailingData.into());
+        return Err(X509Error::Asn1(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "trailing bytes after ASN.1 value",
+        )));
     }
-    let width = key.modulus().as_unsigned_bytes()?.len();
+    let width = key
+        .modulus()
+        .as_unsigned_bytes()
+        .map_err(X509Error::Asn1)?
+        .len();
     Ok(RsaKey::Core(RsaKeyOwned::new(
         false,
         padded(key.modulus(), width)?,
@@ -90,7 +98,7 @@ fn integer(value: &PaddedBigUint) -> Asn1Integer {
 }
 
 fn padded(value: &Asn1Integer, width: usize) -> Result<PaddedBigUint, X509Error> {
-    let bytes = value.as_unsigned_bytes()?;
+    let bytes = value.as_unsigned_bytes().map_err(X509Error::Asn1)?;
     let mut buffer = vec![0; width.max(bytes.len())];
     let start = buffer.len() - bytes.len();
     buffer[start..].copy_from_slice(bytes);

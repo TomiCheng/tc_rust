@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use tc_algo::Params;
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::{Decode, DecodingOptions};
 use tc_asn1_cms::content::{EncryptedContentInfo, EnvelopedData};
 use tc_asn1_pkcs::PrivateKeyInfo;
+use tc_asn1::{Decode, DecodingOptions};
 use tc_cms::enveloped::{
     CmsEnvelopedData, CmsEnvelopedDataGenerator, KekRecipientInfoGenerator,
     KeyTransRecipientInfoGenerator,
@@ -35,7 +35,8 @@ fn stream(
     generator: &CmsEnvelopedDataGenerator,
     content: &[u8],
 ) -> Vec<u8> {
-    let mut asn1 = tc_asn1::io::Asn1Writer::new(Vec::new(), tc_asn1::EncodingOptions::BER);
+    let mut bytes = Vec::new();
+    let mut asn1 = tc_asn1::Asn1Writer::new(&mut bytes as &mut dyn Write);
     let mut writer = oper
         .enveloped_data()
         .open(generator, &mut asn1, &AES256.parse().unwrap())
@@ -44,7 +45,7 @@ fn stream(
         writer.write_all(chunk).unwrap();
     }
     writer.finish().unwrap();
-    asn1.finish().unwrap()
+    bytes
 }
 
 #[test]

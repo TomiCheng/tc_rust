@@ -1,13 +1,17 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Boolean, Asn1Error, Asn1GeneralizedTime, Asn1Ia5String, Asn1OctetString,
-    Asn1PrintableString, Decode, DecodingOptions, Encode, EncodingOptions,
-};
 use tc_asn1_isismtt::{
     AdmissionSyntax, Admissions, CertHash, DeclarationOfMajority, FullAgeAtCountry, IsisMttId,
     MonetaryLimit, NamingAuthority, ProcurationSyntax, ProfessionInfo, RequestedCertificate,
     SigningFor,
+};
+use tc_asn1::{
+    Asn1Boolean, Asn1Error, Asn1GeneralizedTime, Asn1Ia5String, Asn1OctetString,
+    Asn1PrintableString, Decode, DecodingOptions, Encode, EncodingOptions,
 };
 use tc_asn1_x500::DirectoryString;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -70,8 +74,11 @@ fn requested_certificate_holds_a_certificate_or_its_encoding() {
 #[test]
 fn bc_certificate_with_mismatched_signature_algorithms_is_rejected() {
     assert_eq!(
-        RequestedCertificate::decode(BC_SSLEAY_CERTIFICATE, &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(RequestedCertificate::decode(
+            BC_SSLEAY_CERTIFICATE,
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 
@@ -87,11 +94,11 @@ fn bc_declaration_of_majority_omits_a_true_full_age() {
         [0xa1, 7, 1, 1, 0, 0x13, 2, b'A', b'U']
     );
     assert_eq!(
-        DeclarationOfMajority::decode_der(
+        failure(DeclarationOfMajority::decode_der(
             &[0xa1, 7, 1, 1, 0xff, 0x13, 2, b'A', b'U'],
             &DecodingOptions::default()
-        ),
-        Err(Asn1Error::NotDer)
+        )),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
 
     assert_eq!(

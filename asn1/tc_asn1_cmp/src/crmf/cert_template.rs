@@ -17,10 +17,14 @@
 //! The module uses implicit tags; `Name` is a CHOICE, so `issuer` and `subject`
 //! are explicit.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1Ref, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Implicit,
-    Tagged, tag,
+    Asn1BitString, Asn1Integer, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Explicit, Implicit, Tagged, tag,
 };
 use tc_asn1_x500::Name;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -194,20 +198,25 @@ impl CertTemplate {
 }
 
 impl DecodeContent for CertTemplate {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version = fields.get_implicit_opt([0x80])?;
-        let serial_number = fields.get_implicit_opt([0x81])?;
-        let signing_alg = fields.get_implicit_opt([0xa2])?;
-        let issuer = fields.get_explicit_opt::<Name>([0xa3])?;
-        let validity = fields.get_implicit_opt([0xa4])?;
-        let subject = fields.get_explicit_opt::<Name>([0xa5])?;
-        let public_key = fields.get_implicit_opt([0xa6])?;
-        let issuer_uid = fields.get_implicit_opt([0x87])?;
-        let subject_uid = fields.get_implicit_opt([0x88])?;
-        let extensions = fields.get_implicit_opt([0xa9])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version = fields.field_implicit_opt([0x80], context)?;
+        let serial_number = fields.field_implicit_opt([0x81], context)?;
+        let signing_alg = fields.field_implicit_opt([0xa2], context)?;
+        let issuer = fields.field_explicit_opt::<Name>([0xa3], context)?;
+        let validity = fields.field_implicit_opt([0xa4], context)?;
+        let subject = fields.field_explicit_opt::<Name>([0xa5], context)?;
+        let public_key = fields.field_implicit_opt([0xa6], context)?;
+        let issuer_uid = fields.field_implicit_opt([0x87], context)?;
+        let subject_uid = fields.field_implicit_opt([0x88], context)?;
+        let extensions = fields.field_implicit_opt([0xa9], context)?;
+        fields.finish()?;
         let value = Self {
             version,
             serial_number,
@@ -226,19 +235,17 @@ impl DecodeContent for CertTemplate {
 
 impl DecodeInner for CertTemplate {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for CertTemplate {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version
             .as_ref()
             .map_or(0, |v| Implicit::new(&[0x80], v).encoded_len(rules))
@@ -281,39 +288,42 @@ impl EncodeContent for CertTemplate {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.version {
-            at += Implicit::new(&[0x80], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x80], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.serial_number {
-            at += Implicit::new(&[0x81], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x81], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.signing_alg {
-            at += Implicit::new(&[0xa2], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa2], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.issuer {
-            at += Explicit::new(&[0xa3], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa3], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.validity {
-            at += Implicit::new(&[0xa4], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa4], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.subject {
-            at += Explicit::new(&[0xa5], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa5], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.public_key {
-            at += Implicit::new(&[0xa6], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa6], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.issuer_uid {
-            at += Implicit::new(&[0x87], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x87], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.subject_uid {
-            at += Implicit::new(&[0x88], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x88], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.extensions {
-            at += Implicit::new(&[0xa9], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa9], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -327,12 +337,16 @@ impl EncodeTagged for CertTemplate {}
 
 impl Encode for CertTemplate {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

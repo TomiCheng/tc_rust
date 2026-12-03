@@ -4,8 +4,6 @@
 //! Bouncy Castle's named curve table and point encoder work on curves, so
 //! they belong with the algorithms, not here.
 
-#![no_std]
-
 mod dstu4145_binary_field;
 mod dstu4145_curve;
 mod dstu4145_ec_binary;

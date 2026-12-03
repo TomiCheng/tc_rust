@@ -3,7 +3,7 @@ use std::{fmt, io};
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum CrmfError {
-    Asn1(tc_asn1::Asn1Error),
+    Asn1(std::io::Error),
     Algo(tc_algo::AlgoError),
     X509(tc_x509::X509Error),
     Io(io::Error),
@@ -46,7 +46,7 @@ impl std::error::Error for CrmfError {
 
 impl From<tc_asn1::Asn1Error> for CrmfError {
     fn from(error: tc_asn1::Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 

@@ -12,11 +12,15 @@
 //!
 //! The module uses implicit tags.
 
-use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Ref, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Implicit,
-};
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1_cms::content::EnvelopedData;
+use tc_asn1::{
+    Asn1BitString, Asn1Error, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Implicit,
+};
 
 use crate::crmf::{PkMacValue, SubsequentMessage};
 
@@ -42,22 +46,19 @@ pub enum PopoPrivKey {
 impl DecodeInner for PopoPrivKey {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            [0x80] => Self::ThisMessage(DecodeContent::decode_content(element.value(), context)?),
-            [0x81] => {
-                Self::SubsequentMessage(DecodeContent::decode_content(element.value(), context)?)
-            }
-            [0x82] => Self::DhMac(DecodeContent::decode_content(element.value(), context)?),
-            [0xa3] => Self::AgreeMac(DecodeContent::decode_content(element.value(), context)?),
-            [0xa4] => Self::EncryptedKey(DecodeContent::decode_content(element.value(), context)?),
-            _ => return Err(Asn1Error::UnexpectedTag),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            [0x80] => Self::ThisMessage(reader.decode_contents(context)?),
+            [0x81] => Self::SubsequentMessage(reader.decode_contents(context)?),
+            [0x82] => Self::DhMac(reader.decode_contents(context)?),
+            [0xa3] => Self::AgreeMac(reader.decode_contents(context)?),
+            [0xa4] => Self::EncryptedKey(reader.decode_contents(context)?),
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -66,7 +67,7 @@ impl Decode for PopoPrivKey {}
 impl EncodeContent for PopoPrivKey {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::ThisMessage(inner) => inner.content_len(rules),
             Self::SubsequentMessage(inner) => inner.content_len(rules),
@@ -77,13 +78,17 @@ impl EncodeContent for PopoPrivKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::ThisMessage(inner) => inner.encode_content(rules, out),
-            Self::SubsequentMessage(inner) => inner.encode_content(rules, out),
-            Self::DhMac(inner) => inner.encode_content(rules, out),
-            Self::AgreeMac(inner) => inner.encode_content(rules, out),
-            Self::EncryptedKey(inner) => inner.encode_content(rules, out),
+            Self::ThisMessage(inner) => inner.encode_content_to_writer(rules, out),
+            Self::SubsequentMessage(inner) => inner.encode_content_to_writer(rules, out),
+            Self::DhMac(inner) => inner.encode_content_to_writer(rules, out),
+            Self::AgreeMac(inner) => inner.encode_content_to_writer(rules, out),
+            Self::EncryptedKey(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -92,7 +97,7 @@ impl EncodeTagged for PopoPrivKey {}
 
 impl Encode for PopoPrivKey {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::ThisMessage(inner) => Implicit::new(&[0x80], inner).encoded_len(rules),
             Self::SubsequentMessage(inner) => Implicit::new(&[0x81], inner).encoded_len(rules),
@@ -103,13 +108,19 @@ impl Encode for PopoPrivKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::ThisMessage(inner) => Implicit::new(&[0x80], inner).encode(rules, out),
-            Self::SubsequentMessage(inner) => Implicit::new(&[0x81], inner).encode(rules, out),
-            Self::DhMac(inner) => Implicit::new(&[0x82], inner).encode(rules, out),
-            Self::AgreeMac(inner) => Implicit::new(&[0xa3], inner).encode(rules, out),
-            Self::EncryptedKey(inner) => Implicit::new(&[0xa4], inner).encode(rules, out),
+            Self::ThisMessage(inner) => Implicit::new(&[0x80], inner).encode_to_writer(rules, out),
+            Self::SubsequentMessage(inner) => {
+                Implicit::new(&[0x81], inner).encode_to_writer(rules, out)
+            }
+            Self::DhMac(inner) => Implicit::new(&[0x82], inner).encode_to_writer(rules, out),
+            Self::AgreeMac(inner) => Implicit::new(&[0xa3], inner).encode_to_writer(rules, out),
+            Self::EncryptedKey(inner) => Implicit::new(&[0xa4], inner).encode_to_writer(rules, out),
         }
     }
 }

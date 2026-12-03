@@ -1,6 +1,6 @@
 use tc_algo::digest::DigestProvider;
-use tc_asn1::{Asn1Integer, Asn1Object, Encode, EncodingOptions};
 use tc_asn1_cmp::{CertStatus, CmpCertificate, PkiStatusInfo};
+use tc_asn1::{Asn1Integer, Asn1Object, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_constant_time::fixed_time_eq;
 
@@ -58,6 +58,8 @@ pub(crate) fn certificate_hash(
     if !matches!(algorithm.parameters(), None | Some(Asn1Object::Null(_))) {
         return Err(CmpError::Invalid("unsupported certConf digest parameters"));
     }
-    let encoded = certificate.encode_to_vec(&EncodingOptions::DER)?;
+    let encoded = certificate
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(CmpError::Asn1)?;
     Ok(digests.calculate_by_oid(algorithm.algorithm(), &encoded)?)
 }

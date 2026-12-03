@@ -10,7 +10,7 @@ use tc_asn1::Asn1Error;
 #[non_exhaustive]
 pub enum X509Error {
     Algo(AlgoError),
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     // Writing into a calculator failed; the error of its algorithm is inside
     Io(io::Error),
     // No row knows the key
@@ -97,7 +97,7 @@ impl From<AlgoError> for X509Error {
 
 impl From<Asn1Error> for X509Error {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 

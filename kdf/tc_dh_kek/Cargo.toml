@@ -1,5 +1,6 @@
 [package]
 name = "tc_dh_kek"
+publish = false
 description = "The RFC 2631 Diffie-Hellman KEK derivation, after Bouncy Castle's DHKekGenerator."
 version = "0.1.0"
 edition.workspace = true
@@ -8,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_asn1 = "0.2.0"
+tc_asn1 = { version = "0.3.0" }
 tc_asn1_x9 = { version = "0.1.0", path = "../../asn1/tc_asn1_x9" }
 tc_digest = "0.1.0"
 tc_kdf = "0.1.0"

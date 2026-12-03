@@ -1,10 +1,6 @@
 //! ICAO machine readable travel document (Doc 9303) structures, after Bouncy
 //! Castle's `Asn1.Icao`: the document security object and the CSCA master list.
 
-#![no_std]
-
-extern crate alloc;
-
 mod csca_master_list;
 mod data_group_hash;
 mod icao_id;

@@ -1,10 +1,9 @@
 use std::io::Read;
 use std::vec;
 
-use tc_asn1::io::{Asn1Read, Asn1Reader};
-use tc_asn1::{Asn1Error, Decode, DecodingOptions};
 use tc_asn1_cms::content::{CertificateChoices, ContentInfo, ContentType, RevocationInfoChoice};
 use tc_asn1_pkcs::SignedData;
+use tc_asn1::{Asn1Error, Decode, DecodingOptions};
 
 use super::der_parser::from_io;
 use super::{Parser, ParserEntry};
@@ -18,12 +17,13 @@ pub(super) type Extract<T> = fn(&SignedData) -> Result<Vec<T>, X509Error>;
 // The values of its type a ContentInfo of SignedData carries
 pub(super) fn values_of<T>(info: &ContentInfo, extract: Extract<T>) -> Result<Vec<T>, X509Error> {
     if ContentType::SIGNED_DATA != *info.content_type() {
-        return Err(X509Error::Asn1(Asn1Error::UnexpectedTag));
+        return Err(X509Error::Asn1(Asn1Error::UnexpectedTag.into()));
     }
     let content = info
         .content()
-        .ok_or(X509Error::Asn1(Asn1Error::MalformedValue))?;
-    let (_, signed_data) = SignedData::decode(content.raw(), &DecodingOptions::default())?;
+        .ok_or(X509Error::Asn1(Asn1Error::MalformedValue.into()))?;
+    let (_, signed_data) =
+        SignedData::decode(content.raw(), &DecodingOptions::default()).map_err(X509Error::Asn1)?;
     extract(&signed_data)
 }
 
@@ -41,8 +41,9 @@ impl<T> Parser<T> for Pkcs7Parser<T> {
             if let Some(value) = self.pending.next() {
                 return Ok(Some(value));
             }
-            let mut reader = Asn1Reader::new(&mut *input, DecodingOptions::default());
-            let Some(info) = reader.read_value::<ContentInfo>().map_err(from_io)? else {
+            let Some(info) =
+                crate::der::read_optional::<ContentInfo>(&mut *input).map_err(from_io)?
+            else {
                 return Ok(None);
             };
             self.pending = values_of(&info, self.extract)?.into_iter();

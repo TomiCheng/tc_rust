@@ -1,12 +1,16 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions,
-};
 use tc_asn1_gost::{
     CryptoProId, EcGost3410ParamSetParameters, Gost3410ParamSetParameters,
     Gost3410PublicKeyAlgParameters, Gost28147Parameters, GostR3410x2001PublicKeyParameters,
     GostR3410x2012PublicKeyParameters, RosstandartId,
+};
+use tc_asn1::{
+    Asn1Error, Asn1OctetString, Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions,
 };
 
 fn round_trip<T: Decode + Encode + PartialEq + Debug>(value: &T) -> Vec<u8> {
@@ -65,8 +69,10 @@ fn bc_2001_parameters_omit_a_written_default_and_reject_it_under_der() {
     let written = sequence(&[curve_a(), digest_94(), encryption_a()]);
     let options = DecodingOptions::default();
     assert_eq!(
-        GostR3410x2001PublicKeyParameters::decode_der(&written, &options),
-        Err(Asn1Error::NotDer)
+        failure(GostR3410x2001PublicKeyParameters::decode_der(
+            &written, &options
+        )),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
     let parameters = GostR3410x2001PublicKeyParameters::decode(&written, &options)
         .unwrap()

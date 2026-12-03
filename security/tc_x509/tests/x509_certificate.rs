@@ -1,4 +1,4 @@
-use tc_asn1::Asn1Error;
+use std::io::ErrorKind;
 use tc_asn1_x509::cert::{Time, Version};
 use tc_x509::cert::X509Certificate;
 
@@ -37,8 +37,8 @@ fn trailing_bytes_after_the_certificate_are_rejected() {
     let mut bytes = RFC_8410.to_vec();
     bytes.push(0);
     assert_eq!(
-        X509Certificate::decode(&bytes),
-        Err(Asn1Error::TrailingData)
+        X509Certificate::decode(&bytes).unwrap_err().kind(),
+        ErrorKind::InvalidData
     );
 }
 

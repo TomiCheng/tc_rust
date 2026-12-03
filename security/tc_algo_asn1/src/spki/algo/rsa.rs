@@ -1,10 +1,9 @@
 use tc_algo::Params;
 use tc_algo::params::{key::RsaKey, key::RsaKeyParams};
-use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode,
-    EncodingOptions, NamedOid,
-};
 use tc_asn1_pkcs::{Pkcs1Algorithm, RsaPublicKey};
+use tc_asn1::{
+    Asn1BitString, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions, NamedOid,
+};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_asym_cipher::AsymmetricKeyParams;
@@ -78,7 +77,10 @@ fn public_key(spki: &SubjectPublicKeyInfo) -> Result<RsaKey, AlgoAsn1Error> {
     let bytes = bits.as_bytes();
     let (used, key) = RsaPublicKey::decode(bytes, &DecodingOptions::default())?;
     if used != bytes.len() {
-        return Err(Asn1Error::TrailingData.into());
+        return Err(AlgoAsn1Error::Asn1(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "trailing bytes after ASN.1 value",
+        )));
     }
     let width = key.modulus().as_unsigned_bytes()?.len();
     Ok(RsaKey::Core(RsaKeyOwned::new(

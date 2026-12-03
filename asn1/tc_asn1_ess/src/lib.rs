@@ -7,10 +7,6 @@
 //! the identifier from [`EssAttribute`] or [`SmimeAttribute`] is the caller's
 //! job.
 
-#![no_std]
-
-extern crate alloc;
-
 mod content_hints;
 mod content_identifier;
 mod ess_attribute;

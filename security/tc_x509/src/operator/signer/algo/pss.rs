@@ -1,7 +1,7 @@
 use tc_algo::Algo;
 use tc_algo::signer::Signer;
-use tc_asn1::{Asn1Object, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_pkcs::{Pkcs1Algorithm, RsassaPssParams};
+use tc_asn1::{Asn1Object, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use super::oid;

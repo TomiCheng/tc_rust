@@ -1,7 +1,7 @@
-use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_cmp::{PkiFailureInfo, PkiStatus};
 use tc_asn1_cms::content::SignedData;
 use tc_asn1_tsp::{TimeStampReq, TimeStampResp, TstInfo};
+use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 
 const SHA1_REQUEST: &[u8] = include_bytes!("data/sha1_request.der");
 const RIPEMD160_REQUEST: &[u8] = include_bytes!("data/ripemd160_request.der");
@@ -69,7 +69,10 @@ fn bc_tst_info_keeps_the_fractional_seconds_of_its_gen_time() {
     let gen_time = info.gen_time();
     assert_eq!(gen_time.millisecond(), 933);
     assert_eq!(gen_time.to_string(), "2005-03-10T10:58:43.933Z");
-    assert_eq!(info.encode_to_vec(&EncodingOptions::DER).unwrap(), content.as_bytes());
+    assert_eq!(
+        info.encode_to_vec(&EncodingOptions::DER).unwrap(),
+        content.as_bytes()
+    );
 }
 
 #[test]

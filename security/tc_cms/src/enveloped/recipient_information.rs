@@ -1,6 +1,6 @@
-use tc_asn1::{DecodingContext, DecodingOptions};
 use tc_asn1_cms::recipient::{KeyAgreeRecipientIdentifier, RecipientIdentifier, RecipientInfo};
 use tc_asn1_cms::signed::IssuerAndSerialNumber;
+use tc_asn1::{DecodingContext, DecodingOptions};
 use tc_x509::cert::X509Certificate;
 
 // BC 的 RecipientInformation：一個收件人，四種都解得開

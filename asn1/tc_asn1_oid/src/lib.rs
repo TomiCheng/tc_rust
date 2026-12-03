@@ -3,8 +3,6 @@
 //! curve factories, and the few structures in these folders live with their
 //! users, such as the Netscape extensions in tc_asn1_x509.
 
-#![no_std]
-
 mod anssi_id;
 mod bsi_id;
 mod cryptlib_id;

@@ -11,9 +11,13 @@
 //! The module uses implicit tags; `POPOPrivKey` is a CHOICE, so `[2]` and `[3]`
 //! are explicit.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, Explicit, Implicit,
+    Asn1Error, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Explicit, Implicit,
 };
 
 use crate::crmf::{PopoPrivKey, PopoSigningKey};
@@ -39,30 +43,26 @@ impl DecodeInner for ProofOfPossession {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// A NULL alternative with contents is `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            [0x80] if element.value().is_empty() => Self::RaVerified,
-            [0x80] => return Err(Asn1Error::MalformedValue),
-            [0xa1] => Self::Signature(DecodeContent::decode_content(element.value(), context)?),
-            [0xa2] => {
-                let mut inner = element.children(context)?;
-                let value = Self::KeyEncipherment(inner.get()?);
-                inner.end()?;
-                value
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            [0x80] => {
+                if reader.length() != Some(tc_asn1::Asn1Length::Definite(0)) {
+                    return Err(Asn1Error::MalformedValue.into());
+                }
+                if context.is_der() && !reader.is_der_length() {
+                    return Err(Asn1Error::NotDer.into());
+                }
+                Self::RaVerified
             }
-            [0xa3] => {
-                let mut inner = element.children(context)?;
-                let value = Self::KeyAgreement(inner.get()?);
-                inner.end()?;
-                value
-            }
-            _ => return Err(Asn1Error::UnexpectedTag),
+            [0xa1] => Self::Signature(reader.decode_contents(context)?),
+            [0xa2] => Self::KeyEncipherment(reader.decode_explicit(context)?),
+            [0xa3] => Self::KeyAgreement(reader.decode_explicit(context)?),
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -71,7 +71,7 @@ impl Decode for ProofOfPossession {}
 impl EncodeContent for ProofOfPossession {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::RaVerified => 0,
             Self::Signature(inner) => inner.content_len(rules),
@@ -81,12 +81,16 @@ impl EncodeContent for ProofOfPossession {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::RaVerified => Ok(0),
-            Self::Signature(inner) => inner.encode_content(rules, out),
-            Self::KeyEncipherment(inner) => inner.encode(rules, out),
-            Self::KeyAgreement(inner) => inner.encode(rules, out),
+            Self::RaVerified => Ok(()),
+            Self::Signature(inner) => inner.encode_content_to_writer(rules, out),
+            Self::KeyEncipherment(inner) => inner.encode_to_writer(rules, out),
+            Self::KeyAgreement(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }
@@ -95,7 +99,7 @@ impl EncodeTagged for ProofOfPossession {}
 
 impl Encode for ProofOfPossession {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::RaVerified => 2,
             Self::Signature(inner) => Implicit::new(&[0xa1], inner).encoded_len(rules),
@@ -105,18 +109,18 @@ impl Encode for ProofOfPossession {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let null = |tag: u8, out: &mut [u8]| -> Result<usize, Asn1Error> {
-            out.get_mut(..2)
-                .ok_or(Asn1Error::BufferTooSmall)?
-                .copy_from_slice(&[tag, 0]);
-            Ok(2)
-        };
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::RaVerified => null(0x80, out),
-            Self::Signature(inner) => Implicit::new(&[0xa1], inner).encode(rules, out),
-            Self::KeyEncipherment(inner) => Explicit::new(&[0xa2], inner).encode(rules, out),
-            Self::KeyAgreement(inner) => Explicit::new(&[0xa3], inner).encode(rules, out),
+            Self::RaVerified => out.primitive(&[0x80], tc_asn1::Asn1Length::Definite(0)),
+            Self::Signature(inner) => Implicit::new(&[0xa1], inner).encode_to_writer(rules, out),
+            Self::KeyEncipherment(inner) => {
+                Explicit::new(&[0xa2], inner).encode_to_writer(rules, out)
+            }
+            Self::KeyAgreement(inner) => Explicit::new(&[0xa3], inner).encode_to_writer(rules, out),
         }
     }
 }

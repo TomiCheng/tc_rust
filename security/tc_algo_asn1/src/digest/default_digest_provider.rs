@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use tc_algo::Algo;
-use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_pkcs::{Pkcs1Algorithm, RsassaPssParams};
+use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use crate::AlgoAsn1Error;

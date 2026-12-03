@@ -8,10 +8,6 @@
 //! `genTime` is a tc_asn1 `Asn1GeneralizedTime`, which keeps the fractional
 //! seconds RFC 3161 allows, to the nanosecond.
 
-#![no_std]
-
-extern crate alloc;
-
 mod accuracy;
 mod archive_time_stamp;
 mod archive_time_stamp_chain;

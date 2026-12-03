@@ -15,7 +15,7 @@ use tc_asn1::{Asn1Oid, NamedOid};
 /// let der = X9Algorithm::DH_PUBLIC_NUMBER.oid().encode_to_vec(&EncodingOptions::DER)?;
 /// let back = Asn1Oid::decode_der(&der, &DecodingOptions::default())?.1;
 /// assert_eq!(X9Algorithm::from_oid(&back), Some(X9Algorithm::DH_PUBLIC_NUMBER));
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct X9Algorithm;
@@ -195,7 +195,7 @@ impl X9Algorithm {
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use std::string::ToString;
 
     use tc_asn1::{Asn1Oid, Decode, DecodingOptions, Encode, EncodingOptions};
 

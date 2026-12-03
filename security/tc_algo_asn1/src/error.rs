@@ -7,7 +7,7 @@ use tc_asn1::Asn1Error;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AlgoAsn1Error {
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     // A failure of tc_algo, such as signing with a key of another algorithm
     Algo(AlgoError),
     // No row knows the public key or its algorithm
@@ -81,12 +81,18 @@ impl Error for AlgoAsn1Error {
 
 impl From<Asn1Error> for AlgoAsn1Error {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 
 impl From<AlgoError> for AlgoAsn1Error {
     fn from(error: AlgoError) -> Self {
         Self::Algo(error)
+    }
+}
+
+impl From<std::io::Error> for AlgoAsn1Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Asn1(error)
     }
 }

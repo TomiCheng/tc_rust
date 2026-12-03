@@ -1,15 +1,19 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1OctetString, Asn1Oid, Decode, DecodingOptions,
-    Encode, EncodingOptions, tag,
-};
 use tc_asn1_cmp::{PkiStatus, PkiStatusInfo};
 use tc_asn1_cms::content::{ContentInfo, ContentType};
 use tc_asn1_tsp::{
     Accuracy, ArchiveTimeStamp, ArchiveTimeStampChain, ArchiveTimeStampSequence, CryptoInfos,
     EncryptionInfo, EvidenceRecord, MessageImprint, PartialHashtree, TimeStampReq, TimeStampResp,
     TstInfo,
+};
+use tc_asn1::{
+    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1OctetString, Asn1Oid, Decode, DecodingOptions,
+    Encode, EncodingOptions, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -64,8 +68,11 @@ fn accuracy_rejects_sub_second_fields_outside_1_to_999() {
         Err(Asn1Error::MalformedValue)
     );
     assert_eq!(
-        Accuracy::decode_der(&[0x30, 3, 0x80, 1, 0], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(Accuracy::decode_der(
+            &[0x30, 3, 0x80, 1, 0],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 
@@ -82,8 +89,8 @@ fn cert_req_is_written_only_when_true_and_a_written_false_is_not_der() {
     encoding.extend(written);
     let options = DecodingOptions::default();
     assert_eq!(
-        TimeStampReq::decode_der(&encoding, &options),
-        Err(Asn1Error::NotDer)
+        failure(TimeStampReq::decode_der(&encoding, &options)),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
     assert_eq!(
         TimeStampReq::decode(&encoding, &options).unwrap().1,
@@ -142,8 +149,11 @@ fn evidence_records_other_than_version_1_are_rejected() {
     assert_eq!(der[2..5], [2, 1, 1]);
     der[4] = 2;
     assert_eq!(
-        EvidenceRecord::decode_der(&der, &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(EvidenceRecord::decode_der(
+            &der,
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 
@@ -151,8 +161,11 @@ fn evidence_records_other_than_version_1_are_rejected() {
 fn crypto_infos_need_at_least_one_attribute() {
     assert_eq!(CryptoInfos::new(vec![]), Err(Asn1Error::MalformedValue));
     assert_eq!(
-        CryptoInfos::decode_der(&[0x30, 0], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(CryptoInfos::decode_der(
+            &[0x30, 0],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 

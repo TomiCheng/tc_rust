@@ -2,10 +2,10 @@ use std::sync::OnceLock;
 
 use tc_algo::Params;
 use tc_algo::params::key::EcPrivateKey;
+use tc_asn1_pkcs::PrivateKeyInfo;
 use tc_asn1::{
     Asn1BitString, Asn1Object, Asn1OctetString, Asn1Oid, Encode, EncodingOptions, NamedOid,
 };
-use tc_asn1_pkcs::PrivateKeyInfo;
 use tc_asn1_x9::ec::{EcPrivateKey as EcPrivateKeyStructure, X962Parameters};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_bigint::{ArrayEncoding, PaddedBigUint};
@@ -190,10 +190,12 @@ where
 
 type EncodeKey = fn(&dyn Params) -> Option<(Zeroizing<Vec<u8>>, Vec<u8>)>;
 
+type DecodeKey = fn(&[u8]) -> Result<Box<dyn Params>, PkcsError>;
+
 struct Entry {
     oid: &'static str,
     encode: EncodeKey,
-    decode: fn(&[u8]) -> Result<Box<dyn Params>, PkcsError>,
+    decode: DecodeKey,
 }
 
 macro_rules! curve {

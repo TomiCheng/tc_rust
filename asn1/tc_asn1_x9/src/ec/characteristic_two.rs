@@ -9,11 +9,15 @@
 //!
 //! Exponents are bounded by u32. These types check ordering, not irreducibility.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Null, Asn1Object, Asn1Oid, Asn1Ref, Decode, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, NamedOid, Tagged, tag,
+    Asn1Error, Asn1Integer, Asn1Null, Asn1Object, Asn1Oid, Decode, DecodeInner, DecodingContext,
+    Encode, EncodeContent, EncodeTagged, EncodingOptions, NamedOid, Tagged, tag,
 };
 
 use crate::ec::encoding::{Exponent, OidRef};
@@ -27,7 +31,7 @@ use crate::ec::encoding::{Exponent, OidRef};
 /// let value = Pentanomial::new(1, 2, 3)?;
 /// let der = value.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(Pentanomial::decode_der(&der, &DecodingOptions::default())?.1, value);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Pentanomial {
@@ -74,23 +78,23 @@ impl fmt::Display for Pentanomial {
 
 impl DecodeInner for Pentanomial {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let k1 = exponent(fields.get()?)?;
-        let k2 = exponent(fields.get()?)?;
-        let k3 = exponent(fields.get()?)?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(k1, k2, k3)?))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let k1 = exponent(fields.field(context)?)?;
+        let k2 = exponent(fields.field(context)?)?;
+        let k3 = exponent(fields.field(context)?)?;
+        fields.finish()?;
+        Ok(Self::new(k1, k2, k3)?)
     }
 }
 
 impl EncodeContent for Pentanomial {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         [self.k1, self.k2, self.k3]
             .iter()
             .map(|v| Exponent(*v).encoded_len(rules))
@@ -98,12 +102,15 @@ impl EncodeContent for Pentanomial {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         for value in [self.k1, self.k2, self.k3] {
-            at += Exponent(value).encode(rules, &mut out[at..])?;
+            Exponent(value).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -117,13 +124,17 @@ impl EncodeTagged for Pentanomial {}
 
 impl Encode for Pentanomial {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
@@ -137,7 +148,7 @@ impl Encode for Pentanomial {
 /// let der = value.encode_to_vec(&EncodingOptions::DER)?;
 /// let back = CharacteristicTwo::decode_der(&der, &DecodingOptions::default())?.1;
 /// if let Basis::Other(unknown) = back.basis() { assert_eq!(unknown.basis().to_string(), "1.2.3"); }
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct UnknownBasis {
@@ -168,7 +179,7 @@ impl UnknownBasis {
 /// let value = CharacteristicTwo::new(5, Basis::Trinomial(2))?;
 /// let der = value.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(CharacteristicTwo::decode_der(&der, &DecodingOptions::default())?.1, value);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -232,7 +243,7 @@ impl Basis {
         })
     }
 
-    fn parameter_len(&self, rules: &EncodingOptions) -> usize {
+    fn parameter_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Gaussian => Asn1Null.encoded_len(rules),
             Self::Trinomial(k) => Exponent(*k).encoded_len(rules),
@@ -241,16 +252,16 @@ impl Basis {
         }
     }
 
-    fn encode_parameter(
+    fn encode_parameter<W: Write>(
         &self,
         rules: &EncodingOptions,
-        out: &mut [u8],
-    ) -> Result<usize, Asn1Error> {
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Gaussian => Asn1Null.encode(rules, out),
-            Self::Trinomial(k) => Exponent(*k).encode(rules, out),
-            Self::Pentanomial(v) => v.encode(rules, out),
-            Self::Other(v) => v.parameters.encode(rules, out),
+            Self::Gaussian => Asn1Null.encode_to_writer(rules, out),
+            Self::Trinomial(k) => Exponent(*k).encode_to_writer(rules, out),
+            Self::Pentanomial(v) => v.encode_to_writer(rules, out),
+            Self::Other(v) => v.parameters.encode_to_writer(rules, out),
         }
     }
 }
@@ -276,7 +287,7 @@ impl fmt::Display for Basis {
 /// let field = CharacteristicTwo::new(163, Basis::Trinomial(7))?;
 /// let der = field.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(CharacteristicTwo::decode_der(&der, &DecodingOptions::default())?.1, field);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CharacteristicTwo {
@@ -326,43 +337,46 @@ fn exponent(value: Asn1Integer) -> Result<u32, Asn1Error> {
 
 impl DecodeInner for CharacteristicTwo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let m = exponent(fields.get()?)?;
-        let oid = fields.get::<Asn1Oid>()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let m = exponent(fields.field(context)?)?;
+        let oid = fields.field::<Asn1Oid>(context)?;
         let basis = if Basis::GN_BASIS == oid {
-            fields.get::<Asn1Null>()?;
+            fields.field::<Asn1Null>(context)?;
             Basis::Gaussian
         } else if Basis::TP_BASIS == oid {
-            Basis::Trinomial(exponent(fields.get()?)?)
+            Basis::Trinomial(exponent(fields.field(context)?)?)
         } else if Basis::PP_BASIS == oid {
-            Basis::Pentanomial(fields.get()?)
+            Basis::Pentanomial(fields.field(context)?)
         } else {
-            Basis::other(oid, fields.get()?)?
+            Basis::other(oid, fields.field(context)?)?
         };
-        fields.end()?;
-        Ok((element.total_len(), Self::new(m, basis)?))
+        fields.finish()?;
+        Ok(Self::new(m, basis)?)
     }
 }
 
 impl EncodeContent for CharacteristicTwo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         Exponent(self.m).encoded_len(rules)
             + self.basis.oid_ref().encoded_len(rules)
             + self.basis.parameter_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = Exponent(self.m).encode(rules, out)?;
-        at += self.basis.oid_ref().encode(rules, &mut out[at..])?;
-        at += self.basis.encode_parameter(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        Exponent(self.m).encode_to_writer(rules, out)?;
+        self.basis.oid_ref().encode_to_writer(rules, out)?;
+        self.basis.encode_parameter(rules, out)
     }
 }
 
@@ -376,18 +390,23 @@ impl EncodeTagged for CharacteristicTwo {}
 
 impl Encode for CharacteristicTwo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::test_util::{Failure, failure};
     use tc_asn1::{Asn1Error, Asn1Null, Decode, DecodingOptions, Encode, EncodingOptions};
 
     use super::{Basis, CharacteristicTwo, Pentanomial};
@@ -442,16 +461,19 @@ mod tests {
                     .to_vec();
             wire[18] = k as u8;
             assert_eq!(
-                CharacteristicTwo::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(CharacteristicTwo::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         for (a, b, c) in [(0, 2, 3), (2, 1, 3), (1, 2, 2)] {
             assert_eq!(Pentanomial::new(a, b, c), Err(Asn1Error::MalformedValue));
             let wire = [0x30, 9, 2, 1, a as u8, 2, 1, b as u8, 2, 1, c as u8];
             assert_eq!(
-                Pentanomial::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(Pentanomial::decode_der(&wire, &DecodingOptions::default())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         assert_eq!(
@@ -467,18 +489,24 @@ mod tests {
             1, 2, 2, 1, 3,
         ];
         assert_eq!(
-            CharacteristicTwo::decode_der(&equal, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(CharacteristicTwo::decode_der(
+                &equal,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         let huge = [0x30, 13, 2, 1, 1, 2, 1, 2, 2, 5, 1, 0, 0, 0, 0];
         assert_eq!(
-            Pentanomial::decode_der(&huge, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(Pentanomial::decode_der(&huge, &DecodingOptions::default())),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         let negative = [0x30, 9, 2, 1, 0xff, 2, 1, 2, 2, 1, 3];
         assert_eq!(
-            Pentanomial::decode_der(&negative, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(Pentanomial::decode_der(
+                &negative,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 
@@ -487,15 +515,18 @@ mod tests {
         for (wire, error) in [
             (
                 &b"\x30\x07\x02\x01\x05\x06\x02\x2a\x03"[..],
-                Asn1Error::Truncated,
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
             ),
             (
                 &b"\x30\x0b\x02\x01\x05\x06\x02\x2a\x03\x05\x00\x05\x00"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
         ] {
             assert_eq!(
-                CharacteristicTwo::decode_der(wire, &DecodingOptions::default()),
+                failure(CharacteristicTwo::decode_der(
+                    wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }
@@ -505,20 +536,29 @@ mod tests {
     fn gaussian_parameters_are_null_and_oversized_or_zero_degrees_are_rejected() {
         let wire = b"\x30\x10\x02\x01\x00\x06\x09\x2a\x86\x48\xce\x3d\x01\x02\x03\x01\x05\x00";
         assert_eq!(
-            CharacteristicTwo::decode_der(wire, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(CharacteristicTwo::decode_der(
+                wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         let mut wrong = wire.to_vec();
         wrong[4] = 5;
         wrong[16] = 4;
         assert_eq!(
-            CharacteristicTwo::decode_der(&wrong, &DecodingOptions::default()),
-            Err(Asn1Error::UnexpectedTag)
+            failure(CharacteristicTwo::decode_der(
+                &wrong,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::UnexpectedTag))
         );
         let huge = b"\x30\x14\x02\x05\x01\x00\x00\x00\x00\x06\x09\x2a\x86\x48\xce\x3d\x01\x02\x03\x01\x05\x00";
         assert_eq!(
-            CharacteristicTwo::decode_der(huge, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(CharacteristicTwo::decode_der(
+                huge,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 

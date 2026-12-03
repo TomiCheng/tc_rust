@@ -1,6 +1,6 @@
 //! Exact RFC 8017 defaults and allocation-free comparisons.
 
-use alloc::vec;
+use std::vec;
 
 use tc_asn1::{Asn1Null, Asn1Object, Asn1OctetString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;

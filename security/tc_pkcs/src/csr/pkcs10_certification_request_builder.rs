@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use tc_asn1::{Asn1BitString, Encode, EncodingOptions};
 use tc_asn1_pkcs::{CertificationRequest, CertificationRequestInfo, Pkcs9Attribute};
+use tc_asn1::{Asn1BitString, Encode, EncodingOptions};
 use tc_asn1_x500::{Attribute, Name};
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_asn1_x509::ext::{Extension, Extensions};

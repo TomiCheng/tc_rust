@@ -13,10 +13,14 @@
 //!
 //! The module uses implicit tags.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1OctetString, Asn1Ref, Children, Decode, DecodeContent,
-    DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit,
-    Tagged, tag,
+    Asn1BitString, Asn1OctetString, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -119,16 +123,21 @@ impl EncryptedValue {
 }
 
 impl DecodeContent for EncryptedValue {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let intended_alg = fields.get_implicit_opt([0xa0])?;
-        let symm_alg = fields.get_implicit_opt([0xa1])?;
-        let enc_symm_key = fields.get_implicit_opt([0x82])?;
-        let key_alg = fields.get_implicit_opt([0xa3])?;
-        let value_hint = fields.get_implicit_opt([0x84])?;
-        let enc_value = fields.get()?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let intended_alg = fields.field_implicit_opt([0xa0], context)?;
+        let symm_alg = fields.field_implicit_opt([0xa1], context)?;
+        let enc_symm_key = fields.field_implicit_opt([0x82], context)?;
+        let key_alg = fields.field_implicit_opt([0xa3], context)?;
+        let value_hint = fields.field_implicit_opt([0x84], context)?;
+        let enc_value = fields.field(context)?;
+        fields.finish()?;
         let value = Self {
             intended_alg,
             symm_alg,
@@ -143,19 +152,17 @@ impl DecodeContent for EncryptedValue {
 
 impl DecodeInner for EncryptedValue {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for EncryptedValue {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.intended_alg
             .as_ref()
             .map_or(0, |v| Implicit::new(&[0xa0], v).encoded_len(rules))
@@ -179,25 +186,28 @@ impl EncodeContent for EncryptedValue {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.intended_alg {
-            at += Implicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.symm_alg {
-            at += Implicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.enc_symm_key {
-            at += Implicit::new(&[0x82], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x82], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.key_alg {
-            at += Implicit::new(&[0xa3], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa3], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.value_hint {
-            at += Implicit::new(&[0x84], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x84], v).encode_to_writer(rules, out)?;
         }
-        at += self.enc_value.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.enc_value.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -211,12 +221,16 @@ impl EncodeTagged for EncryptedValue {}
 
 impl Encode for EncryptedValue {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

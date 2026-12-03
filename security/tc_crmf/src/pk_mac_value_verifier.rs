@@ -1,5 +1,5 @@
-use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_cmp::crmf::PkMacValue;
+use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 
 use crate::{CrmfError, PkMacBuilder};
@@ -23,7 +23,9 @@ impl<'a, 'provider> PkMacValueVerifier<'a, 'provider> {
             return Ok(false);
         }
         let mac = self.builder.get(value.alg_id(), password)?;
-        let encoded = public_key.encode_to_vec(&EncodingOptions::DER)?;
+        let encoded = public_key
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CrmfError::Asn1)?;
         mac.verify(&encoded, value.value().as_bytes())
     }
 }

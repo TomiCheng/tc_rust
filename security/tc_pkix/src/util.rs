@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chrono::Utc;
-use tc_asn1::{Asn1Error, Asn1Oid, DecodeInner, DecodingContext, DecodingOptions};
+use tc_asn1::{Asn1Oid, DecodeInner, DecodingContext, DecodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::{SubjectPublicKeyInfo, Time};
 use tc_asn1_x509::ext::Extensions;
@@ -39,7 +39,7 @@ pub(crate) fn error(
 pub(crate) fn decode_error(
     message: &str,
     index: Option<usize>,
-    source: Asn1Error,
+    source: std::io::Error,
 ) -> CertPathValidatorError {
     error(message, index, ValidatorReason::Unspecified).with_source(source)
 }
@@ -47,7 +47,7 @@ pub(crate) fn decode_error(
 pub(crate) fn extension<T: DecodeInner>(
     extensions: Option<&Extensions>,
     id: &Asn1Oid,
-) -> Result<Option<T>, Asn1Error> {
+) -> std::io::Result<Option<T>> {
     let Some(extensions) = extensions else {
         return Ok(None);
     };
@@ -58,14 +58,14 @@ pub(crate) fn extension<T: DecodeInner>(
 pub(crate) fn certificate_extension<T: DecodeInner>(
     certificate: &X509Certificate,
     id: &Asn1Oid,
-) -> Result<Option<T>, Asn1Error> {
+) -> std::io::Result<Option<T>> {
     extension(certificate.extensions(), id)
 }
 
 pub(crate) fn crl_extension<T: DecodeInner>(
     crl: &X509Crl,
     id: &Asn1Oid,
-) -> Result<Option<T>, Asn1Error> {
+) -> std::io::Result<Option<T>> {
     extension(crl.extensions(), id)
 }
 

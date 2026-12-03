@@ -42,7 +42,7 @@ pub(crate) fn digest_of(signature: &AlgorithmIdentifier) -> Result<AlgorithmIden
         .iter()
         .find(|(oid, _)| *oid == dotted)
         .ok_or(CmsError::UnknownAlgorithm)?;
-    let oid: Asn1Oid = digest.parse()?;
+    let oid: Asn1Oid = digest.parse().map_err(CmsError::Asn1)?;
     Ok(if *digest == SHA1 {
         AlgorithmIdentifier::with_null(oid)
     } else {
@@ -116,7 +116,7 @@ pub(crate) fn aes_wrap(kek_length: usize) -> Result<Asn1Oid, CmsError> {
         .iter()
         .find(|(length, _)| *length == kek_length)
         .ok_or(CmsError::InvalidKey)?;
-    Ok(dotted.parse()?)
+    dotted.parse().map_err(CmsError::Asn1)
 }
 
 // id-alg-PWRI-KEK of RFC 3211

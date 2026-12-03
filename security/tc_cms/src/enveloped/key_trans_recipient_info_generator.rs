@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use tc_algo::{Algo, Params};
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid};
 use tc_asn1_cms::recipient::{KeyTransRecipientInfo, RecipientIdentifier, RecipientInfo};
 use tc_asn1_cms::signed::IssuerAndSerialNumber;
 use tc_asn1_pkcs::{Pkcs1Algorithm, RsaesOaepParams};
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::ext::SubjectKeyIdentifier;
 use tc_x509::X509Operator;
@@ -45,7 +45,9 @@ impl KeyTransRecipientInfoGenerator {
         public_key: Arc<dyn Params>,
     ) -> Result<Self, CmsError> {
         Ok(Self {
-            rid: SubjectKeyIdentifier::new(key_identifier.to_vec())?.into(),
+            rid: SubjectKeyIdentifier::new(key_identifier.to_vec())
+                .map_err(CmsError::Asn1)?
+                .into(),
             key: Key::Public(public_key),
             oaep_digest: None,
         })

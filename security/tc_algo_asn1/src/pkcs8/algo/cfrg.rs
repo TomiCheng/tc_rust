@@ -1,7 +1,9 @@
 use tc_algo::Params;
-use tc_algo::params::key::{Ed448PrivateKey, Ed25519PrivateKey, X448PrivateKey, X25519PrivateKey};
-use tc_asn1::{Asn1BitString, Asn1OctetString, Asn1Oid, Encode, EncodingOptions, NamedOid};
+use tc_algo::params::key::{
+    Ed448PrivateKey, Ed25519PrivateKey, X448PrivateKey, X25519PrivateKey,
+};
 use tc_asn1_pkcs::PrivateKeyInfo;
+use tc_asn1::{Asn1BitString, Asn1OctetString, Asn1Oid, Encode, EncodingOptions, NamedOid};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
 
@@ -27,6 +29,8 @@ const GNU_ED25519: NamedOid = NamedOid::new(
     "Ed25519",
 );
 
+type EncodeKey = fn(&dyn Params) -> Option<(Zeroizing<Vec<u8>>, Vec<u8>)>;
+
 // The private key of one CFRG curve: its OID, an older OID also read, whether the raw key may come
 // without its OCTET STRING (Bouncy Castle takes that for X25519 and X448 alone, as Java 11 writes
 // them), and the conversions between the key and its raw bytes
@@ -35,7 +39,7 @@ struct Cfrg {
     legacy: Option<NamedOid>,
     bare: bool,
     // The raw private key and the raw public key
-    encode: fn(&dyn Params) -> Option<(Zeroizing<Vec<u8>>, Vec<u8>)>,
+    encode: EncodeKey,
     decode: fn(&[u8]) -> Option<Box<dyn Params>>,
 }
 

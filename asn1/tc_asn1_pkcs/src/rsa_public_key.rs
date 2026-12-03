@@ -8,10 +8,14 @@
 //!
 //! Both integers must be positive. Key size and exponent policy belong to the caller.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    Asn1Error, Asn1Integer, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
     EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -22,7 +26,7 @@ use tc_asn1::{
 ///
 /// let key = RsaPublicKey::new(323.into(), 5.into())?;
 /// assert_eq!(key.modulus(), &323.into());
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RsaPublicKey {
@@ -68,31 +72,34 @@ impl fmt::Display for RsaPublicKey {
 
 impl DecodeInner for RsaPublicKey {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let modulus = fields.get()?;
-        let exponent = fields.get()?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(modulus, exponent)?))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let modulus = fields.field(context)?;
+        let exponent = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(modulus, exponent)?)
     }
 }
 
 impl EncodeContent for RsaPublicKey {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.modulus.encoded_len(rules) + self.public_exponent.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.modulus.encode(rules, &mut out[at..])?;
-        at += self.public_exponent.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.modulus.encode_to_writer(rules, out)?;
+        self.public_exponent.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -106,19 +113,24 @@ impl EncodeTagged for RsaPublicKey {}
 
 impl Encode for RsaPublicKey {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
 
     use tc_asn1::{Asn1Error, Asn1Integer, Decode, DecodingOptions, Encode, EncodingOptions};
 
@@ -152,8 +164,8 @@ mod tests {
             );
             let wire = [0x30, 6, 2, 1, n as u8, 2, 1, e as u8];
             assert_eq!(
-                RsaPublicKey::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(RsaPublicKey::decode_der(&wire, &DecodingOptions::default())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }
@@ -161,22 +173,25 @@ mod tests {
     #[test]
     fn public_keys_require_exactly_two_integer_fields_inside_a_sequence() {
         for (wire, error) in [
-            (&b"\x30\x03\x02\x01\x01"[..], Asn1Error::Truncated),
+            (
+                &b"\x30\x03\x02\x01\x01"[..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
             (
                 &b"\x30\x08\x02\x01\x01\x02\x01\x01\x05\x00"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
             (
                 &b"\x31\x06\x02\x01\x01\x02\x01\x01"[..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
             (
                 &b"\x30\x05\x05\x00\x02\x01\x01"[..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
         ] {
             assert_eq!(
-                RsaPublicKey::decode_der(wire, &DecodingOptions::default()),
+                failure(RsaPublicKey::decode_der(wire, &DecodingOptions::default())),
                 Err(error)
             );
         }

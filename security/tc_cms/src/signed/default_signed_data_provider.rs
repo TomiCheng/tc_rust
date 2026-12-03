@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use tc_algo::Params;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions, tag};
 use tc_asn1_cms::content::{CertificateChoices, ContentInfo, SignedData};
 use tc_asn1_cms::signed::{CmsAlgorithmProtection, CmsAttribute, SignerInfo};
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, Encode, EncodingOptions, tag};
 use tc_asn1_x500::{Attribute, AttributeValue};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::Time;
@@ -41,8 +41,8 @@ impl SignedDataProvider for DefaultCmsOperator {
 
         let mut encapsulated = ContentInfo::new(content_type.clone());
         if encapsulate {
-            encapsulated =
-                encapsulated.with_content(tc_asn1::Asn1Any::primitive(tag::OCTET_STRING, content));
+            encapsulated = encapsulated
+                .with_content(tc_asn1::Asn1Any::primitive(tag::OCTET_STRING, content));
         }
         let mut signed_data = SignedData::new(digest_algorithms, encapsulated, signer_infos);
         if !generator.certificates.is_empty() {
@@ -62,12 +62,12 @@ impl SignedDataProvider for DefaultCmsOperator {
         ))
     }
 
-    fn open<'a>(
+    fn open<'a, 'out>(
         &'a self,
         generator: &'a CmsSignedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encapsulate: bool,
-    ) -> Result<SignedDataWriter<'a>, CmsError> {
+    ) -> Result<SignedDataWriter<'a, 'out>, CmsError> {
         SignedDataWriter::open(self.algo.as_ref(), generator, output, encapsulate)
     }
 
@@ -190,7 +190,7 @@ impl SignedDataProvider for DefaultCmsOperator {
 
         let factory = self.verifier_factory(info, public_key)?;
         let mut calculator = factory.create_calculator()?;
-        match info.signed_attrs_der()? {
+        match info.signed_attrs_der().map_err(CmsError::Asn1)? {
             Some(attributes) => calculator.write_all(&attributes),
             None => calculator.write_all(content.ok_or(CmsError::MissingContent)?),
         }
@@ -222,10 +222,9 @@ impl SignedDataProvider for DefaultCmsOperator {
             .unsigned_attrs()
             .unwrap_or_default()
             .to_vec();
-        unsigned.push(Attribute::new(
-            CmsAttribute::COUNTERSIGNATURE.oid(),
-            values,
-        )?);
+        unsigned.push(
+            Attribute::new(CmsAttribute::COUNTERSIGNATURE.oid(), values).map_err(CmsError::Asn1)?,
+        );
         let replacement = signer.signer_info().clone().with_unsigned_attrs(unsigned);
 
         let data = signed.signed_data();
@@ -320,7 +319,9 @@ pub(crate) fn sign_digest(
 ) -> Result<SignerInfo, CmsError> {
     let signature_algorithm = signer.factory.algorithm().clone();
     let attributes = standard_attributes(signer, content_type, digest, &signature_algorithm)?;
-    let der = Asn1SetOf::new(attributes.clone()).encode_to_vec(&EncodingOptions::DER)?;
+    let der = Asn1SetOf::new(attributes.clone())
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(CmsError::Asn1)?;
     let mut calculator = signer.factory.create_calculator()?;
     calculator
         .write_all(&der)
@@ -372,7 +373,7 @@ fn standard_attributes(
     }
     let signing_time = CmsAttribute::SIGNING_TIME.oid();
     if !has(&attributes, &signing_time) {
-        let now: Asn1Object = convert(&Time::try_from(Utc::now())?)?;
+        let now: Asn1Object = convert(&Time::try_from(Utc::now()).map_err(CmsError::Asn1)?)?;
         attributes.push(attribute(signing_time, now)?);
     }
     let message_digest = CmsAttribute::MESSAGE_DIGEST.oid();
@@ -392,10 +393,7 @@ fn standard_attributes(
 }
 
 fn attribute(attribute_type: Asn1Oid, value: Asn1Object) -> Result<Attribute, CmsError> {
-    Ok(Attribute::new(
-        attribute_type,
-        vec![AttributeValue::Other(value)],
-    )?)
+    Attribute::new(attribute_type, vec![AttributeValue::Other(value)]).map_err(CmsError::Asn1)
 }
 
 // 單一值的 signed attribute，同 BC 的 GetSingleValuedSignedAttribute

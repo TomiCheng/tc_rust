@@ -1,9 +1,8 @@
 use std::io::Read;
 use std::vec;
 
-use tc_asn1::io::{Asn1Read, Asn1Reader};
-use tc_asn1::{Asn1Any, Asn1Error, Decode, DecodingOptions};
 use tc_asn1_cms::content::ContentInfo;
+use tc_asn1::{Asn1Any, Asn1Error, Decode, DecodingOptions};
 use tc_pem::PemReader;
 
 use super::der_parser::from_io;
@@ -31,7 +30,8 @@ pub(crate) struct AutoParser<T> {
 
 impl<T> AutoParser<T> {
     fn values_of_pkcs7(&self, encoding: &[u8]) -> Result<Vec<T>, X509Error> {
-        let (_, info) = ContentInfo::decode(encoding, &DecodingOptions::default())?;
+        let (_, info) =
+            ContentInfo::decode(encoding, &DecodingOptions::default()).map_err(X509Error::Asn1)?;
         pkcs7_parser::values_of(&info, self.extract)
     }
 
@@ -40,7 +40,9 @@ impl<T> AutoParser<T> {
         let mut reader = PemReader::new(OneOctet::new(input));
         while let Some(object) = reader.read_pem_object()? {
             if self.labels.contains(&object.pem_type()) {
-                return Ok(Some((self.decode)(object.content())?));
+                return Ok(Some(
+                    (self.decode)(object.content()).map_err(X509Error::Asn1)?,
+                ));
             }
             if object.pem_type() == "PKCS7" {
                 self.pending = self.values_of_pkcs7(object.content())?.into_iter();
@@ -55,15 +57,14 @@ impl<T> AutoParser<T> {
     // The value of a DER SEQUENCE, or the first of a PKCS #7 bundle; None when a bundle holds
     // none of the type, for the caller to read on
     fn parse_der(&mut self, input: &mut dyn Read) -> Result<Option<T>, X509Error> {
-        let mut reader = Asn1Reader::new(input, DecodingOptions::default());
-        let Some(value) = reader.read_value::<Asn1Any>().map_err(from_io)? else {
+        let Some(value) = crate::der::read_optional::<Asn1Any>(input).map_err(from_io)? else {
             return Ok(None);
         };
         if value.as_ref().value().first() == Some(&OID) {
             self.pending = self.values_of_pkcs7(value.raw())?.into_iter();
             return Ok(self.pending.next());
         }
-        Ok(Some((self.decode)(value.raw())?))
+        Ok(Some((self.decode)(value.raw()).map_err(X509Error::Asn1)?))
     }
 }
 
@@ -90,7 +91,7 @@ impl<T> Parser<T> for AutoParser<T> {
                         return Ok(Some(value));
                     }
                 }
-                _ => return Err(X509Error::Asn1(Asn1Error::UnexpectedTag)),
+                _ => return Err(X509Error::Asn1(Asn1Error::UnexpectedTag.into())),
             }
         }
     }
