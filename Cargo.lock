@@ -607,6 +607,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_cms_v2"
+version = "0.1.0"
+dependencies = [
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
+ "tc_asn1_x509_v2",
+]
+
+[[package]]
 name = "tc_asn1_dstu"
 version = "0.1.0"
 dependencies = [
@@ -713,6 +722,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tc_asn1_x500_v2"
+version = "0.3.0"
+dependencies = [
+ "tc_asn1_v2",
+]
+
+[[package]]
 name = "tc_asn1_x509"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -721,6 +737,15 @@ dependencies = [
  "chrono",
  "tc_asn1 0.2.1",
  "tc_asn1_x500",
+]
+
+[[package]]
+name = "tc_asn1_x509_v2"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "tc_asn1_v2",
+ "tc_asn1_x500_v2",
 ]
 
 [[package]]
