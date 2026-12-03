@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use crate::decoding::{check_der_header, tag_len};
 use crate::traits::encode_tagged::length_octets;
 use crate::{
-    Asn1Length, Asn1Reader, Asn1Writer, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Length, Asn1Reader, Asn1Ref, Asn1Writer, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Kind,
 };
 
@@ -48,6 +48,28 @@ impl Asn1Any {
 
     pub(crate) fn value(&self) -> &[u8] {
         &self.raw[self.value_offset..self.eoc_offset]
+    }
+
+    // 切成各部分，不重新解析；可再用 children 走訪
+    pub fn as_ref(&self) -> Asn1Ref<'_> {
+        Asn1Ref::from_validated_parts(
+            &self.raw,
+            self.length_offset,
+            self.value_offset,
+            self.eoc_offset,
+        )
+    }
+}
+
+impl From<&Asn1Ref<'_>> for Asn1Any {
+    fn from(element: &Asn1Ref<'_>) -> Self {
+        let eoc_offset = element.total_len() - element.eoc().len();
+        Self {
+            raw: element.raw().to_vec(),
+            length_offset: element.tag().len(),
+            value_offset: eoc_offset - element.value().len(),
+            eoc_offset,
+        }
     }
 }
 
@@ -206,6 +228,30 @@ mod tests {
 
     fn der() -> EncodingOptions {
         EncodingOptions::DER
+    }
+
+    #[test]
+    fn as_ref_and_from_a_ref_keep_the_same_parts() {
+        // [0] 不定長 { INTEGER 5, NULL }，後面多一個 byte
+        let wire = [0xA0, 0x80, 0x02, 0x01, 0x05, 0x05, 0x00, 0x00, 0x00, 0xFF];
+        let options = DecodingOptions::default();
+        let (_, any) = Asn1Any::decode(&wire, &options).unwrap();
+        let element = any.as_ref();
+        assert_eq!(element.raw(), &wire[..9]);
+        assert_eq!(element.tag(), [0xA0]);
+        assert_eq!(element.value(), &wire[2..7]);
+        assert_eq!(element.eoc(), [0x00, 0x00]);
+
+        let mut context = DecodingContext::new(options);
+        let tags: Vec<_> = element
+            .children(&mut context)
+            .unwrap()
+            .map(|child| child.unwrap().tag().to_vec())
+            .collect();
+        assert_eq!(tags, [[0x02], [0x05]]);
+
+        let parsed = Asn1Ref::parse(&wire, &mut context).unwrap();
+        assert_eq!(Asn1Any::from(&parsed), any);
     }
 
     fn options() -> DecodingOptions {
