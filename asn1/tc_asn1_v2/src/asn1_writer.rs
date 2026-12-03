@@ -51,6 +51,10 @@ impl<W: Write> Asn1Writer<W> {
         Ok(())
     }
 
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+
     // 寫入已編碼好的完整 TLV（可多個），內容不檢查，由呼叫端保證合法
     pub(crate) fn raw(&mut self, encoded: &[u8]) -> io::Result<()> {
         self.check_pending()?;
