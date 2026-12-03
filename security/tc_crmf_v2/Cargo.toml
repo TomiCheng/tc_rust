@@ -12,9 +12,9 @@ repository.workspace = true
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rand_core.workspace = true
 tc_asn1_cmp_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cmp_v2" }
-tc_asn1_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_v2" }
-tc_asn1_x509_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x509_v2" }
-tc_asn1_x500_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x500_v2" }
+tc_asn1_v2 = { package = "tc_asn1", version = "0.3.0" }
+tc_asn1_x509_v2 = { package = "tc_asn1_x509", version = "0.3.0" }
+tc_asn1_x500_v2 = { package = "tc_asn1_x500", version = "0.3.0" }
 tc_x509_v2 = { version = "0.1.0", path = "../tc_x509_v2" }
 tc_algo_v2 = { version = "0.1.0", path = "../../crypto/tc_algo_v2", features = ["sha", "macs"] }
 tc_zeroize = "0.1.0"

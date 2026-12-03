@@ -10,9 +10,9 @@ repository.workspace = true
 
 [dependencies]
 chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
-tc_asn1_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_v2", features = ["chrono"] }
-tc_asn1_x500_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x500_v2" }
-tc_asn1_x509_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x509_v2", features = ["chrono"] }
+tc_asn1_v2 = { package = "tc_asn1", version = "0.3.0", features = ["chrono"] }
+tc_asn1_x500_v2 = { package = "tc_asn1_x500", version = "0.3.0" }
+tc_asn1_x509_v2 = { package = "tc_asn1_x509", version = "0.3.0", features = ["chrono"] }
 tc_x509_v2 = { version = "0.1.0", path = "../tc_x509_v2" }
 
 [dev-dependencies]

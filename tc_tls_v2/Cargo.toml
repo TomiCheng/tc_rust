@@ -7,5 +7,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_asn1_v2 = { version = "0.3.0", path = "../asn1/tc_asn1_v2" }
-tc_asn1_x500_v2 = { version = "0.3.0", path = "../asn1/tc_asn1_x500_v2" }
+tc_asn1_v2 = { package = "tc_asn1", version = "0.3.0" }
+tc_asn1_x500_v2 = { package = "tc_asn1_x500", version = "0.3.0" }

@@ -11,13 +11,13 @@ repository.workspace = true
 [dependencies]
 chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 tc_algo_v2 = { version = "0.1.0", path = "../../crypto/tc_algo_v2", features = ["rsa", "sha"] }
-tc_asn1_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_v2", features = ["chrono"] }
+tc_asn1_v2 = { package = "tc_asn1", version = "0.3.0", features = ["chrono"] }
 tc_asn1_cmp_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cmp_v2" }
-tc_asn1_cms_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_cms_v2" }
+tc_asn1_cms_v2 = { package = "tc_asn1_cms", version = "0.1.0" }
 tc_asn1_ess_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_ess_v2" }
 tc_asn1_tsp_v2 = { version = "0.1.0", path = "../../asn1/tc_asn1_tsp_v2" }
-tc_asn1_x500_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x500_v2" }
-tc_asn1_x509_v2 = { version = "0.3.0", path = "../../asn1/tc_asn1_x509_v2", features = ["chrono"] }
+tc_asn1_x500_v2 = { package = "tc_asn1_x500", version = "0.3.0" }
+tc_asn1_x509_v2 = { package = "tc_asn1_x509", version = "0.3.0", features = ["chrono"] }
 tc_cms_v2 = { version = "0.1.0", path = "../tc_cms_v2" }
 tc_x509_v2 = { version = "0.1.0", path = "../tc_x509_v2" }
 
