@@ -1,10 +1,14 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
+use tc_asn1_icao::{CscaMasterList, DataGroupHash, IcaoId, LdsSecurityObject, LdsVersionInfo};
 use tc_asn1::{
     Asn1Error, Asn1OctetString, Asn1PrintableString, Decode, DecodingOptions, Encode,
     EncodingOptions,
 };
-use tc_asn1_icao::{CscaMasterList, DataGroupHash, IcaoId, LdsSecurityObject, LdsVersionInfo};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 const MASTER_LIST: &[u8] = include_bytes!("data/masterlist_content.der");
@@ -60,8 +64,11 @@ fn bc_security_object_is_version_1_only_with_version_info() {
     assert_eq!(der[2..5], [2, 1, 1]);
     der[4] = 0;
     assert_eq!(
-        LdsSecurityObject::decode_der(&der, &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(LdsSecurityObject::decode_der(
+            &der,
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 

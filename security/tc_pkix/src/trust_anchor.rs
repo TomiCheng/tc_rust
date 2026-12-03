@@ -4,6 +4,7 @@ use tc_asn1_x509::ext::NameConstraints;
 use tc_x509::cert::X509Certificate;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[allow(clippy::large_enum_variant)]
 enum Anchor {
     Certificate(X509Certificate),
     PublicKey {

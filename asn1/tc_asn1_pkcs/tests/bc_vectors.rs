@@ -1,11 +1,15 @@
-use tc_asn1::{
-    Asn1Any, Asn1Constructed, Asn1Error, Asn1OctetString, Asn1SequenceOf, Decode, DecodingOptions,
-    Encode, EncodingOptions, tag,
-};
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use tc_asn1_cms::content::ContentType;
 use tc_asn1_pkcs::{
     AuthenticatedSafe, CertificationRequest, ContentInfo, EncryptedData, EncryptedPrivateKeyInfo,
     Pfx, Pkcs12Algorithm, SafeBag,
+};
+use tc_asn1::{
+    Asn1Any, Asn1Constructed, Asn1Error, Asn1OctetString, Asn1SequenceOf, Decode, DecodingOptions,
+    Encode, EncodingOptions, tag,
 };
 
 const REQ1: &[u8] = include_bytes!("data/pkcs10_req1.der");
@@ -36,7 +40,7 @@ fn octets(content: &ContentInfo) -> Vec<u8> {
 }
 
 #[test]
-fn bc_certification_request_round_trips_byte_for_byte_under_der() -> Result<(), Asn1Error> {
+fn bc_certification_request_round_trips_byte_for_byte_under_der() -> std::io::Result<()> {
     let (len, request) = CertificationRequest::decode_der(REQ1, &DecodingOptions::default())?;
     assert_eq!(len, REQ1.len());
     assert_eq!(request.certification_request_info().version(), 0.into());
@@ -49,8 +53,12 @@ fn bc_certification_request_round_trips_byte_for_byte_under_der() -> Result<(), 
 #[test]
 fn bc_universal_string_request_is_rejected_because_its_name_is_not_ucs4() {
     assert_eq!(
-        CertificationRequest::decode(REQ2, &DecodingOptions::default()).unwrap_err(),
-        Asn1Error::MalformedValue
+        failure(CertificationRequest::decode(
+            REQ2,
+            &DecodingOptions::default()
+        ))
+        .unwrap_err(),
+        Failure::Asn1(Asn1Error::MalformedValue)
     );
 }
 

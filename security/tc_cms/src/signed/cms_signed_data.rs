@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cms::content::{CertificateChoices, ContentInfo, ContentType, SignedData};
+use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_x509::cert::X509Certificate;
 
 use crate::CmsError;
@@ -51,7 +51,8 @@ impl CmsSignedData {
     pub fn encode(&self) -> Result<Vec<u8>, CmsError> {
         let info = ContentInfo::new(ContentType::SIGNED_DATA.oid())
             .with_content(convert(&self.signed_data)?);
-        Ok(info.encode_to_vec(&EncodingOptions::DER)?)
+        info.encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)
     }
 
     // 串流讀出的：沒有內容，只有每個摘要演算法算出的摘要

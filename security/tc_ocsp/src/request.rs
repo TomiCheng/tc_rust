@@ -1,6 +1,6 @@
 use tc_algo::digest::DigestProvider;
-use tc_asn1::{Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_ocsp::{CertId, OcspId, OcspRequest, Request, Signature, TbsRequest};
+use tc_asn1::{Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x509::{
     alg::AlgorithmIdentifier,
     cert::Certificate,
@@ -11,7 +11,8 @@ use tc_x509::{
     operator::{signer::SignatureFactory, verifier::VerifierFactoryProvider},
 };
 
-use crate::{OcspError, der, sign, verify};
+use crate::OcspError;
+use crate::operations::{der, sign, verify};
 
 /// Builds a CertID from the certificate's issuer name and the issuer's public key.
 pub fn certificate_id(
@@ -23,7 +24,10 @@ pub fn certificate_id(
     if !certificate.issuer().equivalent(issuer.subject()) {
         return Err(OcspError::CertificateMismatch);
     }
-    let name = certificate.issuer().encode_to_vec(&EncodingOptions::DER)?;
+    let name = certificate
+        .issuer()
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(OcspError::Asn1)?;
     let key = issuer.subject_public_key_info().subject_public_key();
     Ok(CertId::new(
         AlgorithmIdentifier::new(digest.clone()),
@@ -42,7 +46,9 @@ pub fn request_for(cert_id: CertId, nonce: Option<&[u8]>) -> Result<OcspRequest,
                 "request nonce must contain at least 32 bytes",
             ));
         }
-        request = request.with_request_extensions(Extensions::new(vec![nonce_extension(nonce)?])?);
+        request = request.with_request_extensions(
+            Extensions::new(vec![nonce_extension(nonce)?]).map_err(OcspError::Asn1)?,
+        );
     }
     Ok(OcspRequest::new(request))
 }
@@ -52,7 +58,9 @@ pub fn nonce_extension(nonce: &[u8]) -> Result<Extension, OcspError> {
     if !(1..=128).contains(&nonce.len()) {
         return Err(OcspError::Malformed("nonce must contain 1 to 128 bytes"));
     }
-    let encoded = Asn1OctetString::new(nonce).encode_to_vec(&EncodingOptions::DER)?;
+    let encoded = Asn1OctetString::new(nonce)
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(OcspError::Asn1)?;
     Ok(Extension::new(OcspId::NONCE.oid(), false, &encoded))
 }
 

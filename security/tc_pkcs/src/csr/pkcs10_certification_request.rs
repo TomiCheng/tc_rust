@@ -1,8 +1,8 @@
 use std::io::Write;
 
 use tc_algo::Params;
-use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_pkcs::{CertificationRequest, Pkcs9Attribute};
+use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_x500::{Attribute, AttributeValue, Name};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;

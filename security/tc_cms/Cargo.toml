@@ -1,5 +1,6 @@
 [package]
 name = "tc_cms"
+publish = false
 description = "CMS signed, enveloped and authenticated data, after Bouncy Castle C#'s Org.BouncyCastle.Cms."
 version.workspace = true
 edition.workspace = true
@@ -12,11 +13,11 @@ chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rand_core = "0.10"
 tc_algo = { version = "0.1.0", path = "../../crypto/tc_algo", features = ["rsa", "sha", "aes", "des", "key-wrap", "pbe", "macs", "rc-cipher", "ec-agreement", "fp-custom", "fp-curve", "f2m-custom", "f2m-curve"] }
-tc_asn1 = { version = "0.2.1", features = ["std"] }
-tc_asn1_cms = { version = "0.1.0", path = "../../asn1/tc_asn1_cms", features = ["std"] }
+tc_asn1 = { version = "0.3.0" }
+tc_asn1_cms = { version = "0.1.0" }
 tc_asn1_pkcs = { version = "0.1.0", path = "../../asn1/tc_asn1_pkcs" }
-tc_asn1_x500 = "0.2.0"
-tc_asn1_x509 = { version = "0.2.0", features = ["chrono"] }
+tc_asn1_x500 = { version = "0.3.0" }
+tc_asn1_x509 = { version = "0.3.0", features = ["chrono"] }
 tc_x509 = { version = "0.1.0", path = "../tc_x509" }
 tc_zeroize = "0.1.0"
 tc_zlib = { version = "0.1.0", path = "../../util/tc_zlib" }

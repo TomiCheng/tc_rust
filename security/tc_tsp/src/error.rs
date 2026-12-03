@@ -2,8 +2,8 @@ use core::error::Error;
 use core::fmt;
 
 use tc_algo::AlgoError;
-use tc_asn1::Asn1Error;
 use tc_asn1_cmp::PkiFailureInfo;
+use tc_asn1::Asn1Error;
 use tc_cms::CmsError;
 use tc_x509::X509Error;
 
@@ -12,7 +12,7 @@ use tc_x509::X509Error;
 #[non_exhaustive]
 pub enum TspError {
     Algo(AlgoError),
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     X509(X509Error),
     Cms(CmsError),
     // token 的結構不是 RFC 3161 的，BC 建構 TimeStampToken 時的 TspValidationException
@@ -57,7 +57,7 @@ impl From<AlgoError> for TspError {
 
 impl From<Asn1Error> for TspError {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 
@@ -70,5 +70,11 @@ impl From<X509Error> for TspError {
 impl From<CmsError> for TspError {
     fn from(error: CmsError) -> Self {
         Self::Cms(error)
+    }
+}
+
+impl From<std::io::Error> for TspError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Asn1(error)
     }
 }

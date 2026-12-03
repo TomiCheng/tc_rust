@@ -119,7 +119,7 @@ impl Pkcs5Algorithm {
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use std::string::ToString;
 
     use tc_asn1::Asn1Oid;
 

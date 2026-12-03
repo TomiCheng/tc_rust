@@ -1,8 +1,8 @@
 use crate::{AgreementWithKdfError, EcdhKekParamsRef, UkmParams};
-use alloc::vec;
-use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::convert::Infallible;
+use std::vec;
+use std::vec::Vec;
 use tc_agreement::{Agreement, AgreementInit};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_kdf::{Kdf, KdfInit};

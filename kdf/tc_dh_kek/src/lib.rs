@@ -23,10 +23,6 @@
 //! # Ok::<(), Box<dyn core::error::Error>>(())
 //! ```
 
-#![no_std]
-
-extern crate alloc;
-
 mod dh_kek;
 mod params;
 

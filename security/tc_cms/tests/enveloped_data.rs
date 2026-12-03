@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use tc_algo::Params;
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::{Decode, DecodingOptions};
 use tc_asn1_pkcs::PrivateKeyInfo;
+use tc_asn1::{Decode, DecodingOptions};
 use tc_cms::enveloped::{
     CmsEnvelopedData, CmsEnvelopedDataGenerator, KekRecipientInfoGenerator, KeyAgreeKey,
     KeyAgreeRecipientInfoGenerator, KeyTransRecipientInfoGenerator, PasswordKey,
@@ -196,7 +196,10 @@ fn one_message_opens_for_each_kind_of_recipient_made_here() {
         &recipients[1],
         &PasswordKey::new("correct horse"),
     );
-    assert!(matches!(result, Err(tc_cms::CmsError::WrongRecipientKey)));
+    assert!(matches!(
+        result,
+        Err(tc_cms::CmsError::WrongRecipientKey)
+    ));
 }
 
 fn ec_recipient() -> X509Certificate {

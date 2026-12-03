@@ -9,11 +9,15 @@
 //! The octets are ciphertext. This crate neither decrypts them nor recognises
 //! the encryption scheme; algorithm parameters and ciphertext remain opaque.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
+    Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -29,7 +33,7 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 ///     Asn1OctetString::new(&[0xab, 0xcd]),
 /// );
 /// assert_eq!(info.encrypted_data().as_bytes(), &[0xab, 0xcd]);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct EncryptedPrivateKeyInfo {
@@ -74,31 +78,34 @@ impl fmt::Display for EncryptedPrivateKeyInfo {
 
 impl DecodeInner for EncryptedPrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let algorithm = fields.get()?;
-        let ciphertext = fields.get()?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(algorithm, ciphertext)))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let algorithm = fields.field(context)?;
+        let ciphertext = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(algorithm, ciphertext))
     }
 }
 
 impl EncodeContent for EncryptedPrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.encryption_algorithm.encoded_len(rules) + self.encrypted_data.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.encryption_algorithm.encode(rules, &mut out[at..])?;
-        at += self.encrypted_data.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encryption_algorithm.encode_to_writer(rules, out)?;
+        self.encrypted_data.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -112,21 +119,28 @@ impl EncodeTagged for EncryptedPrivateKeyInfo {}
 
 impl Encode for EncryptedPrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
 
-    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
+    use tc_asn1::{
+        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
+    };
     use tc_asn1_x509::alg::AlgorithmIdentifier;
 
     use super::EncryptedPrivateKeyInfo;
@@ -150,7 +164,7 @@ mod tests {
             EncodingOptions::DER,
         ] {
             let wire = info.encode_to_vec(&rules).unwrap();
-            assert_eq!(wire.len(), info.encoded_len(&rules));
+            assert_eq!(wire.len(), info.encoded_len(&rules) as usize);
             assert_eq!(
                 EncryptedPrivateKeyInfo::decode(&wire, &DecodingOptions::default())
                     .unwrap()
@@ -181,21 +195,33 @@ mod tests {
     #[test]
     fn encrypted_key_sequences_require_an_algorithm_then_octets_and_no_extra_field() {
         for (wire, error) in [
-            (&[0x30, 0][..], Asn1Error::Truncated),
-            (&[0x30, 6, 0x30, 4, 6, 2, 0x2a, 3][..], Asn1Error::Truncated),
-            (&[0x31, 0][..], Asn1Error::UnexpectedTag),
-            (&[0x30, 2, 4, 0][..], Asn1Error::UnexpectedTag),
+            (
+                &[0x30, 0][..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
+            (
+                &[0x30, 6, 0x30, 4, 6, 2, 0x2a, 3][..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
+            (&[0x31, 0][..], Failure::Asn1(Asn1Error::UnexpectedTag)),
+            (
+                &[0x30, 2, 4, 0][..],
+                Failure::Asn1(Asn1Error::UnexpectedTag),
+            ),
             (
                 &[0x30, 8, 0x30, 4, 6, 2, 0x2a, 3, 5, 0][..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
             (
                 &[0x30, 10, 0x30, 4, 6, 2, 0x2a, 3, 4, 0, 5, 0][..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
         ] {
             assert_eq!(
-                EncryptedPrivateKeyInfo::decode_der(wire, &DecodingOptions::default()),
+                failure(EncryptedPrivateKeyInfo::decode_der(
+                    wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }

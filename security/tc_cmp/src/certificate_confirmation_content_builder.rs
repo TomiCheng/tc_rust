@@ -1,6 +1,6 @@
 use tc_algo::digest::DigestProvider;
-use tc_asn1::{Asn1Integer, Asn1OctetString};
 use tc_asn1_cmp::{CertConfirmContent, CertStatus, CmpCertificate};
+use tc_asn1::{Asn1Integer, Asn1OctetString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use crate::{CertificateConfirmationContent, CmpError, certificate_status::certificate_hash};

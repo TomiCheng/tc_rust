@@ -1,10 +1,11 @@
 [package]
 name = "tc_tls"
+publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_asn1 = "0.2.0"
-tc_asn1_x500 = "0.2.0"
+tc_asn1 = { version = "0.3.0" }
+tc_asn1_x500 = { version = "0.3.0" }

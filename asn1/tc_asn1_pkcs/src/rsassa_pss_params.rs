@@ -13,10 +13,14 @@
 //! accepted under BER and rejected under DER. Encoding omits exact defaults.
 //! Algorithm suitability is left to the caller.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    Asn1Error, Asn1Integer, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
     EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -31,7 +35,7 @@ use crate::rsa_defaults;
 ///
 /// let params = RsassaPssParams::default_params();
 /// assert_eq!(params.encode_to_vec(&EncodingOptions::DER)?, [0x30, 0]);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RsassaPssParams {
@@ -129,32 +133,30 @@ impl fmt::Display for RsassaPssParams {
 
 impl DecodeInner for RsassaPssParams {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let hash_algorithm = fields.get_explicit_default([0xa0], Self::sha1())?;
-        let mask_gen_algorithm = fields.get_explicit_default([0xa1], Self::mgf1_sha1())?;
-        let salt_length = fields.get_explicit_default([0xa2], 20.into())?;
-        let trailer_field = fields.get_explicit_default([0xa3], 1.into())?;
-        fields.end()?;
-        Ok((
-            element.total_len(),
-            Self::new(
-                hash_algorithm,
-                mask_gen_algorithm,
-                salt_length,
-                trailer_field,
-            )?,
-        ))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let hash_algorithm = fields.field_explicit_default([0xa0], Self::sha1(), context)?;
+        let mask_gen_algorithm =
+            fields.field_explicit_default([0xa1], Self::mgf1_sha1(), context)?;
+        let salt_length = fields.field_explicit_default([0xa2], 20.into(), context)?;
+        let trailer_field = fields.field_explicit_default([0xa3], 1.into(), context)?;
+        fields.finish()?;
+        Ok(Self::new(
+            hash_algorithm,
+            mask_gen_algorithm,
+            salt_length,
+            trailer_field,
+        )?)
     }
 }
 
 impl EncodeContent for RsassaPssParams {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         let mut len = 0;
         if !rsa_defaults::is_sha1(&self.hash_algorithm) {
             len += Explicit::new(&[0xa0], &self.hash_algorithm).encoded_len(rules);
@@ -172,21 +174,24 @@ impl EncodeContent for RsassaPssParams {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if !rsa_defaults::is_sha1(&self.hash_algorithm) {
-            at += Explicit::new(&[0xa0], &self.hash_algorithm).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], &self.hash_algorithm).encode_to_writer(rules, out)?;
         }
         if !rsa_defaults::is_mgf1_sha1(&self.mask_gen_algorithm) {
-            at += Explicit::new(&[0xa1], &self.mask_gen_algorithm).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], &self.mask_gen_algorithm).encode_to_writer(rules, out)?;
         }
         if self.salt_length.as_bytes() != [20] {
-            at += Explicit::new(&[0xa2], &self.salt_length).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa2], &self.salt_length).encode_to_writer(rules, out)?;
         }
         if self.trailer_field.as_bytes() != [1] {
-            at += Explicit::new(&[0xa3], &self.trailer_field).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa3], &self.trailer_field).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -200,19 +205,24 @@ impl EncodeTagged for RsassaPssParams {}
 
 impl Encode for RsassaPssParams {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{string::ToString, vec, vec::Vec};
+    use crate::test_util::{Failure, failure};
+    use std::{string::ToString, vec, vec::Vec};
 
     use tc_asn1::{
         Asn1Error, Asn1Integer, Asn1Null, Asn1Object, Decode, DecodingOptions, Encode,
@@ -297,8 +307,11 @@ mod tests {
                 defaults
             );
             assert_eq!(
-                RsassaPssParams::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::NotDer)
+                failure(RsassaPssParams::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::NotDer))
             );
             together.extend_from_slice(&content);
         }
@@ -310,8 +323,11 @@ mod tests {
             defaults
         );
         assert_eq!(
-            RsassaPssParams::decode_der(&wire, &DecodingOptions::default()),
-            Err(Asn1Error::NotDer)
+            failure(RsassaPssParams::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::NotDer))
         );
     }
 
@@ -339,16 +355,17 @@ mod tests {
             EncodingOptions::DER,
         ] {
             let wire = params.encode_to_vec(&rules).unwrap();
-            assert_eq!(wire.len(), params.encoded_len(&rules));
+            assert_eq!(wire.len(), params.encoded_len(&rules) as usize);
             assert_eq!(
                 RsassaPssParams::decode(&wire, &DecodingOptions::default())
                     .unwrap()
                     .1,
                 params
             );
-            let mut content = vec![0; params.content_len(&rules)];
+            let mut content = vec![0; params.content_len(&rules) as usize];
             assert_eq!(
-                params.encode_content(&rules, &mut content).unwrap(),
+                crate::writer_test_util::write_sequence_contents(&params, &rules, &mut content)
+                    .unwrap(),
                 content.len()
             );
         }
@@ -397,8 +414,11 @@ mod tests {
     fn pss_fields_require_explicit_wrappers_and_schema_order() {
         let implicit = [0x30, 0x0b, 0xa0, 9, 6, 5, 0x2b, 0x0e, 3, 2, 0x1a, 5, 0];
         assert_eq!(
-            RsassaPssParams::decode_der(&implicit, &DecodingOptions::default()),
-            Err(Asn1Error::UnexpectedTag)
+            failure(RsassaPssParams::decode_der(
+                &implicit,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::UnexpectedTag))
         );
         let nondefault = AlgorithmIdentifier::new(Pkcs1Algorithm::SHA256.oid());
         let a0 = Explicit::new(&[0xa0], &nondefault)
@@ -411,17 +431,29 @@ mod tests {
             let mut content = first.clone();
             content.extend_from_slice(second);
             assert_eq!(
-                RsassaPssParams::decode_der(&sequence(&content), &DecodingOptions::default()),
-                Err(Asn1Error::TrailingData)
+                failure(RsassaPssParams::decode_der(
+                    &sequence(&content),
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Kind(std::io::ErrorKind::InvalidData))
             );
         }
         for (wire, error) in [
-            (&[0x31, 0][..], Asn1Error::UnexpectedTag),
-            (&[0x30, 2, 0xa0, 0][..], Asn1Error::Truncated),
-            (&[0x30, 2, 5, 0][..], Asn1Error::TrailingData),
+            (&[0x31, 0][..], Failure::Asn1(Asn1Error::UnexpectedTag)),
+            (
+                &[0x30, 2, 0xa0, 0][..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
+            (
+                &[0x30, 2, 5, 0][..],
+                Failure::Kind(std::io::ErrorKind::InvalidData),
+            ),
         ] {
             assert_eq!(
-                RsassaPssParams::decode_der(wire, &DecodingOptions::default()),
+                failure(RsassaPssParams::decode_der(
+                    wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }
@@ -429,8 +461,11 @@ mod tests {
         content[1] += 2;
         content.extend_from_slice(&[5, 0]);
         assert_eq!(
-            RsassaPssParams::decode_der(&sequence(&content), &DecodingOptions::default()),
-            Err(Asn1Error::TrailingData)
+            failure(RsassaPssParams::decode_der(
+                &sequence(&content),
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::InvalidData))
         );
     }
 
@@ -459,14 +494,20 @@ mod tests {
                 .encode_to_vec(&EncodingOptions::DER)
                 .unwrap();
             assert_eq!(
-                RsassaPssParams::decode_der(&sequence(&content), &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(RsassaPssParams::decode_der(
+                    &sequence(&content),
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         let wire = [0x30, 5, 0xa2, 3, 2, 1, 0xff];
         assert_eq!(
-            RsassaPssParams::decode_der(&wire, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(RsassaPssParams::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 

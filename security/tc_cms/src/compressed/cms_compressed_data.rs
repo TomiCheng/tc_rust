@@ -1,7 +1,7 @@
 use std::io::Read;
 
-use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cms::content::{CompressedData, ContentInfo, ContentType};
+use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_zlib::{InflateOptions, ZlibReader};
 
 use crate::CmsError;
@@ -32,7 +32,8 @@ impl CmsCompressedData {
     pub fn encode(&self) -> Result<Vec<u8>, CmsError> {
         let info =
             ContentInfo::new(ContentType::COMPRESSED_DATA.oid()).with_content(convert(&self.data)?);
-        Ok(info.encode_to_vec(&EncodingOptions::DER)?)
+        info.encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)
     }
 
     pub fn compressed_data(&self) -> &CompressedData {

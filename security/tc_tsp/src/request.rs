@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Integer, Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_tsp::{MessageImprint, TimeStampReq};
+use tc_asn1::{Asn1Integer, Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::ext::{Extension, Extensions};
 

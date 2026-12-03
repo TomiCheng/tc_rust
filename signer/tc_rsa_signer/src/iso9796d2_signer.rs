@@ -1,9 +1,9 @@
 use crate::Iso9796d2Error;
 use crate::iso_trailers::{self, TRAILER_IMPLICIT, trailer_length};
-use alloc::string::ToString;
-use alloc::vec;
-use alloc::vec::Vec;
 use core::fmt::Display;
+use std::string::ToString;
+use std::vec;
+use std::vec::Vec;
 use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDirection};
 use tc_bigint::PaddedBigUint;
 use tc_constant_time::fixed_time_eq;

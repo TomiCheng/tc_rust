@@ -1,8 +1,4 @@
 use tc_algo::{AlgoBuilder, DefaultAlgoBuilder};
-use tc_asn1::{
-    Asn1Any, Asn1BitString, Asn1OctetString, Asn1Utf8String, Decode, DecodingOptions, Encode,
-    EncodingOptions,
-};
 use tc_asn1_cmp::{
     PkiBody,
     crmf::{
@@ -10,6 +6,10 @@ use tc_asn1_cmp::{
         PkMacValue, PkiArchiveOptions, PkiPublicationInfo, PopoSigningKey, ProofOfPossession,
         SinglePubInfo, SubsequentMessage,
     },
+};
+use tc_asn1::{
+    Asn1Any, Asn1BitString, Asn1OctetString, Asn1Utf8String, Decode, DecodingOptions, Encode,
+    EncodingOptions,
 };
 use tc_asn1_x509::{alg::AlgorithmIdentifier, name::GeneralName};
 use tc_crmf::{

@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cms::content::{ContentInfo, ContentType, EncryptedData};
+use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -31,7 +31,8 @@ impl CmsEncryptedData {
     pub fn encode(&self) -> Result<Vec<u8>, CmsError> {
         let info =
             ContentInfo::new(ContentType::ENCRYPTED_DATA.oid()).with_content(convert(&self.data)?);
-        Ok(info.encode_to_vec(&EncodingOptions::DER)?)
+        info.encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)
     }
 
     pub fn encrypted_data(&self) -> &EncryptedData {

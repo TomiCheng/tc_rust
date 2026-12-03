@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1OctetString, Asn1Oid, tag};
 use tc_asn1_cms::content::{ContentInfo, ContentType, DigestedData};
+use tc_asn1::{Asn1OctetString, Asn1Oid, tag};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 use crate::CmsError;

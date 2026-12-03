@@ -11,11 +11,15 @@
 //! The general SEC 1 parameter choices are retained. RFC 5915's named-curve
 //! and parameter-presence requirements belong to the consuming profile.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Decode, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1BitString, Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeInner, DecodingContext,
+    Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -42,7 +46,7 @@ use crate::ec::X962Parameters;
 /// assert_eq!(decoded, key);
 /// let octets = decoded.into_private_key();
 /// assert_eq!(octets.as_bytes().len(), 32);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct EcPrivateKey {
@@ -153,28 +157,28 @@ impl fmt::Debug for EcPrivateKey {
 
 impl DecodeInner for EcPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        if fields.get::<Asn1Integer>()?.as_bytes() != [1] {
-            return Err(Asn1Error::MalformedValue);
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        if fields.field::<Asn1Integer>(context)?.as_bytes() != [1] {
+            return Err(Asn1Error::MalformedValue.into());
         }
         // The key lives in the container from here on, so an error below drops
         // and wipes it.
-        let mut value = Self::new(fields.get()?)?;
-        value.parameters = fields.get_explicit_opt::<X962Parameters>([0xa0])?;
-        value.public_key = fields.get_explicit_opt::<Asn1BitString>([0xa1])?;
-        fields.end()?;
-        Ok((element.total_len(), value))
+        let mut value = Self::new(fields.field(context)?)?;
+        value.parameters = fields.field_explicit_opt::<X962Parameters>([0xa0], context)?;
+        value.public_key = fields.field_explicit_opt::<Asn1BitString>([0xa1], context)?;
+        fields.finish()?;
+        Ok(value)
     }
 }
 
 impl EncodeContent for EcPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         3 + self.private_key.encoded_len(rules)
             + self
                 .parameters
@@ -187,19 +191,20 @@ impl EncodeContent for EcPrivateKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        out.get_mut(..3)
-            .ok_or(Asn1Error::BufferTooSmall)?
-            .copy_from_slice(&[2, 1, 1]);
-        let mut at = 3;
-        at += self.private_key.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        Asn1Integer::from(1).encode_to_writer(rules, out)?;
+        self.private_key.encode_to_writer(rules, out)?;
         if let Some(v) = &self.parameters {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.public_key {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -213,19 +218,24 @@ impl EncodeTagged for EcPrivateKey {}
 
 impl Encode for EcPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{format, vec};
+    use crate::test_util::{Failure, failure};
+    use std::{format, vec};
 
     use tc_asn1::{
         Asn1BitString, Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
@@ -300,25 +310,28 @@ mod tests {
         for (wire, error) in [
             (
                 &b"\x30\x05\x02\x01\x01\x04\x00"[..],
-                Asn1Error::MalformedValue,
+                Failure::Asn1(Asn1Error::MalformedValue),
             ),
             (
                 &b"\x30\x06\x02\x01\x00\x04\x01\x01"[..],
-                Asn1Error::MalformedValue,
+                Failure::Asn1(Asn1Error::MalformedValue),
             ),
             (
                 &b"\x30\x0f\x02\x01\x01\x04\x01\x01\xa1\x03\x03\x01\x00\xa0\x02\x05\x00"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
             // Raw OID contents for 0.4.0, rather than an OID TLV inside [0].
             (
                 &b"\x30\x0a\x02\x01\x01\x04\x01\x01\xa0\x02\x04\x00"[..],
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
-            (&b"\x30\x03\x02\x01\x01"[..], Asn1Error::Truncated),
+            (
+                &b"\x30\x03\x02\x01\x01"[..],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
         ] {
             assert_eq!(
-                EcPrivateKey::decode_der(wire, &DecodingOptions::default()),
+                failure(EcPrivateKey::decode_der(wire, &DecodingOptions::default())),
                 Err(error)
             );
         }

@@ -370,7 +370,7 @@ impl Context<'_> {
             {
                 continue;
             }
-            if !self.fresh(crl, true) || crls.iter().any(|c| *c == crl) {
+            if !self.fresh(crl, true) || crls.contains(&crl) {
                 continue;
             }
             crls.push(crl);
@@ -449,7 +449,7 @@ impl Context<'_> {
             if idp_value(crl) != complete_idp_value {
                 continue;
             }
-            if !self.fresh(crl, false) || deltas.iter().any(|c| *c == crl) {
+            if !self.fresh(crl, false) || deltas.contains(&crl) {
                 continue;
             }
             // 只留關鍵的 deltaCRLIndicator

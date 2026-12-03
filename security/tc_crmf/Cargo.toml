@@ -1,5 +1,6 @@
 [package]
 name = "tc_crmf"
+publish = false
 description = "CRMF certificate request messages, after Bouncy Castle C#'s Org.BouncyCastle.Crmf."
 version.workspace = true
 edition.workspace = true
@@ -11,9 +12,9 @@ repository.workspace = true
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 rand_core.workspace = true
 tc_asn1_cmp = { version = "0.1.0", path = "../../asn1/tc_asn1_cmp" }
-tc_asn1 = { version = "0.2.0", features = ["std"] }
-tc_asn1_x509 = "0.2.0"
-tc_asn1_x500 = "0.2.0"
+tc_asn1 = { version = "0.3.0" }
+tc_asn1_x509 = { version = "0.3.0" }
+tc_asn1_x500 = { version = "0.3.0" }
 tc_x509 = { version = "0.1.0", path = "../tc_x509" }
 tc_algo = { version = "0.1.0", path = "../../crypto/tc_algo", features = ["sha", "macs"] }
 tc_zeroize = "0.1.0"

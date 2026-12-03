@@ -18,13 +18,16 @@
 //! Private-key octets are opaque, including any algorithm-specific inner encoding.
 //! This container omits empty attribute lists and rejects a present empty set.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Asn1SetOf, Decode,
-    DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit,
-    Tagged, tag,
+    Asn1BitString, Asn1Error, Asn1Integer, Asn1OctetString, Asn1SetOf, Decode, DecodeInner,
+    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
 };
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -49,7 +52,7 @@ use tc_zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 /// );
 /// assert_eq!(info.version(), 0);
 /// assert_eq!(info.into_private_key().as_bytes(), &[4, 2, 0x11, 0x22]);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct PrivateKeyInfo {
@@ -155,23 +158,23 @@ impl fmt::Debug for PrivateKeyInfo {
 
 impl DecodeInner for PrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let version: Asn1Integer = fields.get()?;
-        let algorithm = fields.get()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let version: Asn1Integer = fields.field(context)?;
+        let algorithm = fields.field(context)?;
         // The key lives in the container from here on, so an error below drops
         // and wipes it.
-        let mut value = Self::new(algorithm, fields.get()?);
-        let attributes = fields.get_implicit_opt::<Asn1SetOf<Attribute>>([0xa0])?;
-        let public_key = fields.get_implicit_opt::<Asn1BitString>([0x81])?;
-        fields.end()?;
+        let mut value = Self::new(algorithm, fields.field(context)?);
+        let attributes = fields.field_implicit_opt::<Asn1SetOf<Attribute>>([0xa0], context)?;
+        let public_key = fields.field_implicit_opt::<Asn1BitString>([0x81], context)?;
+        fields.finish()?;
         if let Some(attributes) = attributes {
             if attributes.members().is_empty() {
-                return Err(Asn1Error::MalformedValue);
+                return Err(Asn1Error::MalformedValue.into());
             }
             value = value.with_attributes(attributes.into_members())?;
         }
@@ -179,15 +182,15 @@ impl DecodeInner for PrivateKeyInfo {
             value = value.with_public_key(public_key);
         }
         if version.as_bytes() != [value.version()] {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for PrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         3 + self.algorithm.encoded_len(rules)
             + self.private_key.encoded_len(rules)
             + if self.attributes.members().is_empty() {
@@ -202,20 +205,25 @@ impl EncodeContent for PrivateKeyInfo {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        out.get_mut(..3)
-            .ok_or(Asn1Error::BufferTooSmall)?
-            .copy_from_slice(&[2, 1, self.version()]);
-        let mut at = 3;
-        at += self.algorithm.encode(rules, &mut out[at..])?;
-        at += self.private_key.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        out.primitive(
+            tc_asn1::tag::INTEGER,
+            tc_asn1::Asn1Length::Definite(1),
+        )?;
+        out.value(&[self.version()])?;
+        self.algorithm.encode_to_writer(rules, out)?;
+        self.private_key.encode_to_writer(rules, out)?;
         if !self.attributes.members().is_empty() {
-            at += Implicit::new(&[0xa0], &self.attributes).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa0], &self.attributes).encode_to_writer(rules, out)?;
         }
         if let Some(key) = &self.public_key {
-            at += Implicit::new(&[0x81], key).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0x81], key).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -229,19 +237,24 @@ impl EncodeTagged for PrivateKeyInfo {}
 
 impl Encode for PrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{format, vec, vec::Vec};
+    use crate::test_util::{Failure, failure};
+    use std::{format, vec, vec::Vec};
 
     use tc_asn1::{
         Asn1BitString, Asn1Error, Asn1OctetString, Asn1Oid, Decode, DecodingOptions, Encode,
@@ -357,16 +370,21 @@ mod tests {
                     EncodingOptions::DER,
                 ] {
                     let wire = info.encode_to_vec(&rules).unwrap();
-                    assert_eq!(wire.len(), info.encoded_len(&rules));
+                    assert_eq!(wire.len(), info.encoded_len(&rules) as usize);
                     assert_eq!(
                         PrivateKeyInfo::decode(&wire, &DecodingOptions::default())
                             .unwrap()
                             .1,
                         info
                     );
-                    let mut content = vec![0; info.content_len(&rules)];
+                    let mut content = vec![0; info.content_len(&rules) as usize];
                     assert_eq!(
-                        info.encode_content(&rules, &mut content).unwrap(),
+                        crate::writer_test_util::write_sequence_contents(
+                            &info,
+                            &rules,
+                            &mut content
+                        )
+                        .unwrap(),
                         content.len()
                     );
                 }
@@ -388,8 +406,11 @@ mod tests {
         );
         let wire = append(vector(), &[0xa0, 0]);
         assert_eq!(
-            PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(PrivateKeyInfo::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 
@@ -399,14 +420,20 @@ mod tests {
             let mut wire = vector();
             wire[4] = version;
             assert_eq!(
-                PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(PrivateKeyInfo::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         let wire = append(vector(), &[0x81, 2, 0, 0xab]);
         assert_eq!(
-            PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(PrivateKeyInfo::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 
@@ -418,29 +445,38 @@ mod tests {
         let mut reversed = append(append(vector(), &[0x81, 2, 0, 0xab]), &attribute_field);
         reversed[4] = 1;
         for (wire, error) in [
-            (vec![0x30, 3, 2, 1, 0], Asn1Error::Truncated),
+            (
+                vec![0x30, 3, 2, 1, 0],
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
+            ),
             (
                 vec![0x30, 10, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70],
-                Asn1Error::Truncated,
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
             ),
-            (wrong_tag, Asn1Error::UnexpectedTag),
-            (append(vector(), &[5, 0]), Asn1Error::TrailingData),
+            (wrong_tag, Failure::Asn1(Asn1Error::UnexpectedTag)),
+            (
+                append(vector(), &[5, 0]),
+                Failure::Kind(std::io::ErrorKind::InvalidData),
+            ),
             (
                 append(vector(), &[0xa0, 2, 0x31, 0]),
-                Asn1Error::UnexpectedTag,
+                Failure::Asn1(Asn1Error::UnexpectedTag),
             ),
             (
                 append(vector(), &[0xa1, 4, 3, 2, 0, 0xab]),
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
-            (reversed, Asn1Error::TrailingData),
+            (reversed, Failure::Kind(std::io::ErrorKind::InvalidData)),
             (
                 append(append(vector(), &attribute_field), &attribute_field),
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
         ] {
             assert_eq!(
-                PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default()),
+                failure(PrivateKeyInfo::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }
@@ -448,12 +484,19 @@ mod tests {
             append(append(vector(), &[0x81, 2, 0, 0xab]), &[0x81, 2, 0, 0xab]);
         duplicate_public[4] = 1;
         assert_eq!(
-            PrivateKeyInfo::decode_der(&duplicate_public, &DecodingOptions::default()),
-            Err(Asn1Error::TrailingData)
+            failure(PrivateKeyInfo::decode_der(
+                &duplicate_public,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::InvalidData))
         );
         assert_eq!(
-            sample().encode_content(&EncodingOptions::DER, &mut [0; 2]),
-            Err(Asn1Error::BufferTooSmall)
+            failure(crate::writer_test_util::write_sequence_contents(
+                &sample(),
+                &EncodingOptions::DER,
+                &mut [0; 2]
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::WriteZero))
         );
     }
 
@@ -497,8 +540,11 @@ mod tests {
             vector()
         );
         assert_eq!(
-            PrivateKeyInfo::decode_der(&indefinite, &DecodingOptions::default()),
-            Err(Asn1Error::NotDer)
+            failure(PrivateKeyInfo::decode_der(
+                &indefinite,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::NotDer))
         );
     }
 }

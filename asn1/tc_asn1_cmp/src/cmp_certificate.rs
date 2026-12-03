@@ -9,9 +9,13 @@
 //! Bouncy Castle accepts any context-specific explicit tag for another
 //! certificate format and keeps it as found; so does this type.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Any, Asn1Error, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, tag,
+    Asn1Any, Asn1Error, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, tag,
 };
 use tc_asn1_x509::cert::Certificate;
 
@@ -31,17 +35,20 @@ pub enum CmpCertificate {
 impl DecodeInner for CmpCertificate {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::SEQUENCE => Self::X509v3PkCert(element.decode_as(context)?),
-            [tag] if tag & 0xe0 == 0xa0 => Self::OtherCert(element.decode_as(context)?),
-            _ => return Err(Asn1Error::UnexpectedTag),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::SEQUENCE => {
+                Self::X509v3PkCert(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            [tag] if tag & 0xe0 == 0xa0 => {
+                Self::OtherCert(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -50,7 +57,7 @@ impl Decode for CmpCertificate {}
 impl EncodeContent for CmpCertificate {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::X509v3PkCert(inner) => inner.content_len(rules),
             Self::OtherCert(inner) => inner.content_len(rules),
@@ -58,10 +65,14 @@ impl EncodeContent for CmpCertificate {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::X509v3PkCert(inner) => inner.encode_content(rules, out),
-            Self::OtherCert(inner) => inner.encode_content(rules, out),
+            Self::X509v3PkCert(inner) => inner.encode_content_to_writer(rules, out),
+            Self::OtherCert(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -70,7 +81,7 @@ impl EncodeTagged for CmpCertificate {}
 
 impl Encode for CmpCertificate {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::X509v3PkCert(inner) => inner.encoded_len(rules),
             Self::OtherCert(inner) => inner.encoded_len(rules),
@@ -78,10 +89,14 @@ impl Encode for CmpCertificate {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::X509v3PkCert(inner) => inner.encode(rules, out),
-            Self::OtherCert(inner) => inner.encode(rules, out),
+            Self::X509v3PkCert(inner) => inner.encode_to_writer(rules, out),
+            Self::OtherCert(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }

@@ -16,10 +16,15 @@
 //!
 //! `tsa` is a CHOICE, so its tag is explicit despite the module's implicit tags.
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Boolean, Asn1Error, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Asn1Ref, Children, Decode,
-    DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
-    EncodingOptions, Explicit, Implicit, Tagged, tag,
+    Asn1Boolean, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Decode, DecodeContent, DecodeInner,
+    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Implicit,
+    Tagged, tag,
 };
 use tc_asn1_x509::ext::Extensions;
 use tc_asn1_x509::name::GeneralName;
@@ -168,20 +173,27 @@ impl TstInfo {
 }
 
 impl DecodeContent for TstInfo {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version: Asn1Integer = fields.get()?;
-        let policy = fields.get()?;
-        let message_imprint = fields.get()?;
-        let serial_number = fields.get()?;
-        let gen_time = fields.get()?;
-        let accuracy = fields.get_opt()?;
-        let ordering = fields.get_default(Asn1Boolean::from(false))?.is_true();
-        let nonce = fields.get_opt()?;
-        let tsa = fields.get_explicit_opt::<GeneralName>([0xa0])?;
-        let extensions = fields.get_implicit_opt([0xa1])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version: Asn1Integer = fields.field(context)?;
+        let policy = fields.field(context)?;
+        let message_imprint = fields.field(context)?;
+        let serial_number = fields.field(context)?;
+        let gen_time = fields.field(context)?;
+        let accuracy = fields.field_opt(context)?;
+        let ordering = fields
+            .field_default(Asn1Boolean::from(false), context)?
+            .is_true();
+        let nonce = fields.field_opt(context)?;
+        let tsa = fields.field_explicit_opt::<GeneralName>([0xa0], context)?;
+        let extensions = fields.field_implicit_opt([0xa1], context)?;
+        fields.finish()?;
         let mut value = Self {
             version: None,
             policy,
@@ -203,19 +215,17 @@ impl DecodeContent for TstInfo {
 
 impl DecodeInner for TstInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for TstInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version().encoded_len(rules)
             + self.policy.encoded_len(rules)
             + self.message_imprint.encoded_len(rules)
@@ -239,28 +249,32 @@ impl EncodeContent for TstInfo {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.version().encode(rules, out)?;
-        at += self.policy.encode(rules, &mut out[at..])?;
-        at += self.message_imprint.encode(rules, &mut out[at..])?;
-        at += self.serial_number.encode(rules, &mut out[at..])?;
-        at += self.gen_time.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.version().encode_to_writer(rules, out)?;
+        self.policy.encode_to_writer(rules, out)?;
+        self.message_imprint.encode_to_writer(rules, out)?;
+        self.serial_number.encode_to_writer(rules, out)?;
+        self.gen_time.encode_to_writer(rules, out)?;
         if let Some(v) = &self.accuracy {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
         if self.ordering {
-            at += Asn1Boolean::from(true).encode(rules, &mut out[at..])?;
+            Asn1Boolean::from(true).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.nonce {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.tsa {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.extensions {
-            at += Implicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -274,12 +288,16 @@ impl EncodeTagged for TstInfo {}
 
 impl Encode for TstInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

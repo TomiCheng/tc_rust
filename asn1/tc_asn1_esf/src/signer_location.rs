@@ -8,11 +8,16 @@
 //! PostalAddress ::= SEQUENCE SIZE (1..6) OF DirectoryString
 //! ```
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Asn1SequenceOf, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1Error, Asn1SequenceOf, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x500::DirectoryString;
 
@@ -91,16 +96,21 @@ fn postal_lines(
 }
 
 impl DecodeContent for SignerLocation {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let country_name = fields.get_explicit_opt::<DirectoryString>([0xa0])?;
-        let locality_name = fields.get_explicit_opt::<DirectoryString>([0xa1])?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let country_name = fields.field_explicit_opt::<DirectoryString>([0xa0], context)?;
+        let locality_name = fields.field_explicit_opt::<DirectoryString>([0xa1], context)?;
         let postal_address = fields
-            .get_explicit_opt::<Asn1SequenceOf<DirectoryString>>([0xa2])?
+            .field_explicit_opt::<Asn1SequenceOf<DirectoryString>>([0xa2], context)?
             .map(postal_lines)
             .transpose()?;
-        fields.end()?;
+        fields.finish()?;
         let value = Self {
             country_name,
             locality_name,
@@ -112,19 +122,17 @@ impl DecodeContent for SignerLocation {
 
 impl DecodeInner for SignerLocation {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for SignerLocation {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.country_name
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa0], v).encoded_len(rules))
@@ -139,18 +147,21 @@ impl EncodeContent for SignerLocation {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.country_name {
-            at += Explicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.locality_name {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.postal_address {
-            at += Explicit::new(&[0xa2], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa2], v).encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -164,12 +175,16 @@ impl EncodeTagged for SignerLocation {}
 
 impl Encode for SignerLocation {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

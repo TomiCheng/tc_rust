@@ -35,11 +35,15 @@
 //! The module uses explicit tags. `CertAnnContent` is a `CmpCertificate` and
 //! `NestedMessageContent` is `PKIMessages`.
 
-use tc_asn1::{
-    Asn1Error, Asn1Null, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, Explicit,
-};
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1_pkcs::CertificationRequest;
+use tc_asn1::{
+    Asn1Error, Asn1Null, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Explicit,
+};
 
 use crate::crmf::CertReqMessages;
 use crate::{
@@ -116,177 +120,44 @@ impl DecodeInner for PkiBody {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// A NULL alternative with contents is `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            [0xa0] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Ir(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa1] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Ip(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa2] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Cr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa3] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Cp(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa4] => {
-                let mut inner = element.children(context)?;
-                let value = Self::P10cr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa5] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Popdecc(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa6] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Popdecr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa7] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Kur(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa8] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Kup(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xa9] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Krr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xaa] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Krp(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xab] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Rr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xac] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Rp(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xad] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Ccr(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xae] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Ccp(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xaf] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Ckuann(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb0] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Cann(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb1] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Rann(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb2] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Crlann(inner.get()?);
-                inner.end()?;
-                value
-            }
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            [0xa0] => Self::Ir(reader.decode_explicit(context)?),
+            [0xa1] => Self::Ip(reader.decode_explicit(context)?),
+            [0xa2] => Self::Cr(reader.decode_explicit(context)?),
+            [0xa3] => Self::Cp(reader.decode_explicit(context)?),
+            [0xa4] => Self::P10cr(reader.decode_explicit(context)?),
+            [0xa5] => Self::Popdecc(reader.decode_explicit(context)?),
+            [0xa6] => Self::Popdecr(reader.decode_explicit(context)?),
+            [0xa7] => Self::Kur(reader.decode_explicit(context)?),
+            [0xa8] => Self::Kup(reader.decode_explicit(context)?),
+            [0xa9] => Self::Krr(reader.decode_explicit(context)?),
+            [0xaa] => Self::Krp(reader.decode_explicit(context)?),
+            [0xab] => Self::Rr(reader.decode_explicit(context)?),
+            [0xac] => Self::Rp(reader.decode_explicit(context)?),
+            [0xad] => Self::Ccr(reader.decode_explicit(context)?),
+            [0xae] => Self::Ccp(reader.decode_explicit(context)?),
+            [0xaf] => Self::Ckuann(reader.decode_explicit(context)?),
+            [0xb0] => Self::Cann(reader.decode_explicit(context)?),
+            [0xb1] => Self::Rann(reader.decode_explicit(context)?),
+            [0xb2] => Self::Crlann(reader.decode_explicit(context)?),
             [0xb3] => {
-                let mut inner = element.children(context)?;
-                inner.get::<Asn1Null>()?;
-                inner.end()?;
+                reader.decode_explicit::<Asn1Null>(context)?;
                 Self::Pkiconf
             }
-            [0xb4] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Nested(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb5] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Genm(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb6] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Genp(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb7] => {
-                let mut inner = element.children(context)?;
-                let value = Self::Error(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb8] => {
-                let mut inner = element.children(context)?;
-                let value = Self::CertConf(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xb9] => {
-                let mut inner = element.children(context)?;
-                let value = Self::PollReq(inner.get()?);
-                inner.end()?;
-                value
-            }
-            [0xba] => {
-                let mut inner = element.children(context)?;
-                let value = Self::PollRep(inner.get()?);
-                inner.end()?;
-                value
-            }
-            _ => return Err(Asn1Error::UnexpectedTag),
+            [0xb4] => Self::Nested(reader.decode_explicit(context)?),
+            [0xb5] => Self::Genm(reader.decode_explicit(context)?),
+            [0xb6] => Self::Genp(reader.decode_explicit(context)?),
+            [0xb7] => Self::Error(reader.decode_explicit(context)?),
+            [0xb8] => Self::CertConf(reader.decode_explicit(context)?),
+            [0xb9] => Self::PollReq(reader.decode_explicit(context)?),
+            [0xba] => Self::PollRep(reader.decode_explicit(context)?),
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -295,7 +166,7 @@ impl Decode for PkiBody {}
 impl EncodeContent for PkiBody {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Ir(inner) => inner.encoded_len(rules),
             Self::Ip(inner) => inner.encoded_len(rules),
@@ -328,35 +199,39 @@ impl EncodeContent for PkiBody {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Ir(inner) => inner.encode(rules, out),
-            Self::Ip(inner) => inner.encode(rules, out),
-            Self::Cr(inner) => inner.encode(rules, out),
-            Self::Cp(inner) => inner.encode(rules, out),
-            Self::P10cr(inner) => inner.encode(rules, out),
-            Self::Popdecc(inner) => inner.encode(rules, out),
-            Self::Popdecr(inner) => inner.encode(rules, out),
-            Self::Kur(inner) => inner.encode(rules, out),
-            Self::Kup(inner) => inner.encode(rules, out),
-            Self::Krr(inner) => inner.encode(rules, out),
-            Self::Krp(inner) => inner.encode(rules, out),
-            Self::Rr(inner) => inner.encode(rules, out),
-            Self::Rp(inner) => inner.encode(rules, out),
-            Self::Ccr(inner) => inner.encode(rules, out),
-            Self::Ccp(inner) => inner.encode(rules, out),
-            Self::Ckuann(inner) => inner.encode(rules, out),
-            Self::Cann(inner) => inner.encode(rules, out),
-            Self::Rann(inner) => inner.encode(rules, out),
-            Self::Crlann(inner) => inner.encode(rules, out),
-            Self::Pkiconf => Asn1Null.encode(rules, out),
-            Self::Nested(inner) => inner.encode(rules, out),
-            Self::Genm(inner) => inner.encode(rules, out),
-            Self::Genp(inner) => inner.encode(rules, out),
-            Self::Error(inner) => inner.encode(rules, out),
-            Self::CertConf(inner) => inner.encode(rules, out),
-            Self::PollReq(inner) => inner.encode(rules, out),
-            Self::PollRep(inner) => inner.encode(rules, out),
+            Self::Ir(inner) => inner.encode_to_writer(rules, out),
+            Self::Ip(inner) => inner.encode_to_writer(rules, out),
+            Self::Cr(inner) => inner.encode_to_writer(rules, out),
+            Self::Cp(inner) => inner.encode_to_writer(rules, out),
+            Self::P10cr(inner) => inner.encode_to_writer(rules, out),
+            Self::Popdecc(inner) => inner.encode_to_writer(rules, out),
+            Self::Popdecr(inner) => inner.encode_to_writer(rules, out),
+            Self::Kur(inner) => inner.encode_to_writer(rules, out),
+            Self::Kup(inner) => inner.encode_to_writer(rules, out),
+            Self::Krr(inner) => inner.encode_to_writer(rules, out),
+            Self::Krp(inner) => inner.encode_to_writer(rules, out),
+            Self::Rr(inner) => inner.encode_to_writer(rules, out),
+            Self::Rp(inner) => inner.encode_to_writer(rules, out),
+            Self::Ccr(inner) => inner.encode_to_writer(rules, out),
+            Self::Ccp(inner) => inner.encode_to_writer(rules, out),
+            Self::Ckuann(inner) => inner.encode_to_writer(rules, out),
+            Self::Cann(inner) => inner.encode_to_writer(rules, out),
+            Self::Rann(inner) => inner.encode_to_writer(rules, out),
+            Self::Crlann(inner) => inner.encode_to_writer(rules, out),
+            Self::Pkiconf => Asn1Null.encode_to_writer(rules, out),
+            Self::Nested(inner) => inner.encode_to_writer(rules, out),
+            Self::Genm(inner) => inner.encode_to_writer(rules, out),
+            Self::Genp(inner) => inner.encode_to_writer(rules, out),
+            Self::Error(inner) => inner.encode_to_writer(rules, out),
+            Self::CertConf(inner) => inner.encode_to_writer(rules, out),
+            Self::PollReq(inner) => inner.encode_to_writer(rules, out),
+            Self::PollRep(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }
@@ -365,7 +240,7 @@ impl EncodeTagged for PkiBody {}
 
 impl Encode for PkiBody {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Ir(inner) => Explicit::new(&[0xa0], inner).encoded_len(rules),
             Self::Ip(inner) => Explicit::new(&[0xa1], inner).encoded_len(rules),
@@ -398,35 +273,39 @@ impl Encode for PkiBody {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Ir(inner) => Explicit::new(&[0xa0], inner).encode(rules, out),
-            Self::Ip(inner) => Explicit::new(&[0xa1], inner).encode(rules, out),
-            Self::Cr(inner) => Explicit::new(&[0xa2], inner).encode(rules, out),
-            Self::Cp(inner) => Explicit::new(&[0xa3], inner).encode(rules, out),
-            Self::P10cr(inner) => Explicit::new(&[0xa4], inner).encode(rules, out),
-            Self::Popdecc(inner) => Explicit::new(&[0xa5], inner).encode(rules, out),
-            Self::Popdecr(inner) => Explicit::new(&[0xa6], inner).encode(rules, out),
-            Self::Kur(inner) => Explicit::new(&[0xa7], inner).encode(rules, out),
-            Self::Kup(inner) => Explicit::new(&[0xa8], inner).encode(rules, out),
-            Self::Krr(inner) => Explicit::new(&[0xa9], inner).encode(rules, out),
-            Self::Krp(inner) => Explicit::new(&[0xaa], inner).encode(rules, out),
-            Self::Rr(inner) => Explicit::new(&[0xab], inner).encode(rules, out),
-            Self::Rp(inner) => Explicit::new(&[0xac], inner).encode(rules, out),
-            Self::Ccr(inner) => Explicit::new(&[0xad], inner).encode(rules, out),
-            Self::Ccp(inner) => Explicit::new(&[0xae], inner).encode(rules, out),
-            Self::Ckuann(inner) => Explicit::new(&[0xaf], inner).encode(rules, out),
-            Self::Cann(inner) => Explicit::new(&[0xb0], inner).encode(rules, out),
-            Self::Rann(inner) => Explicit::new(&[0xb1], inner).encode(rules, out),
-            Self::Crlann(inner) => Explicit::new(&[0xb2], inner).encode(rules, out),
-            Self::Pkiconf => Explicit::new(&[0xb3], &Asn1Null).encode(rules, out),
-            Self::Nested(inner) => Explicit::new(&[0xb4], inner).encode(rules, out),
-            Self::Genm(inner) => Explicit::new(&[0xb5], inner).encode(rules, out),
-            Self::Genp(inner) => Explicit::new(&[0xb6], inner).encode(rules, out),
-            Self::Error(inner) => Explicit::new(&[0xb7], inner).encode(rules, out),
-            Self::CertConf(inner) => Explicit::new(&[0xb8], inner).encode(rules, out),
-            Self::PollReq(inner) => Explicit::new(&[0xb9], inner).encode(rules, out),
-            Self::PollRep(inner) => Explicit::new(&[0xba], inner).encode(rules, out),
+            Self::Ir(inner) => Explicit::new(&[0xa0], inner).encode_to_writer(rules, out),
+            Self::Ip(inner) => Explicit::new(&[0xa1], inner).encode_to_writer(rules, out),
+            Self::Cr(inner) => Explicit::new(&[0xa2], inner).encode_to_writer(rules, out),
+            Self::Cp(inner) => Explicit::new(&[0xa3], inner).encode_to_writer(rules, out),
+            Self::P10cr(inner) => Explicit::new(&[0xa4], inner).encode_to_writer(rules, out),
+            Self::Popdecc(inner) => Explicit::new(&[0xa5], inner).encode_to_writer(rules, out),
+            Self::Popdecr(inner) => Explicit::new(&[0xa6], inner).encode_to_writer(rules, out),
+            Self::Kur(inner) => Explicit::new(&[0xa7], inner).encode_to_writer(rules, out),
+            Self::Kup(inner) => Explicit::new(&[0xa8], inner).encode_to_writer(rules, out),
+            Self::Krr(inner) => Explicit::new(&[0xa9], inner).encode_to_writer(rules, out),
+            Self::Krp(inner) => Explicit::new(&[0xaa], inner).encode_to_writer(rules, out),
+            Self::Rr(inner) => Explicit::new(&[0xab], inner).encode_to_writer(rules, out),
+            Self::Rp(inner) => Explicit::new(&[0xac], inner).encode_to_writer(rules, out),
+            Self::Ccr(inner) => Explicit::new(&[0xad], inner).encode_to_writer(rules, out),
+            Self::Ccp(inner) => Explicit::new(&[0xae], inner).encode_to_writer(rules, out),
+            Self::Ckuann(inner) => Explicit::new(&[0xaf], inner).encode_to_writer(rules, out),
+            Self::Cann(inner) => Explicit::new(&[0xb0], inner).encode_to_writer(rules, out),
+            Self::Rann(inner) => Explicit::new(&[0xb1], inner).encode_to_writer(rules, out),
+            Self::Crlann(inner) => Explicit::new(&[0xb2], inner).encode_to_writer(rules, out),
+            Self::Pkiconf => Explicit::new(&[0xb3], &Asn1Null).encode_to_writer(rules, out),
+            Self::Nested(inner) => Explicit::new(&[0xb4], inner).encode_to_writer(rules, out),
+            Self::Genm(inner) => Explicit::new(&[0xb5], inner).encode_to_writer(rules, out),
+            Self::Genp(inner) => Explicit::new(&[0xb6], inner).encode_to_writer(rules, out),
+            Self::Error(inner) => Explicit::new(&[0xb7], inner).encode_to_writer(rules, out),
+            Self::CertConf(inner) => Explicit::new(&[0xb8], inner).encode_to_writer(rules, out),
+            Self::PollReq(inner) => Explicit::new(&[0xb9], inner).encode_to_writer(rules, out),
+            Self::PollRep(inner) => Explicit::new(&[0xba], inner).encode_to_writer(rules, out),
         }
     }
 }

@@ -18,12 +18,12 @@ pub trait SignedDataProvider: Send + Sync {
 
     // BC 的 CmsSignedDataStreamGenerator.Open：給出寫內容的串流，內容邊寫邊算摘要，封裝時以 BER
     // 不定長度分段寫到 output；寫完呼叫 finish 寫出簽署者
-    fn open<'a>(
+    fn open<'a, 'out>(
         &'a self,
         generator: &'a CmsSignedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encapsulate: bool,
-    ) -> Result<SignedDataWriter<'a>, CmsError>;
+    ) -> Result<SignedDataWriter<'a, 'out>, CmsError>;
 
     // BC 的 CmsSignedDataParser：封裝的內容邊讀邊寫到 content 並算摘要，不整份放進記憶體。給出的
     // CmsSignedData 沒有內容，verify 以算好的摘要驗證；不帶 signed attributes 的簽署者要整份內容，

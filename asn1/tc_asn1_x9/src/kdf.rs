@@ -25,7 +25,7 @@
 //!
 //! // SHA-1 over each input gives one block; the KEK is the first 24 octets.
 //! assert_eq!(hash_inputs.len(), 2);
-//! # Ok::<(), tc_asn1::Asn1Error>(())
+//! # Ok::<(), std::io::Error>(())
 //! ```
 
 mod key_specific_info;

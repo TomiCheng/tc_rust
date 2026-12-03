@@ -1,11 +1,11 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use tc_algo::{ErrorKind, digest::DigestProvider};
-use tc_asn1::{
-    Asn1Object, Asn1OctetString, DecodingContext, DecodingOptions, Encode, EncodingOptions,
-};
 use tc_asn1_ocsp::{
     BasicOcspResponse, OcspId, OcspResponse, OcspResponseStatus, ResponderId, ResponseBytes,
     ResponseData, SingleResponse,
+};
+use tc_asn1::{
+    Asn1Object, Asn1OctetString, DecodingContext, DecodingOptions, Encode, EncodingOptions,
 };
 use tc_asn1_x509::{
     cert::{Certificate, Time},
@@ -18,7 +18,8 @@ use tc_x509::{
     operator::{signer::SignatureFactory, verifier::VerifierFactoryProvider},
 };
 
-use crate::{OcspError, certificate_id, der, sign, verifier, verify};
+use crate::operations::{der, sign, verifier, verify};
+use crate::{OcspError, certificate_id};
 
 pub fn decode_response(bytes: &[u8]) -> Result<OcspResponse, OcspError> {
     der(bytes)
@@ -53,7 +54,9 @@ pub fn sign_response(
     if !certs.is_empty() {
         basic = basic.with_certs(certs);
     }
-    let encoded = basic.encode_to_vec(&EncodingOptions::DER)?;
+    let encoded = basic
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(OcspError::Asn1)?;
     Ok(
         OcspResponse::new(OcspResponseStatus::Successful).with_response_bytes(ResponseBytes::new(
             OcspId::BASIC.oid(),
@@ -146,7 +149,7 @@ impl ResponseValidation<'_> {
             return Err(OcspError::UnauthorizedResponder);
         }
         if responder.certificate() != issuer.certificate() {
-            let time = Time::try_from(produced_at)?;
+            let time = Time::try_from(produced_at).map_err(OcspError::Asn1)?;
             if !responder.issuer().equivalent(issuer.subject()) || !responder.is_valid_at(&time) {
                 return Err(OcspError::UnauthorizedResponder);
             }
@@ -154,8 +157,12 @@ impl ResponseValidation<'_> {
                 .extensions()
                 .ok_or(OcspError::UnauthorizedResponder)?;
             let mut ctx = DecodingContext::new(DecodingOptions::default());
-            let eku = extensions.get_extended_key_usage(&mut ctx)?;
-            let usage = extensions.get_key_usage(&mut ctx)?;
+            let eku = extensions
+                .get_extended_key_usage(&mut ctx)
+                .map_err(OcspError::Asn1)?;
+            let usage = extensions
+                .get_key_usage(&mut ctx)
+                .map_err(OcspError::Asn1)?;
             if !eku.is_some_and(|eku| eku.contains(KeyPurposeId::OCSP_SIGNING.oid()))
                 || usage.is_some_and(|usage| !usage.contains(KeyUsage::DIGITAL_SIGNATURE))
             {

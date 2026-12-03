@@ -10,7 +10,7 @@ use tc_x509::X509Error;
 #[non_exhaustive]
 pub enum CmsError {
     Algo(AlgoError),
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     X509(X509Error),
     // 簽章驗不過
     InvalidSignature,
@@ -102,12 +102,18 @@ impl From<AlgoError> for CmsError {
 
 impl From<Asn1Error> for CmsError {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 
 impl From<X509Error> for CmsError {
     fn from(error: X509Error) -> Self {
         Self::X509(error)
+    }
+}
+
+impl From<std::io::Error> for CmsError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
     }
 }

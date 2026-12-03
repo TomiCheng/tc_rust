@@ -1,12 +1,12 @@
 use tc_algo::Algo;
 use tc_algo::params::generate::EcKeyGenParams;
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid};
 use tc_asn1_cms::recipient::{
     KeyAgreeRecipientIdentifier, KeyAgreeRecipientInfo, OriginatorIdentifierOrKey,
     OriginatorPublicKey, RecipientEncryptedKey, RecipientInfo,
 };
 use tc_asn1_cms::signed::IssuerAndSerialNumber;
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_x509::X509Operator;
 use tc_x509::cert::X509Certificate;
@@ -83,7 +83,7 @@ impl RecipientInfoGenerator for KeyAgreeRecipientInfoGenerator {
         // 臨時公鑰寫成 id-ecPublicKey 帶 NULL，同 BC 的 CreateOriginatorPublicKey
         let spki = x509.spki().encode(ephemeral.public())?;
         let originator = OriginatorPublicKey::new(
-            AlgorithmIdentifier::with_null(EC_PUBLIC_KEY.parse()?),
+            AlgorithmIdentifier::with_null(EC_PUBLIC_KEY.parse().map_err(CmsError::Asn1)?),
             spki.subject_public_key().clone(),
         );
         Ok(RecipientInfo::KeyAgree(KeyAgreeRecipientInfo::new(

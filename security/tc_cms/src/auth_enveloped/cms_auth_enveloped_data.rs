@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cms::content::{AuthEnvelopedData, ContentInfo, ContentType};
+use tc_asn1::{Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -32,7 +32,8 @@ impl CmsAuthEnvelopedData {
     pub fn encode(&self) -> Result<Vec<u8>, CmsError> {
         let info = ContentInfo::new(ContentType::AUTH_ENVELOPED_DATA.oid())
             .with_content(convert(&self.data)?);
-        Ok(info.encode_to_vec(&EncodingOptions::DER)?)
+        info.encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmsError::Asn1)
     }
 
     pub fn auth_enveloped_data(&self) -> &AuthEnvelopedData {

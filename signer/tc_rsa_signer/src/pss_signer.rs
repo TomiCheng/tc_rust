@@ -1,9 +1,9 @@
 use crate::iso_trailers::TRAILER_IMPLICIT;
 use crate::{MaskGenerator, Mgf1, PssSignerError};
-use alloc::vec;
-use alloc::vec::Vec;
 use core::fmt::Display;
 use rand_core::CryptoRng;
+use std::vec;
+use std::vec::Vec;
 use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDirection};
 use tc_bigint::PaddedBigUint;
 use tc_constant_time::fixed_time_eq;

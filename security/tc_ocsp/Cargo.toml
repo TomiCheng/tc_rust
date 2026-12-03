@@ -1,5 +1,6 @@
 [package]
 name = "tc_ocsp"
+publish = false
 description = "OCSP request generation, response signing and validation."
 version.workspace = true
 edition.workspace = true
@@ -10,7 +11,7 @@ repository.workspace = true
 [dependencies]
 chrono = { version = "0.4.38", default-features = false }
 tc_algo = { version = "0.1.0", path = "../../crypto/tc_algo" }
-tc_asn1 = { version = "0.2.0", features = ["chrono", "std"] }
+tc_asn1 = { version = "0.3.0", features = ["chrono"] }
 tc_asn1_ocsp = { version = "0.1.0", path = "../../asn1/tc_asn1_ocsp" }
-tc_asn1_x509 = { version = "0.2.0", features = ["chrono"] }
+tc_asn1_x509 = { version = "0.3.0", features = ["chrono"] }
 tc_x509 = { version = "0.1.0", path = "../tc_x509" }

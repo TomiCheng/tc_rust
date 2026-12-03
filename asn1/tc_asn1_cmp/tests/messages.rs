@@ -1,9 +1,9 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Any, Asn1Boolean, Asn1Error, Asn1Integer, Decode, DecodingOptions, Encode, EncodingOptions,
-    tag,
-};
 use tc_asn1_cmp::crmf::{
     CertReqMessages, CertReqMsg, CertRequest, CertTemplate, Controls, CrmfId, PkiArchiveOptions,
     PopoPrivKey, ProofOfPossession, SubsequentMessage,
@@ -12,6 +12,10 @@ use tc_asn1_cmp::{
     CertRepMessage, CmpCertificate, CmpId, ErrorMsgContent, GenMsgContent, InfoTypeAndValue,
     PbmParameter, PkiBody, PkiHeader, PkiMessage, PkiMessages, PkiStatus, PkiStatusInfo, PollRep,
     PollRepContent, PollReq, PollReqContent, PopoDecKeyRespContent, RevDetails, RevReqContent,
+};
+use tc_asn1::{
+    Asn1Any, Asn1Boolean, Asn1Error, Asn1Integer, Decode, DecodingOptions, Encode, EncodingOptions,
+    tag,
 };
 use tc_asn1_x509::name::GeneralName;
 
@@ -145,8 +149,8 @@ fn nested_messages_hold_whole_messages() {
 fn other_certificates_need_a_context_tag() {
     let options = DecodingOptions::default();
     assert_eq!(
-        CmpCertificate::decode_der(&[0x04, 1, 0], &options),
-        Err(Asn1Error::UnexpectedTag)
+        failure(CmpCertificate::decode_der(&[0x04, 1, 0], &options)),
+        Err(Failure::Asn1(Asn1Error::UnexpectedTag))
     );
     let other = CmpCertificate::decode_der(&[0xa3, 2, 5, 0], &options)
         .unwrap()
@@ -162,8 +166,11 @@ fn proofs_of_possession_mix_implicit_and_explicit_tags() {
     ));
     assert_eq!(round_trip(&later), [0xa2, 3, 0x81, 1, 0]);
     assert_eq!(
-        ProofOfPossession::decode_der(&[0x80, 1, 0], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(ProofOfPossession::decode_der(
+            &[0x80, 1, 0],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 
@@ -194,8 +201,8 @@ fn controls_and_request_lists_need_at_least_one_entry() {
     let options = DecodingOptions::default();
     assert_eq!(Controls::new(vec![]), Err(Asn1Error::MalformedValue));
     assert_eq!(
-        Controls::decode_der(&[0x30, 0], &options),
-        Err(Asn1Error::MalformedValue)
+        failure(Controls::decode_der(&[0x30, 0], &options)),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
     assert_eq!(CertReqMessages::new(vec![]), Err(Asn1Error::MalformedValue));
 }

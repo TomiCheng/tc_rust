@@ -12,9 +12,13 @@
 //! No arithmetic relation between the values is checked; validating the group
 //! belongs to the key-agreement layer.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, Tagged, tag,
+    Asn1Integer, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Tagged, tag,
 };
 
 use crate::dh::ValidationParams;
@@ -28,7 +32,7 @@ use crate::dh::ValidationParams;
 /// let params = DomainParameters::new(23.into(), 4.into(), 11.into()).with_j(2.into());
 /// let der = params.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(DomainParameters::decode_der(&der, &DecodingOptions::default())?.1, params);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct DomainParameters {
@@ -99,28 +103,28 @@ impl DomainParameters {
 
 impl DecodeInner for DomainParameters {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let p = fields.get()?;
-        let g = fields.get()?;
-        let q = fields.get()?;
-        let j = fields.get_opt()?;
-        let validation_params = fields.get_opt()?;
-        fields.end()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let p = fields.field(context)?;
+        let g = fields.field(context)?;
+        let q = fields.field(context)?;
+        let j = fields.field_opt(context)?;
+        let validation_params = fields.field_opt(context)?;
+        fields.finish()?;
         let mut value = Self::new(p, g, q);
         value.j = j;
         value.validation_params = validation_params;
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for DomainParameters {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.p.encoded_len(rules)
             + self.g.encoded_len(rules)
             + self.q.encoded_len(rules)
@@ -132,17 +136,21 @@ impl EncodeContent for DomainParameters {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.p.encode(rules, out)?;
-        at += self.g.encode(rules, &mut out[at..])?;
-        at += self.q.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.p.encode_to_writer(rules, out)?;
+        self.g.encode_to_writer(rules, out)?;
+        self.q.encode_to_writer(rules, out)?;
         if let Some(value) = &self.j {
-            at += value.encode(rules, &mut out[at..])?;
+            value.encode_to_writer(rules, out)?;
         }
         if let Some(value) = &self.validation_params {
-            at += value.encode(rules, &mut out[at..])?;
+            value.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -156,19 +164,24 @@ impl EncodeTagged for DomainParameters {}
 
 impl Encode for DomainParameters {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tc_asn1::{Asn1BitString, Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
+    use crate::test_util::{Failure, failure};
+    use tc_asn1::{Asn1BitString, Decode, DecodingOptions, Encode, EncodingOptions};
 
     use super::DomainParameters;
     use crate::dh::ValidationParams;
@@ -219,19 +232,19 @@ mod tests {
     #[test]
     fn missing_integers_misplaced_optionals_and_trailing_data_are_rejected() {
         for (wire, error) in [
-            (&b"\x30\x06\x02\x01\x17\x02\x01\x04"[..], Asn1Error::Truncated),
+            (&b"\x30\x06\x02\x01\x17\x02\x01\x04"[..], Failure::Kind(std::io::ErrorKind::UnexpectedEof)),
             // validationParams before j.
             (
                 &b"\x30\x15\x02\x01\x17\x02\x01\x04\x02\x01\x0b\x30\x07\x03\x02\x00\x01\x02\x01\x01\x02\x01\x02"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
             (
                 &b"\x30\x0b\x02\x01\x17\x02\x01\x04\x02\x01\x0b\x05\x00"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
         ] {
             assert_eq!(
-                DomainParameters::decode_der(wire, &DecodingOptions::default()),
+                failure(DomainParameters::decode_der(wire, &DecodingOptions::default())),
                 Err(error)
             );
         }

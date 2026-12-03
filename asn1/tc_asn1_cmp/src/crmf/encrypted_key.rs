@@ -8,11 +8,15 @@
 //!
 //! The module uses implicit tags.
 
-use tc_asn1::{
-    Asn1Error, Asn1Ref, Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, Implicit, tag,
-};
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1_cms::content::EnvelopedData;
+use tc_asn1::{
+    Asn1Error, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, Implicit, tag,
+};
 
 use crate::crmf::EncryptedValue;
 
@@ -32,17 +36,18 @@ pub enum EncryptedKey {
 impl DecodeInner for EncryptedKey {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::SEQUENCE => Self::EncryptedValue(element.decode_as(context)?),
-            [0xa0] => Self::EnvelopedData(DecodeContent::decode_content(element.value(), context)?),
-            _ => return Err(Asn1Error::UnexpectedTag),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::SEQUENCE => {
+                Self::EncryptedValue(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            [0xa0] => Self::EnvelopedData(reader.decode_contents(context)?),
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -51,7 +56,7 @@ impl Decode for EncryptedKey {}
 impl EncodeContent for EncryptedKey {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::EncryptedValue(inner) => inner.content_len(rules),
             Self::EnvelopedData(inner) => inner.content_len(rules),
@@ -59,10 +64,14 @@ impl EncodeContent for EncryptedKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::EncryptedValue(inner) => inner.encode_content(rules, out),
-            Self::EnvelopedData(inner) => inner.encode_content(rules, out),
+            Self::EncryptedValue(inner) => inner.encode_content_to_writer(rules, out),
+            Self::EnvelopedData(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -71,7 +80,7 @@ impl EncodeTagged for EncryptedKey {}
 
 impl Encode for EncryptedKey {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::EncryptedValue(inner) => inner.encoded_len(rules),
             Self::EnvelopedData(inner) => Implicit::new(&[0xa0], inner).encoded_len(rules),
@@ -79,10 +88,16 @@ impl Encode for EncryptedKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::EncryptedValue(inner) => inner.encode(rules, out),
-            Self::EnvelopedData(inner) => Implicit::new(&[0xa0], inner).encode(rules, out),
+            Self::EncryptedValue(inner) => inner.encode_to_writer(rules, out),
+            Self::EnvelopedData(inner) => {
+                Implicit::new(&[0xa0], inner).encode_to_writer(rules, out)
+            }
         }
     }
 }

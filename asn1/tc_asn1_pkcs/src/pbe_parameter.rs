@@ -13,10 +13,14 @@
 //! Both have the same shape, so one type serves both. The salt length is left
 //! to the scheme: PBES1 wants eight octets, PKCS#12 takes any.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -28,7 +32,7 @@ use tc_asn1::{
 ///
 /// let params = PbeParameter::new(Asn1OctetString::new(&[1; 8]), 2048.into())?;
 /// assert_eq!(params.encode_to_vec(&EncodingOptions::DER)?.len(), 16);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct PbeParameter {
@@ -76,31 +80,34 @@ impl fmt::Display for PbeParameter {
 
 impl DecodeInner for PbeParameter {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let salt = fields.get()?;
-        let iteration_count = fields.get()?;
-        fields.end()?;
-        Ok((element.total_len(), Self::new(salt, iteration_count)?))
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let salt = fields.field(context)?;
+        let iteration_count = fields.field(context)?;
+        fields.finish()?;
+        Ok(Self::new(salt, iteration_count)?)
     }
 }
 
 impl EncodeContent for PbeParameter {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.salt.encoded_len(rules) + self.iteration_count.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.salt.encode(rules, &mut out[at..])?;
-        at += self.iteration_count.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.salt.encode_to_writer(rules, out)?;
+        self.iteration_count.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -114,21 +121,28 @@ impl EncodeTagged for PbeParameter {}
 
 impl Encode for PbeParameter {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
 
-    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
+    use tc_asn1::{
+        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
+    };
 
     use super::PbeParameter;
 
@@ -170,8 +184,11 @@ mod tests {
             Err(Asn1Error::MalformedValue)
         );
         assert_eq!(
-            PbeParameter::decode_der(&[0x30, 5, 4, 0, 2, 1, 0xff], &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(PbeParameter::decode_der(
+                &[0x30, 5, 4, 0, 2, 1, 0xff],
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 }

@@ -6,7 +6,6 @@ use rand_core::{Rng, UnwrapErr};
 use tc_algo::Params;
 use tc_algo::params::cipher::{KeyWithIvOwned, ParamsWithIvOwned, Rc2ParamsOwned};
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SequenceOf};
 use tc_asn1_cms::content::{EncryptedContentInfo, EnvelopedData};
 use tc_asn1_cms::recipient::{
     KeyAgreeRecipientInfo, OriginatorIdentifierOrKey, PasswordRecipientInfo, RecipientInfo,
@@ -14,6 +13,7 @@ use tc_asn1_cms::recipient::{
 use tc_asn1_pkcs::{
     Pbkdf2Params, Pkcs1Algorithm, Pkcs5Algorithm, Rc2CbcParameter, RsaesOaepParams,
 };
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SequenceOf};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_zeroize::Zeroizing;
@@ -52,12 +52,12 @@ impl EnvelopedDataProvider for DefaultCmsOperator {
         Ok(CmsEnvelopedData::new(EnvelopedData::new(recipients, info)))
     }
 
-    fn open<'a>(
+    fn open<'a, 'out>(
         &self,
         generator: &CmsEnvelopedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encryption: &Asn1Oid,
-    ) -> Result<EnvelopedDataWriter<'a>, CmsError> {
+    ) -> Result<EnvelopedDataWriter<'a, 'out>, CmsError> {
         EnvelopedDataWriter::open(self, generator, output, encryption)
     }
 

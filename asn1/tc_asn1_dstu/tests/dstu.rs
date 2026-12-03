@@ -1,11 +1,15 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
-};
 use tc_asn1_dstu::{
     Dstu4145BinaryField, Dstu4145Curve, Dstu4145EcBinary, Dstu4145Exponents, Dstu4145Params,
     Dstu4145Pentanomial, UaId,
+};
+use tc_asn1::{
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
 };
 
 fn round_trip<T: Decode + Encode + PartialEq + Debug>(value: &T) -> Vec<u8> {
@@ -52,8 +56,8 @@ fn the_default_version_is_omitted_and_rejected_when_written_under_der() {
     encoding.extend(written);
     let options = DecodingOptions::default();
     assert_eq!(
-        Dstu4145EcBinary::decode_der(&encoding, &options),
-        Err(Asn1Error::NotDer)
+        failure(Dstu4145EcBinary::decode_der(&encoding, &options)),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
     assert_eq!(
         Dstu4145EcBinary::decode(&encoding, &options).unwrap().1,

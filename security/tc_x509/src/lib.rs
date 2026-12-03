@@ -6,6 +6,7 @@ pub mod crl;
 mod default_x509_operator;
 mod default_x509_operator_builder;
 mod default_x509_operator_context;
+mod der;
 mod error;
 pub mod extension;
 pub mod operator;

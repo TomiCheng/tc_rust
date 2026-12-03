@@ -22,7 +22,7 @@
 //!     unreachable!("written with a named curve");
 //! };
 //! assert_eq!(EcNamedCurve::from_oid(oid), Some(EcNamedCurve::PRIME256V1));
-//! # Ok::<(), tc_asn1::Asn1Error>(())
+//! # Ok::<(), std::io::Error>(())
 //! ```
 
 mod characteristic_two;

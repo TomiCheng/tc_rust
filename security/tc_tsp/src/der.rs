@@ -1,4 +1,4 @@
-use tc_asn1::{Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
+use tc_asn1::{Decode, DecodingOptions, Encode, EncodingOptions};
 
 use crate::TspError;
 
@@ -6,7 +6,10 @@ use crate::TspError;
 pub(crate) fn decode_all<T: Decode>(bytes: &[u8]) -> Result<T, TspError> {
     let (used, value) = T::decode(bytes, &DecodingOptions::default())?;
     if used != bytes.len() {
-        return Err(Asn1Error::TrailingData.into());
+        return Err(TspError::Asn1(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "trailing bytes after ASN.1 value",
+        )));
     }
     Ok(value)
 }

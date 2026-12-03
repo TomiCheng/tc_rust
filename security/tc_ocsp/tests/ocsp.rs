@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use chrono::{TimeDelta, Utc};
 use tc_algo::{AlgoBuilder, DefaultAlgoBuilder, Params};
-use tc_asn1::{Asn1GeneralizedTime, Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_ocsp::{
     CertId, CertStatus, OcspResponse, OcspResponseStatus, ResponderId, ResponseData, SingleResponse,
 };
+use tc_asn1::{Asn1GeneralizedTime, Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_x509::{
     alg::AlgorithmIdentifier,
     ext::{ExtendedKeyUsage, Extension, ExtensionId, Extensions, KeyPurposeId},

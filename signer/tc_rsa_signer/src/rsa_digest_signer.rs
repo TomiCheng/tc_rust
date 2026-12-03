@@ -1,8 +1,8 @@
-use alloc::{vec, vec::Vec};
 use core::convert::Infallible;
+use std::{vec, vec::Vec};
 
 use rand_core::{TryCryptoRng, TryRng};
-use tc_asn1::{Asn1Error, Asn1Object, Encode, EncodingOptions};
+use tc_asn1::{Asn1Object, Encode, EncodingOptions};
 use tc_asn1_x509::alg::{AlgorithmIdentifier, DigestInfo};
 use tc_asym_cipher::{
     AsymmetricBlockCipher, AsymmetricBlockCipherInit, AsymmetricKeyParams, CipherDirection,
@@ -109,7 +109,8 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
             Some(Mode::Signing) => {}
         }
         let hash = self.finish_hash();
-        let block = der(&self.digest_algorithm, &hash).map_err(RsaDigestSignerError::Encoding)?;
+        let block = der(&self.digest_algorithm, &hash)
+            .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
         self.engine
             .process_block(&block, output)
             .map_err(RsaDigestSignerError::Cipher)
@@ -131,14 +132,15 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
             return Ok(false);
         };
         let block = &block[..len];
-        let expected =
-            der(&self.digest_algorithm, &hash).map_err(RsaDigestSignerError::Encoding)?;
+        let expected = der(&self.digest_algorithm, &hash)
+            .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
         if fixed_time_eq(block, &expected) {
             return Ok(true);
         }
         match alternative(&self.digest_algorithm) {
             Some(algorithm) => {
-                let expected = der(&algorithm, &hash).map_err(RsaDigestSignerError::Encoding)?;
+                let expected = der(&algorithm, &hash)
+                    .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
                 Ok(fixed_time_eq(block, &expected))
             }
             None => Ok(false),
@@ -151,7 +153,7 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
     }
 }
 
-fn der(algorithm: &AlgorithmIdentifier, hash: &[u8]) -> Result<Vec<u8>, Asn1Error> {
+fn der(algorithm: &AlgorithmIdentifier, hash: &[u8]) -> std::io::Result<Vec<u8>> {
     DigestInfo::new(algorithm.clone(), hash).encode_to_vec(&EncodingOptions::DER)
 }
 

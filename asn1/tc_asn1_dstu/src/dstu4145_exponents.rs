@@ -7,8 +7,12 @@
 //! Trinomial ::= INTEGER
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    Asn1Error, Asn1Integer, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
     EncodeTagged, EncodingOptions, tag,
 };
 
@@ -28,17 +32,20 @@ pub enum Dstu4145Exponents {
 impl DecodeInner for Dstu4145Exponents {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::INTEGER => Self::Trinomial(element.decode_as(context)?),
-            tag::SEQUENCE => Self::Pentanomial(element.decode_as(context)?),
-            _ => return Err(Asn1Error::UnexpectedTag),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::INTEGER => {
+                Self::Trinomial(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            tag::SEQUENCE => {
+                Self::Pentanomial(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -47,7 +54,7 @@ impl Decode for Dstu4145Exponents {}
 impl EncodeContent for Dstu4145Exponents {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Trinomial(inner) => inner.content_len(rules),
             Self::Pentanomial(inner) => inner.content_len(rules),
@@ -55,10 +62,14 @@ impl EncodeContent for Dstu4145Exponents {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Trinomial(inner) => inner.encode_content(rules, out),
-            Self::Pentanomial(inner) => inner.encode_content(rules, out),
+            Self::Trinomial(inner) => inner.encode_content_to_writer(rules, out),
+            Self::Pentanomial(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -67,7 +78,7 @@ impl EncodeTagged for Dstu4145Exponents {}
 
 impl Encode for Dstu4145Exponents {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::Trinomial(inner) => inner.encoded_len(rules),
             Self::Pentanomial(inner) => inner.encoded_len(rules),
@@ -75,10 +86,14 @@ impl Encode for Dstu4145Exponents {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::Trinomial(inner) => inner.encode(rules, out),
-            Self::Pentanomial(inner) => inner.encode(rules, out),
+            Self::Trinomial(inner) => inner.encode_to_writer(rules, out),
+            Self::Pentanomial(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }

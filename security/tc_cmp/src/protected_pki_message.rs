@@ -1,5 +1,5 @@
-use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_cmp::{CmpCertificate, PkiBody, PkiHeader, PkiMessage, ProtectedPart, crmf::CrmfId};
+use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_crmf::PkMacBuilder;
 use tc_x509::operator::verifier::{VerifierFactory, VerifierFactoryProvider};
@@ -42,7 +42,9 @@ impl ProtectedPkiMessage {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, CmpError> {
-        Ok(self.message.encode_to_vec(&EncodingOptions::DER)?)
+        self.message
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmpError::Asn1)
     }
 
     pub fn header(&self) -> &PkiHeader {
@@ -123,5 +125,7 @@ impl ProtectedPkiMessage {
 }
 
 pub(crate) fn protected_bytes(header: &PkiHeader, body: &PkiBody) -> Result<Vec<u8>, CmpError> {
-    Ok(ProtectedPart::new(header.clone(), body.clone()).encode_to_vec(&EncodingOptions::DER)?)
+    ProtectedPart::new(header.clone(), body.clone())
+        .encode_to_vec(&EncodingOptions::DER)
+        .map_err(CmpError::Asn1)
 }

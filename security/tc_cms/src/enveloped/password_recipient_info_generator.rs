@@ -2,9 +2,9 @@ use rand::rngs::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use tc_algo::Algo;
 use tc_algo::params::cipher::KeyWithIvOwned;
-use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SequenceOf};
 use tc_asn1_cms::recipient::{PasswordRecipientInfo, RecipientInfo};
 use tc_asn1_pkcs::{Pbkdf2Params, Pkcs5Algorithm};
+use tc_asn1::{Asn1Object, Asn1OctetString, Asn1Oid, Asn1SequenceOf};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_x509::X509Operator;
 use tc_zeroize::Zeroizing;
@@ -69,7 +69,7 @@ impl RecipientInfoGenerator for PasswordRecipientInfoGenerator {
         ]);
         let info = PasswordRecipientInfo::new(
             AlgorithmIdentifier::with_parameters(
-                PWRI_KEK.parse()?,
+                PWRI_KEK.parse().map_err(CmsError::Asn1)?,
                 convert::<_, Asn1Object>(&kek_params)?,
             ),
             Asn1OctetString::new(&wrapped),

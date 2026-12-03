@@ -1,7 +1,7 @@
 use tc_algo::Params;
 use tc_algo::params::key::ElGamalPrivateKey;
-use tc_asn1::{Asn1Integer, Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_pkcs::PrivateKeyInfo;
+use tc_asn1::{Asn1Integer, Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
 

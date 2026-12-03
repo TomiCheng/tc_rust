@@ -1,6 +1,6 @@
-use alloc::vec;
-use alloc::vec::Vec;
 use core::convert::Infallible;
+use std::vec;
+use std::vec::Vec;
 
 use tc_asn1::{Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x9::kdf::{KeySpecificInfo, OtherInfo};

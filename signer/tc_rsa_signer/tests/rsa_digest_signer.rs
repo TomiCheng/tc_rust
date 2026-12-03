@@ -1,6 +1,6 @@
 use num_traits::Num;
-use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_pkcs::Pkcs1Algorithm;
+use tc_asn1::{Encode, EncodingOptions};
 use tc_asn1_x509::alg::{AlgorithmIdentifier, DigestInfo};
 use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDirection};
 use tc_asym_encoding::Pkcs1Encoding;
@@ -97,7 +97,8 @@ fn each_sha_digest_signs_and_verifies_under_its_own_identifier() {
         assert_eq!(signature.len(), 128);
         assert!(verify(digest(), algorithm.clone(), MESSAGE, &signature));
     }
-    let with_null = |algorithm: tc_asn1::NamedOid| AlgorithmIdentifier::with_null(algorithm.oid());
+    let with_null =
+        |algorithm: tc_asn1::NamedOid| AlgorithmIdentifier::with_null(algorithm.oid());
     round_trip(Sha1Digest::new, &with_null(Pkcs1Algorithm::SHA1));
     round_trip(Sha224Digest::new, &with_null(Pkcs1Algorithm::SHA224));
     round_trip(Sha256Digest::new, &with_null(Pkcs1Algorithm::SHA256));

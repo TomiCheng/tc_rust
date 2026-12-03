@@ -25,7 +25,7 @@
 //! let params = DomainParameters::decode_der(&parameters, &DecodingOptions::default())?.1;
 //! let public = DhPublicKey::decode_der(subject_public_key.as_bytes(), &DecodingOptions::default())?.1;
 //! assert_eq!((params.p(), public.y()), (&23.into(), &18.into()));
-//! # Ok::<(), tc_asn1::Asn1Error>(())
+//! # Ok::<(), std::io::Error>(())
 //! ```
 //!
 //! [`X9Algorithm::DH_PUBLIC_NUMBER`]: crate::X9Algorithm::DH_PUBLIC_NUMBER

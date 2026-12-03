@@ -1,5 +1,9 @@
-use tc_asn1::{Asn1Error, Asn1Utf8String, Decode, DecodingOptions, Encode, EncodingOptions};
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use tc_asn1_cmp::{PkiFailureInfo, PkiFreeText, PkiStatus, PkiStatusInfo};
+use tc_asn1::{Asn1Error, Asn1Utf8String, Decode, DecodingOptions, Encode, EncodingOptions};
 
 #[test]
 fn failure_info_flags_sit_at_their_named_bit_positions() {
@@ -63,12 +67,15 @@ fn bc_bad_data_format_failure_info_matches_its_flags() {
 fn undefined_failure_bits_and_trailing_zero_bits_under_der_are_rejected() {
     let options = DecodingOptions::default();
     assert_eq!(
-        PkiFailureInfo::decode_der(&[3, 5, 4, 0, 0, 0, 0x10], &options),
-        Err(Asn1Error::MalformedValue)
+        failure(PkiFailureInfo::decode_der(
+            &[3, 5, 4, 0, 0, 0, 0x10],
+            &options
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
     assert_eq!(
-        PkiFailureInfo::decode_der(&[3, 2, 0, 0x80], &options),
-        Err(Asn1Error::NotDer)
+        failure(PkiFailureInfo::decode_der(&[3, 2, 0, 0x80], &options)),
+        Err(Failure::Asn1(Asn1Error::NotDer))
     );
     assert_eq!(
         PkiFailureInfo::decode(&[3, 2, 0, 0x80], &options)
@@ -81,8 +88,11 @@ fn undefined_failure_bits_and_trailing_zero_bits_under_der_are_rejected() {
 #[test]
 fn statuses_outside_0_to_6_are_rejected() {
     assert_eq!(
-        PkiStatus::decode_der(&[2, 1, 7], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(PkiStatus::decode_der(
+            &[2, 1, 7],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
     assert_eq!(
         PkiStatus::decode_der(&[2, 1, 6], &DecodingOptions::default())
@@ -96,8 +106,11 @@ fn statuses_outside_0_to_6_are_rejected() {
 fn free_text_needs_at_least_one_string() {
     assert_eq!(PkiFreeText::new(vec![]), Err(Asn1Error::MalformedValue));
     assert_eq!(
-        PkiFreeText::decode_der(&[0x30, 0], &DecodingOptions::default()),
-        Err(Asn1Error::MalformedValue)
+        failure(PkiFreeText::decode_der(
+            &[0x30, 0],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 }
 

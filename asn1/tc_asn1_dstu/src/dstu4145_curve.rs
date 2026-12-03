@@ -6,9 +6,13 @@
 //!     namedCurve OBJECT IDENTIFIER }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Oid, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
-    EncodeTagged, EncodingOptions, tag,
+    Asn1Error, Asn1Oid, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, tag,
 };
 
 use crate::Dstu4145EcBinary;
@@ -27,17 +31,20 @@ pub enum Dstu4145Curve {
 impl DecodeInner for Dstu4145Curve {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::OBJECT_IDENTIFIER => Self::NamedCurve(element.decode_as(context)?),
-            tag::SEQUENCE => Self::EcBinary(element.decode_as(context)?),
-            _ => return Err(Asn1Error::UnexpectedTag),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::OBJECT_IDENTIFIER => {
+                Self::NamedCurve(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            tag::SEQUENCE => {
+                Self::EcBinary(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            _ => return Err(Asn1Error::UnexpectedTag.into()),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -46,7 +53,7 @@ impl Decode for Dstu4145Curve {}
 impl EncodeContent for Dstu4145Curve {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::NamedCurve(inner) => inner.content_len(rules),
             Self::EcBinary(inner) => inner.content_len(rules),
@@ -54,10 +61,14 @@ impl EncodeContent for Dstu4145Curve {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::NamedCurve(inner) => inner.encode_content(rules, out),
-            Self::EcBinary(inner) => inner.encode_content(rules, out),
+            Self::NamedCurve(inner) => inner.encode_content_to_writer(rules, out),
+            Self::EcBinary(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -66,7 +77,7 @@ impl EncodeTagged for Dstu4145Curve {}
 
 impl Encode for Dstu4145Curve {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::NamedCurve(inner) => inner.encoded_len(rules),
             Self::EcBinary(inner) => inner.encoded_len(rules),
@@ -74,10 +85,14 @@ impl Encode for Dstu4145Curve {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::NamedCurve(inner) => inner.encode(rules, out),
-            Self::EcBinary(inner) => inner.encode(rules, out),
+            Self::NamedCurve(inner) => inner.encode_to_writer(rules, out),
+            Self::EcBinary(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }

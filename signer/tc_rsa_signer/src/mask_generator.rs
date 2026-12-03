@@ -1,4 +1,4 @@
-use alloc::vec;
+use std::vec;
 use tc_digest::{Digest, Xof};
 
 /// PSS 的遮罩產生函式：由 `seed` 填滿 `mask`。BC 依 MGF 的雜湊是否為 XOF 在執行期選擇，

@@ -9,8 +9,12 @@
 //! `algorithm` names the key-wrap algorithm the derived key is for, such as
 //! `id-alg-CMS3DESwrap`; `counter` numbers the derivation block, starting at 1.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Oid, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1OctetString, Asn1Oid, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -27,7 +31,7 @@ use tc_asn1::{
 /// let info = KeySpecificInfo::new(cms3deswrap, 1);
 /// let der = info.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(KeySpecificInfo::decode_der(&der, &DecodingOptions::default())?.1, info);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KeySpecificInfo {
@@ -57,37 +61,39 @@ impl KeySpecificInfo {
 
 impl DecodeInner for KeySpecificInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let algorithm = fields.get()?;
-        let counter: Asn1OctetString = fields.get()?;
-        fields.end()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let algorithm = fields.field(context)?;
+        let counter: Asn1OctetString = fields.field(context)?;
+        fields.finish()?;
         let counter =
             <[u8; 4]>::try_from(counter.as_bytes()).map_err(|_| Asn1Error::MalformedValue)?;
-        Ok((
-            element.total_len(),
-            Self::new(algorithm, u32::from_be_bytes(counter)),
-        ))
+        Ok(Self::new(algorithm, u32::from_be_bytes(counter)))
     }
 }
 
 impl EncodeContent for KeySpecificInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.algorithm.encoded_len(rules) + 6
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let at = self.algorithm.encode(rules, out)?;
-        let counter = out.get_mut(at..at + 6).ok_or(Asn1Error::BufferTooSmall)?;
-        counter[..2].copy_from_slice(&[0x04, 0x04]);
-        counter[2..].copy_from_slice(&self.counter.to_be_bytes());
-        Ok(at + 6)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.algorithm.encode_to_writer(rules, out)?;
+        out.primitive(
+            tc_asn1::tag::OCTET_STRING,
+            tc_asn1::Asn1Length::Definite(4),
+        )?;
+        out.value(&self.counter.to_be_bytes())
     }
 }
 
@@ -101,19 +107,24 @@ impl EncodeTagged for KeySpecificInfo {}
 
 impl Encode for KeySpecificInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
+    use crate::test_util::{Failure, failure};
+    use std::vec;
 
     use tc_asn1::{Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
 
@@ -157,8 +168,11 @@ mod tests {
             let mut wire = vec![0x30, content.len() as u8];
             wire.extend_from_slice(&content);
             assert_eq!(
-                KeySpecificInfo::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(KeySpecificInfo::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }
@@ -168,14 +182,20 @@ mod tests {
         let mut missing = vec![0x30, CMS3DESWRAP.len() as u8];
         missing.extend_from_slice(CMS3DESWRAP);
         assert_eq!(
-            KeySpecificInfo::decode_der(&missing, &DecodingOptions::default()),
-            Err(Asn1Error::Truncated)
+            failure(KeySpecificInfo::decode_der(
+                &missing,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::UnexpectedEof))
         );
         let mut swapped = vec![0x30, 0x13, 0x04, 0x04, 0, 0, 0, 1];
         swapped.extend_from_slice(CMS3DESWRAP);
         assert_eq!(
-            KeySpecificInfo::decode_der(&swapped, &DecodingOptions::default()),
-            Err(Asn1Error::UnexpectedTag)
+            failure(KeySpecificInfo::decode_der(
+                &swapped,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::UnexpectedTag))
         );
     }
 }

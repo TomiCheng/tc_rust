@@ -1,5 +1,5 @@
-use tc_asn1::Asn1Integer;
 use tc_asn1_cmp::RevDetails;
+use tc_asn1::Asn1Integer;
 use tc_asn1_x500::Name;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

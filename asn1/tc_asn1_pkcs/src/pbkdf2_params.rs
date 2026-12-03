@@ -14,10 +14,14 @@
 //! future versions. The default PRF includes its NULL parameters; a written
 //! default is accepted under BER and rejected under DER, and encoding omits it.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -35,7 +39,7 @@ use crate::Pkcs5Algorithm;
 ///     .with_prf(AlgorithmIdentifier::with_null(Pkcs5Algorithm::HMAC_WITH_SHA256.oid()));
 /// assert_eq!(params.prf().algorithm(), &Pkcs5Algorithm::HMAC_WITH_SHA256.oid());
 /// assert!(params.key_length().is_none());
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Pbkdf2Params {
@@ -136,29 +140,29 @@ impl fmt::Display for Pbkdf2Params {
 
 impl DecodeInner for Pbkdf2Params {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let salt = fields.get()?;
-        let iteration_count = fields.get()?;
-        let key_length = fields.get_opt()?;
-        let prf = fields.get_default(Self::hmac_with_sha1())?;
-        fields.end()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let salt = fields.field(context)?;
+        let iteration_count = fields.field(context)?;
+        let key_length = fields.field_opt(context)?;
+        let prf = fields.field_default(Self::hmac_with_sha1(), context)?;
+        fields.finish()?;
         let params = Self::new(salt, iteration_count)?.with_prf(prf);
         let params = match key_length {
             Some(key_length) => params.with_key_length(key_length)?,
             None => params,
         };
-        Ok((element.total_len(), params))
+        Ok(params)
     }
 }
 
 impl EncodeContent for Pbkdf2Params {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         let mut len = self.salt.encoded_len(rules) + self.iteration_count.encoded_len(rules);
         if let Some(key_length) = &self.key_length {
             len += key_length.encoded_len(rules);
@@ -170,17 +174,20 @@ impl EncodeContent for Pbkdf2Params {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.salt.encode(rules, &mut out[at..])?;
-        at += self.iteration_count.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.salt.encode_to_writer(rules, out)?;
+        self.iteration_count.encode_to_writer(rules, out)?;
         if let Some(key_length) = &self.key_length {
-            at += key_length.encode(rules, &mut out[at..])?;
+            key_length.encode_to_writer(rules, out)?;
         }
         if self.writes_prf() {
-            at += self.prf.encode(rules, &mut out[at..])?;
+            self.prf.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -194,22 +201,29 @@ impl EncodeTagged for Pbkdf2Params {}
 
 impl Encode for Pbkdf2Params {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
-    use alloc::vec::Vec;
+    use crate::test_util::{Failure, failure};
+    use std::string::ToString;
+    use std::vec::Vec;
 
-    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
+    use tc_asn1::{
+        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
+    };
     use tc_asn1_x509::alg::AlgorithmIdentifier;
 
     use super::Pbkdf2Params;
@@ -269,8 +283,8 @@ mod tests {
             .1;
         assert_eq!(params.prf(), &Pbkdf2Params::hmac_with_sha1());
         assert_eq!(
-            Pbkdf2Params::decode_der(&ber, &DecodingOptions::default()),
-            Err(Asn1Error::NotDer)
+            failure(Pbkdf2Params::decode_der(&ber, &DecodingOptions::default())),
+            Err(Failure::Asn1(Asn1Error::NotDer))
         );
 
         let params = Pbkdf2Params::new(Asn1OctetString::new(&[1; 8]), 1.into())

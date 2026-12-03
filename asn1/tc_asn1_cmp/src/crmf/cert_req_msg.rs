@@ -7,11 +7,16 @@
 //!     regInfo SEQUENCE SIZE(1..MAX) OF AttributeTypeAndValue OPTIONAL }
 //! ```
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Asn1SequenceOf, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
+    Asn1SequenceOf, Decode, DecodeContent, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
 use crate::crmf::{AttributeTypeAndValue, CertRequest, ProofOfPossession};
@@ -69,19 +74,21 @@ impl CertReqMsg {
 }
 
 impl DecodeContent for CertReqMsg {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let cert_req = fields.get()?;
-        let popo = match fields.peek() {
-            Some(Ok(element)) if matches!(element.tag(), [0x80] | [0xa1] | [0xa2] | [0xa3]) => {
-                Some(fields.get()?)
-            }
-            Some(Err(error)) => return Err(error),
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let cert_req = fields.field(context)?;
+        let popo = match fields.peek_tag()? {
+            Some([0x80] | [0xa1] | [0xa2] | [0xa3]) => Some(fields.field(context)?),
             _ => None,
         };
-        let reg_info = fields.get_opt()?;
-        fields.end()?;
+        let reg_info = fields.field_opt(context)?;
+        fields.finish()?;
         let value = Self {
             cert_req,
             popo,
@@ -93,34 +100,36 @@ impl DecodeContent for CertReqMsg {
 
 impl DecodeInner for CertReqMsg {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for CertReqMsg {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.cert_req.encoded_len(rules)
             + self.popo.as_ref().map_or(0, |v| v.encoded_len(rules))
             + self.reg_info.as_ref().map_or(0, |v| v.encoded_len(rules))
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.cert_req.encode(rules, out)?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.cert_req.encode_to_writer(rules, out)?;
         if let Some(v) = &self.popo {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.reg_info {
-            at += v.encode(rules, &mut out[at..])?;
+            v.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -134,12 +143,16 @@ impl EncodeTagged for CertReqMsg {}
 
 impl Encode for CertReqMsg {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

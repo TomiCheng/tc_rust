@@ -1,9 +1,8 @@
 use std::io::{self, Read, Write};
 
-use tc_asn1::io::{Asn1Read, Asn1Reader};
 use tc_asn1::{
-    Asn1BitString, Asn1Error, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Decode, DecodingOptions,
-    Encode, EncodingOptions,
+    Asn1BitString, Asn1GeneralizedTime, Asn1Integer, Asn1Oid, Decode, DecodingOptions, Encode,
+    EncodingOptions,
 };
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::{
@@ -29,11 +28,14 @@ impl X509AttributeCertificate {
     }
 
     /// Decodes one BER or DER attribute certificate, keeping the signed octets as received.
-    /// Trailing bytes are `TrailingData`.
-    pub fn decode(bytes: &[u8]) -> Result<Self, Asn1Error> {
+    /// Trailing bytes are `io::ErrorKind::InvalidData`.
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let (used, certificate) = AttributeCertificate::decode(bytes, &DecodingOptions::default())?;
         if used != bytes.len() {
-            return Err(Asn1Error::TrailingData);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailing bytes after ASN.1 value",
+            ));
         }
         Ok(Self { certificate })
     }
@@ -41,27 +43,24 @@ impl X509AttributeCertificate {
     /// Reads one BER or DER attribute certificate from `input` and nothing past it, so what follows
     /// stays in `input` for the next call; `None` when the input ends before a value
     /// starts. Read it through a `BufReader` for a file or a socket. A value that does
-    /// not decode is `io::ErrorKind::InvalidData` carrying the [`Asn1Error`]; input that
+    /// not decode is `io::ErrorKind::InvalidData` carrying the `Asn1Error`; input that
     /// ends inside it is `io::ErrorKind::UnexpectedEof`. Variable time, for public
     /// values only.
     pub fn decode_from<R: Read>(input: R) -> io::Result<Option<Self>> {
-        let mut reader = Asn1Reader::new(input, DecodingOptions::default());
-        Ok(reader.read_value::<AttributeCertificate>()?.map(Self::new))
+        Ok(crate::der::read_optional::<AttributeCertificate>(input)?.map(Self::new))
     }
 
     /// The DER octets, BC's `GetEncoded`. The signed octets are written as received, so that the
     /// signature stays valid.
-    pub fn encode(&self) -> Result<Vec<u8>, Asn1Error> {
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
         self.certificate.encode_to_vec(&EncodingOptions::DER)
     }
 
     /// Writes [`encode`](Self::encode) to `out`. An encoding failure is
-    /// `io::ErrorKind::InvalidData` carrying the [`Asn1Error`], with nothing written.
+    /// `io::ErrorKind::InvalidData` carrying the `Asn1Error`, with nothing written.
     /// Variable time, for public values only.
     pub fn encode_to<W: Write>(&self, out: &mut W) -> std::io::Result<()> {
-        let encoding = self
-            .encode()
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        let encoding = self.encode()?;
         out.write_all(&encoding)
     }
 

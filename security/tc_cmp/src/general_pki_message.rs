@@ -1,5 +1,5 @@
-use tc_asn1::{Asn1Error, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_cmp::{PkiBody, PkiHeader, PkiMessage};
+use tc_asn1::{Decode, DecodingOptions, Encode, EncodingOptions};
 
 use crate::CmpError;
 
@@ -16,18 +16,28 @@ impl From<PkiMessage> for GeneralPkiMessage {
 
 impl GeneralPkiMessage {
     pub fn decode(bytes: &[u8]) -> Result<Self, CmpError> {
-        let (used, message) = PkiMessage::decode_der(bytes, &DecodingOptions::default())?;
+        let (used, message) =
+            PkiMessage::decode_der(bytes, &DecodingOptions::default()).map_err(CmpError::Asn1)?;
         if used != bytes.len() {
-            return Err(Asn1Error::TrailingData.into());
+            return Err(CmpError::Asn1(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "trailing bytes after ASN.1 value",
+            )));
         }
-        if message.encode_to_vec(&EncodingOptions::DER)? != bytes {
+        if message
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmpError::Asn1)?
+            != bytes
+        {
             return Err(CmpError::Invalid("noncanonical CMP DER"));
         }
         Ok(message.into())
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, CmpError> {
-        Ok(self.message.encode_to_vec(&EncodingOptions::DER)?)
+        self.message
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CmpError::Asn1)
     }
 
     pub fn header(&self) -> &PkiHeader {

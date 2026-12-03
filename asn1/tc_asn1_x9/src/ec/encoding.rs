@@ -1,32 +1,40 @@
 //! Allocation-free adapters for already-validated public encoding values.
 
-use tc_asn1::{Asn1Error, Encode, EncodeContent, EncodeTagged, EncodingOptions, tag};
+use std::io::{self, Write};
+use tc_asn1::Asn1Writer;
+
+use tc_asn1::{Encode, EncodeContent, EncodeTagged, EncodingOptions, tag};
 
 /// A borrowed OID content encoding, validated by Asn1Oid or NamedOid.
 pub(crate) struct OidRef<'a>(pub(crate) &'a [u8]);
 
 impl EncodeContent for OidRef<'_> {
-    fn content_len(&self, _rules: &EncodingOptions) -> usize {
-        self.0.len()
+    fn content_len(&self, _rules: &EncodingOptions) -> u64 {
+        self.0.len() as u64
     }
 
-    fn encode_content(&self, _rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        out.get_mut(..self.0.len())
-            .ok_or(Asn1Error::BufferTooSmall)?
-            .copy_from_slice(self.0);
-        Ok(self.0.len())
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        _rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        out.value(self.0)
     }
 }
 
 impl EncodeTagged for OidRef<'_> {}
 
 impl Encode for OidRef<'_> {
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(tag::OBJECT_IDENTIFIER, rules)
     }
 
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(tag::OBJECT_IDENTIFIER, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(tag::OBJECT_IDENTIFIER, rules, out)
     }
 }
 
@@ -40,41 +48,48 @@ impl Exponent {
 }
 
 impl EncodeContent for Exponent {
-    fn content_len(&self, _rules: &EncodingOptions) -> usize {
+    fn content_len(&self, _rules: &EncodingOptions) -> u64 {
         let bytes = self.0.to_be_bytes();
         let first = self.first();
-        4 - first + usize::from(bytes[first] & 0x80 != 0)
+        4 - first as u64 + u64::from(bytes[first] & 0x80 != 0)
     }
 
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        _rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         let bytes = self.0.to_be_bytes();
         let first = self.first();
-        let len = self.content_len(rules);
-        let out = out.get_mut(..len).ok_or(Asn1Error::BufferTooSmall)?;
-        let sign = usize::from(bytes[first] & 0x80 != 0);
-        if sign != 0 {
-            out[0] = 0;
+        if bytes[first] & 0x80 != 0 {
+            out.value(&[0])?;
         }
-        out[sign..].copy_from_slice(&bytes[first..]);
-        Ok(len)
+        out.value(&bytes[first..])
     }
 }
 
 impl EncodeTagged for Exponent {}
 
 impl Encode for Exponent {
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(tag::INTEGER, rules)
     }
 
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(tag::INTEGER, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(tag::INTEGER, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tc_asn1::{Asn1Error, Asn1Integer, Asn1Oid, Encode, EncodeContent, EncodingOptions};
+    use crate::test_util::{Failure, failure};
+    use tc_asn1::{
+        Asn1Integer, Asn1Length, Asn1Oid, Asn1Writer, Encode, EncodeContent, EncodingOptions,
+    };
 
     use super::{Exponent, OidRef};
 
@@ -111,10 +126,15 @@ mod tests {
                     expected.encode_to_vec(&rules).unwrap()
                 );
                 assert_eq!(exponent.encoded_len(&rules), expected.encoded_len(&rules));
-                let mut short = [0u8; 5];
+                let mut short = [0u8; 7];
+                let len = exponent.content_len(&rules);
+                let mut writer = Asn1Writer::new(&mut short[..len as usize + 1]);
+                writer
+                    .primitive(tc_asn1::tag::INTEGER, Asn1Length::Definite(len))
+                    .unwrap();
                 assert_eq!(
-                    exponent.encode_content(&rules, &mut short[..exponent.content_len(&rules) - 1]),
-                    Err(Asn1Error::BufferTooSmall)
+                    failure(exponent.encode_content_to_writer(&rules, &mut writer)),
+                    Err(Failure::Kind(std::io::ErrorKind::WriteZero))
                 );
             }
         }
@@ -135,9 +155,17 @@ mod tests {
             );
             assert_eq!(borrowed.encoded_len(&rules), oid.encoded_len(&rules));
         }
+        let mut short = [0; 2];
+        let mut writer = Asn1Writer::new(&mut short[..]);
+        writer
+            .primitive(
+                tc_asn1::tag::OBJECT_IDENTIFIER,
+                Asn1Length::Definite(borrowed.content_len(&EncodingOptions::DER)),
+            )
+            .unwrap();
         assert_eq!(
-            borrowed.encode_content(&EncodingOptions::DER, &mut []),
-            Err(Asn1Error::BufferTooSmall)
+            failure(borrowed.encode_content_to_writer(&EncodingOptions::DER, &mut writer)),
+            Err(Failure::Kind(std::io::ErrorKind::WriteZero))
         );
     }
 }

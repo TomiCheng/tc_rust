@@ -1,10 +1,10 @@
 use tc_algo::Params;
 use tc_algo::params::key::{DsaParameters, DsaPrivateKey};
+use tc_asn1_pkcs::PrivateKeyInfo;
 use tc_asn1::{
     Asn1Integer, Asn1Object, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
     NamedOid,
 };
-use tc_asn1_pkcs::PrivateKeyInfo;
 use tc_asn1_x509::alg::{AlgorithmIdentifier, DsaParameter};
 use tc_bigint::{ArrayEncoding, PaddedBigUint};
 use tc_zeroize::Zeroizing;

@@ -1,6 +1,6 @@
 use tc_algo::Params;
-use tc_asn1::Asn1Integer;
 use tc_asn1_cmp::{RevDetails, crmf::CertTemplate};
+use tc_asn1::Asn1Integer;
 use tc_asn1_x500::Name;
 use tc_asn1_x509::{cert::SubjectPublicKeyInfo, ext::Extensions};
 use tc_x509::X509Operator;

@@ -793,10 +793,10 @@ fn check_dn(
             within_dn_subtree(dn, subtree)
         }
     };
-    if check_permitted && !permitted.into_iter().flatten().any(|s| within(s)) {
+    if check_permitted && !permitted.into_iter().flatten().any(&within) {
         return fail("Subject distinguished name is not from a permitted subtree");
     }
-    if excluded.into_iter().flatten().any(|s| within(s)) {
+    if excluded.into_iter().flatten().any(within) {
         return fail("Subject distinguished name is from an excluded subtree");
     }
     Ok(())

@@ -1,7 +1,7 @@
 use tc_algo::Algo;
 use tc_algo::params::key::KeyOwned;
-use tc_asn1::Asn1OctetString;
 use tc_asn1_cms::recipient::{KekIdentifier, KekRecipientInfo, RecipientInfo};
+use tc_asn1::Asn1OctetString;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_x509::X509Operator;
 use tc_zeroize::Zeroizing;

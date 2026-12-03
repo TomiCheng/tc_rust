@@ -7,9 +7,14 @@
 //!     signingFor         [3] EXPLICIT SigningFor }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1PrintableString, Asn1Ref, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
+    Asn1PrintableString, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x500::DirectoryString;
 
@@ -68,13 +73,18 @@ impl ProcurationSyntax {
 }
 
 impl DecodeContent for ProcurationSyntax {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let country = fields.get_explicit_opt::<Asn1PrintableString>([0xa1])?;
-        let type_of_substitution = fields.get_explicit_opt::<DirectoryString>([0xa2])?;
-        let signing_for = fields.get_explicit::<SigningFor>([0xa3])?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let country = fields.field_explicit_opt::<Asn1PrintableString>([0xa1], context)?;
+        let type_of_substitution = fields.field_explicit_opt::<DirectoryString>([0xa2], context)?;
+        let signing_for = fields.field_explicit::<SigningFor>([0xa3], context)?;
+        fields.finish()?;
         let value = Self {
             country,
             type_of_substitution,
@@ -86,19 +96,17 @@ impl DecodeContent for ProcurationSyntax {
 
 impl DecodeInner for ProcurationSyntax {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for ProcurationSyntax {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.country
             .as_ref()
             .map_or(0, |v| Explicit::new(&[0xa1], v).encoded_len(rules))
@@ -110,16 +118,19 @@ impl EncodeContent for ProcurationSyntax {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.country {
-            at += Explicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.type_of_substitution {
-            at += Explicit::new(&[0xa2], v).encode(rules, &mut out[at..])?;
+            Explicit::new(&[0xa2], v).encode_to_writer(rules, out)?;
         }
-        at += Explicit::new(&[0xa3], &self.signing_for).encode(rules, &mut out[at..])?;
-        Ok(at)
+        Explicit::new(&[0xa3], &self.signing_for).encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -133,12 +144,16 @@ impl EncodeTagged for ProcurationSyntax {}
 
 impl Encode for ProcurationSyntax {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

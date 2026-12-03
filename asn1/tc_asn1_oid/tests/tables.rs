@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use tc_asn1::NamedOid;
 use tc_asn1_oid::{
     AnssiId, BsiId, CryptlibId, EacId, EdecId, GmId, GnuId, GsmaId, IanaId, IsaraId, KisaId,
     MicrosoftId, MiscId, NistId, NsriId, NttId, OiwId, SecId, TeletrustId,
 };
+use tc_asn1::NamedOid;
 
 type Lookup = fn(&tc_asn1::Asn1Oid) -> Option<NamedOid>;
 

@@ -58,7 +58,7 @@ impl X509V1CertificateGenerator {
 
     /// The issuer from a string such as `"CN=My CA,O=Acme"`; `Asn1` when it does not parse.
     pub fn set_issuer_by_str(&mut self, issuer: &str) -> Result<(), X509Error> {
-        self.issuer = Some(issuer.parse()?);
+        self.issuer = Some(issuer.parse().map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -77,8 +77,8 @@ impl X509V1CertificateGenerator {
         let end = now
             .checked_add_signed(TimeDelta::days(i64::from(days)))
             .ok_or(Asn1Error::MalformedValue)?;
-        self.not_before = Some(Time::try_from(now)?);
-        self.not_after = Some(Time::try_from(end)?);
+        self.not_before = Some(Time::try_from(now).map_err(X509Error::Asn1)?);
+        self.not_after = Some(Time::try_from(end).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -89,7 +89,11 @@ impl X509V1CertificateGenerator {
         not_before: DateTime<Utc>,
         not_after: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        let validity = Validity::new(Time::try_from(not_before)?, Time::try_from(not_after)?)?;
+        let validity = Validity::new(
+            Time::try_from(not_before).map_err(X509Error::Asn1)?,
+            Time::try_from(not_after).map_err(X509Error::Asn1)?,
+        )
+        .map_err(X509Error::Asn1)?;
         self.set_validity(validity);
         Ok(())
     }
@@ -111,7 +115,7 @@ impl X509V1CertificateGenerator {
         &mut self,
         not_before: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        self.not_before = Some(Time::try_from(not_before)?);
+        self.not_before = Some(Time::try_from(not_before).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -127,7 +131,7 @@ impl X509V1CertificateGenerator {
 
     /// The end of the validity, to the second; `Asn1` when it falls outside 1950-9999.
     pub fn set_not_after_by_datetime(&mut self, not_after: DateTime<Utc>) -> Result<(), X509Error> {
-        self.not_after = Some(Time::try_from(not_after)?);
+        self.not_after = Some(Time::try_from(not_after).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -141,7 +145,7 @@ impl X509V1CertificateGenerator {
 
     /// The subject from a string such as `"CN=Alice,O=Acme"`; `Asn1` when it does not parse.
     pub fn set_subject_by_str(&mut self, subject: &str) -> Result<(), X509Error> {
-        self.subject = Some(subject.parse()?);
+        self.subject = Some(subject.parse().map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -164,13 +168,16 @@ impl X509V1CertificateGenerator {
     /// algorithm of the factory goes into the signed part. The generator is left as it was.
     pub fn generate(&self, factory: &dyn SignatureFactory) -> Result<X509Certificate, X509Error> {
         let tbs = self.tbs(factory.algorithm().clone())?;
-        let der = tbs.encode_to_vec(&EncodingOptions::DER)?;
+        let der = tbs
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?;
 
         let mut calculator = factory.create_calculator()?;
         calculator.write_all(&der)?;
         let signature = calculator.result().collect()?;
 
-        let certificate = Certificate::new(tbs, Asn1BitString::from_bytes(&signature))?;
+        let certificate = Certificate::new(tbs, Asn1BitString::from_bytes(&signature))
+            .map_err(X509Error::Asn1)?;
         Ok(X509Certificate::new(certificate))
     }
 
@@ -201,7 +208,7 @@ impl X509V1CertificateGenerator {
             serial_number,
             signature,
             issuer,
-            Validity::new(not_before, not_after)?,
+            Validity::new(not_before, not_after).map_err(X509Error::Asn1)?,
             subject,
             subject_public_key_info,
         ))

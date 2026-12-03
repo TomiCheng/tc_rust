@@ -9,9 +9,6 @@
 //! is re-exported: `ContentInfo`, `EncryptedData`, `IssuerAndSerialNumber` and
 //! `SignerInfo` read and write the PKCS #7 forms. PKCS #9 attributes are X.501
 //! `Attribute`s.
-#![no_std]
-
-extern crate alloc;
 
 mod authenticated_safe;
 mod cert_bag;
@@ -73,3 +70,9 @@ pub use tc_asn1_cms::content::{ContentInfo, EncryptedData};
 pub use tc_asn1_cms::signed::{IssuerAndSerialNumber, SignerInfo};
 pub use tc_asn1_x500::Attribute;
 pub use tc_asn1_x509::alg::DigestInfo;
+
+#[cfg(test)]
+mod test_util;
+
+#[cfg(test)]
+mod writer_test_util;

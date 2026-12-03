@@ -7,9 +7,13 @@
 //! KeyHash ::= OCTET STRING -- SHA-1 hash of responder's public key
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, Explicit,
+    Asn1Error, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode, EncodeContent,
+    EncodeTagged, EncodingOptions, Explicit,
 };
 use tc_asn1_x500::Name;
 
@@ -25,7 +29,7 @@ use tc_asn1_x500::Name;
 /// let der = id.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(der[..4], [0xa2, 22, 0x04, 20]);
 /// assert_eq!(ResponderId::decode_der(&der, &DecodingOptions::default())?.1, id);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ResponderId {
@@ -33,22 +37,6 @@ pub enum ResponderId {
     ByName(Name),
     /// `[2]`, the SHA-1 hash of the responder's public key bits.
     ByKey(Asn1OctetString),
-}
-
-impl ResponderId {
-    fn tag(&self) -> &'static [u8] {
-        match self {
-            Self::ByName(_) => &[0xa1],
-            Self::ByKey(_) => &[0xa2],
-        }
-    }
-
-    fn inner(&self) -> &dyn Encode {
-        match self {
-            Self::ByName(inner) => inner,
-            Self::ByKey(inner) => inner,
-        }
-    }
 }
 
 impl From<Name> for ResponderId {
@@ -61,23 +49,15 @@ impl From<Name> for ResponderId {
 impl DecodeInner for ResponderId {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let tag = element.tag();
-        if tag != [0xa1] && tag != [0xa2] {
-            return Err(Asn1Error::UnexpectedTag);
+    ) -> io::Result<Self> {
+        match reader.tag() {
+            [0xa1] => reader.decode_explicit(context).map(Self::ByName),
+            [0xa2] => reader.decode_explicit(context).map(Self::ByKey),
+            _ => Err(Asn1Error::UnexpectedTag.into()),
         }
-        let mut inner = element.children(context)?;
-        let value = if tag == [0xa1] {
-            Self::ByName(inner.get()?)
-        } else {
-            Self::ByKey(inner.get()?)
-        };
-        inner.end()?;
-        Ok((element.total_len(), value))
     }
 }
 
@@ -86,13 +66,23 @@ impl Decode for ResponderId {}
 impl EncodeContent for ResponderId {
     /// The contents under the alternative's identifier: the inner element.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
-        self.inner().encoded_len(rules)
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
+        match self {
+            Self::ByName(inner) => inner.encoded_len(rules),
+            Self::ByKey(inner) => inner.encoded_len(rules),
+        }
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.inner().encode(rules, out)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        match self {
+            Self::ByName(inner) => inner.encode_to_writer(rules, out),
+            Self::ByKey(inner) => inner.encode_to_writer(rules, out),
+        }
     }
 }
 
@@ -100,12 +90,22 @@ impl EncodeTagged for ResponderId {}
 
 impl Encode for ResponderId {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
-        Explicit::new(self.tag(), self.inner()).encoded_len(rules)
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
+        match self {
+            Self::ByName(inner) => Explicit::new(&[0xa1], inner).encoded_len(rules),
+            Self::ByKey(inner) => Explicit::new(&[0xa2], inner).encoded_len(rules),
+        }
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        Explicit::new(self.tag(), self.inner()).encode(rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        match self {
+            Self::ByName(inner) => Explicit::new(&[0xa1], inner).encode_to_writer(rules, out),
+            Self::ByKey(inner) => Explicit::new(&[0xa2], inner).encode_to_writer(rules, out),
+        }
     }
 }

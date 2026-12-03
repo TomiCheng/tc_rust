@@ -1,7 +1,7 @@
 //! Bouncy Castle's `ECDHKEKGeneratorTest` vectors, and the behavior around them.
 
-use tc_asn1::{Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_cms::ecc::EccCmsSharedInfo;
+use tc_asn1::{Asn1OctetString, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_ecdh_kek::{EcdhKek, EcdhKekParamsRef, RawUkmKek};
 use tc_kdf::kdf::{Kdf2, KdfParamsRef};

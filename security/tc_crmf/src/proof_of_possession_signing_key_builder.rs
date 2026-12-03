@@ -1,5 +1,7 @@
+use tc_asn1_cmp::crmf::{
+    AuthInfo, CertRequest, PkMacValue, PopoSigningKey, PopoSigningKeyInput,
+};
 use tc_asn1::{Asn1BitString, Encode, EncodingOptions};
-use tc_asn1_cmp::crmf::{AuthInfo, CertRequest, PkMacValue, PopoSigningKey, PopoSigningKeyInput};
 use tc_asn1_x509::{cert::SubjectPublicKeyInfo, name::GeneralName};
 use tc_x509::operator::signer::SignatureFactory;
 
@@ -63,7 +65,11 @@ impl<'a> ProofOfPossessionSigningKeyBuilder<'a> {
         let mut calculator = factory.create_calculator()?;
         let input = match self.input {
             SigningInput::Request(request) => {
-                calculator.write_all(&request.encode_to_vec(&EncodingOptions::DER)?)?;
+                calculator.write_all(
+                    &request
+                        .encode_to_vec(&EncodingOptions::DER)
+                        .map_err(CrmfError::Asn1)?,
+                )?;
                 None
             }
             SigningInput::PublicKey(public_key) => {
@@ -77,7 +83,11 @@ impl<'a> ProofOfPossessionSigningKeyBuilder<'a> {
                     ));
                 };
                 let input = PopoSigningKeyInput::new(auth, public_key.clone());
-                calculator.write_all(&input.encode_to_vec(&EncodingOptions::DER)?)?;
+                calculator.write_all(
+                    &input
+                        .encode_to_vec(&EncodingOptions::DER)
+                        .map_err(CrmfError::Asn1)?,
+                )?;
                 Some(input)
             }
         };

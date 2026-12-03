@@ -89,7 +89,7 @@ impl X509V2CrlGenerator {
 
     /// The issuer from a string such as `"CN=My CA,O=Acme"`; `Asn1` when it does not parse.
     pub fn set_issuer_by_str(&mut self, issuer: &str) -> Result<(), X509Error> {
-        self.issuer = Some(issuer.parse()?);
+        self.issuer = Some(issuer.parse().map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -113,7 +113,7 @@ impl X509V2CrlGenerator {
         &mut self,
         this_update: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        self.this_update = Some(Time::try_from(this_update)?);
+        self.this_update = Some(Time::try_from(this_update).map_err(X509Error::Asn1)?);
         Ok(())
     }
 
@@ -132,7 +132,9 @@ impl X509V2CrlGenerator {
         &mut self,
         next_update: DateTime<Utc>,
     ) -> Result<(), X509Error> {
-        self.next_update = Some(NextUpdate::At(Time::try_from(next_update)?));
+        self.next_update = Some(NextUpdate::At(
+            Time::try_from(next_update).map_err(X509Error::Asn1)?,
+        ));
         Ok(())
     }
 
@@ -159,8 +161,10 @@ impl X509V2CrlGenerator {
     ) -> Result<(), X509Error> {
         let mut entry = RevokedCertificate::new(serial_number, revocation_date);
         if let Some(reason) = reason {
-            let extension = Extension::with_value(ExtensionId::CRL_REASONS, false, &reason)?;
-            entry = entry.with_extensions(Extensions::new(vec![extension])?);
+            let extension = Extension::with_value(ExtensionId::CRL_REASONS, false, &reason)
+                .map_err(X509Error::Asn1)?;
+            entry =
+                entry.with_extensions(Extensions::new(vec![extension]).map_err(X509Error::Asn1)?);
         }
         self.entries.push(entry);
         Ok(())
@@ -217,12 +221,11 @@ impl X509V2CrlGenerator {
     /// The sequence number of the CRL, not marked critical, as RFC 5280 section 5.2.3 requires of
     /// a conforming CRL; `Asn1` unless it is a non-negative integer of at most 20 bytes.
     pub fn add_crl_number(&mut self, number: impl Into<Asn1Integer>) -> Result<(), X509Error> {
-        let value = CrlNumber::new(number)?;
-        self.add_extension(Extension::with_value(
-            ExtensionId::CRL_NUMBER,
-            false,
-            &value,
-        )?)
+        let value = CrlNumber::new(number).map_err(X509Error::Asn1)?;
+        self.add_extension(
+            Extension::with_value(ExtensionId::CRL_NUMBER, false, &value)
+                .map_err(X509Error::Asn1)?,
+        )
     }
 
     /// The key that signs the CRL, as the subjectKeyIdentifier of the CA's certificate, not marked
@@ -233,16 +236,17 @@ impl X509V2CrlGenerator {
         let subject_key_identifier = ca
             .extensions()
             .map(|extensions| extensions.get_subject_key_identifier(&mut context))
-            .transpose()?
+            .transpose()
+            .map_err(X509Error::Asn1)?
             .flatten()
             .ok_or(X509Error::MissingExtension("subjectKeyIdentifier"))?;
         let value =
-            AuthorityKeyIdentifier::from_key_identifier(subject_key_identifier.key_identifier())?;
-        self.add_extension(Extension::with_value(
-            ExtensionId::AUTHORITY_KEY_IDENTIFIER,
-            false,
-            &value,
-        )?)
+            AuthorityKeyIdentifier::from_key_identifier(subject_key_identifier.key_identifier())
+                .map_err(X509Error::Asn1)?;
+        self.add_extension(
+            Extension::with_value(ExtensionId::AUTHORITY_KEY_IDENTIFIER, false, &value)
+                .map_err(X509Error::Asn1)?,
+        )
     }
 
     /// Takes out the extension with the OID, and returns whether there was one.
@@ -268,7 +272,7 @@ impl X509V2CrlGenerator {
             .ok_or(X509Error::MissingField("issuer"))?;
         let this_update = match self.this_update {
             Some(this_update) => this_update,
-            None => Time::try_from(Utc::now())?,
+            None => Time::try_from(Utc::now()).map_err(X509Error::Asn1)?,
         };
         let next_update = match self.next_update {
             None => None,
@@ -278,7 +282,7 @@ impl X509V2CrlGenerator {
                 let end = start
                     .checked_add_signed(after)
                     .ok_or(Asn1Error::MalformedValue)?;
-                Some(Time::try_from(end)?)
+                Some(Time::try_from(end).map_err(X509Error::Asn1)?)
             }
         };
         let mut tbs = TbsCertList::new(
@@ -286,21 +290,28 @@ impl X509V2CrlGenerator {
             factory.algorithm().clone(),
             issuer,
             this_update,
-        )?
-        .with_revoked_certificates(self.entries.clone())?;
+        )
+        .map_err(X509Error::Asn1)?
+        .with_revoked_certificates(self.entries.clone())
+        .map_err(X509Error::Asn1)?;
         if let Some(next_update) = next_update {
             tbs = tbs.with_next_update(next_update);
         }
         if !self.extensions.is_empty() {
-            tbs = tbs.with_extensions(Extensions::new(self.extensions.clone())?)?;
+            tbs = tbs
+                .with_extensions(Extensions::new(self.extensions.clone()).map_err(X509Error::Asn1)?)
+                .map_err(X509Error::Asn1)?;
         }
-        let der = tbs.encode_to_vec(&EncodingOptions::DER)?;
+        let der = tbs
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(X509Error::Asn1)?;
 
         let mut calculator = factory.create_calculator()?;
         calculator.write_all(&der)?;
         let signature = calculator.result().collect()?;
 
-        let list = CertificateList::new(tbs, Asn1BitString::from_bytes(&signature))?;
-        Ok(X509Crl::new(list)?)
+        let list = CertificateList::new(tbs, Asn1BitString::from_bytes(&signature))
+            .map_err(X509Error::Asn1)?;
+        X509Crl::new(list).map_err(X509Error::Asn1)
     }
 }

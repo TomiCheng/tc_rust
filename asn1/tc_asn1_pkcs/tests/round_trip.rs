@@ -1,14 +1,18 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Any, Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodingOptions, Encode,
-    EncodingOptions, tag,
-};
 use tc_asn1_cms::content::ContentType;
 use tc_asn1_pkcs::{
     Attribute, CertBag, CertificationRequestInfo, ContentInfo, CrlBag, DhParameter, DigestInfo,
     MacData, Pbmac1Params, Pfx, Pkcs5Algorithm, Pkcs9Attribute, Pkcs12Algorithm, Pkcs12PbeParams,
     SafeBag, ScryptParams, SignedData,
+};
+use tc_asn1::{
+    Asn1Any, Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodingOptions, Encode,
+    EncodingOptions, tag,
 };
 use tc_asn1_x500::{AttributeValue, Name};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
@@ -121,8 +125,8 @@ fn pfx_versions_other_than_3_are_rejected() {
     assert_eq!(der[2..5], [2, 1, 3]);
     der[4] = 2;
     assert_eq!(
-        Pfx::decode(&der, &DecodingOptions::default()).unwrap_err(),
-        Asn1Error::MalformedValue
+        failure(Pfx::decode(&der, &DecodingOptions::default())).unwrap_err(),
+        Failure::Asn1(Asn1Error::MalformedValue)
     );
 }
 

@@ -33,10 +33,6 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-#![no_std]
-
-extern crate alloc;
-
 mod error;
 mod iso9796d2_error;
 mod iso9796d2_pss_signer;

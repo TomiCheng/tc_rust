@@ -2,10 +2,16 @@ use std::io::{self, Write};
 
 use tc_algo::cipher::{Cipher, CipherDirection};
 use tc_algo::params::cipher::KeyWithIvOwned;
-use tc_asn1::{Asn1Integer, Asn1Object, Asn1OctetString, Asn1Oid};
 use tc_asn1_cms::content::ContentType;
 use tc_asn1_cms::content::{EncryptedContentInfo, EnvelopedData};
-use tc_asn1_cms::io::{Asn1OctetWriter, ContentInfoWriter};
+use tc_asn1_cms::io::EnvelopedDataWriter as Asn1EnvelopedDataWriter;
+use tc_asn1::io::Asn1OctetWriter;
+use tc_asn1::{Asn1Integer, Asn1Object, Asn1OctetString, Asn1Oid, Asn1SetOf, EncodingOptions};
+
+use crate::stream::{begin_content, end_content, stream_error};
+
+type EnvelopedDataWriterState<'a, 'out> =
+    Asn1EnvelopedDataWriter<'static, &'out mut dyn Write, &'a mut CmsStreamOutput<'out>>;
 use tc_asn1_cms::recipient::RecipientInfo;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_zeroize::Zeroizing;
@@ -18,16 +24,16 @@ use crate::{CmsError, CmsStreamOutput};
 // BC 的 CmsEnvelopedDataStreamGenerator.Open 給的串流：收件人在 open 時就寫出，寫進來的內容邊
 // 加密邊以 BER 不定長度分段寫出，finish 時寫出最後的區塊並收尾。沒有呼叫 finish 就丟掉，輸出是
 // 不完整的
-pub struct EnvelopedDataWriter<'a> {
-    output: ContentInfoWriter<'a, dyn CmsStreamOutput + 'a>,
+pub struct EnvelopedDataWriter<'a, 'out> {
+    output: EnvelopedDataWriterState<'a, 'out>,
     cipher: Box<dyn Cipher>,
 }
 
-impl<'a> EnvelopedDataWriter<'a> {
+impl<'a, 'out> EnvelopedDataWriter<'a, 'out> {
     pub(crate) fn open(
         oper: &DefaultCmsOperator,
         generator: &CmsEnvelopedDataGenerator,
-        output: &'a mut dyn CmsStreamOutput,
+        output: &'a mut CmsStreamOutput<'out>,
         encryption: &Asn1Oid,
     ) -> Result<Self, CmsError> {
         let key = Zeroizing::new(random(content_key_length(encryption)?));
@@ -53,7 +59,8 @@ impl<'a> EnvelopedDataWriter<'a> {
         )
         .version();
 
-        let mut output = ContentInfoWriter::new(output);
+        begin_content(output, &ContentType::ENVELOPED_DATA.oid()).map_err(stream_error)?;
+        let mut output = Asn1EnvelopedDataWriter::new(output, &EncodingOptions::BER);
         open_content(
             &mut output,
             &version,
@@ -61,35 +68,25 @@ impl<'a> EnvelopedDataWriter<'a> {
             &generator.content_type,
             &algorithm,
         )
-        .map_err(CmsError::Io)?;
+        .map_err(stream_error)?;
         Ok(Self { output, cipher })
     }
 
     /// 加密最後一個區塊並結束 CMS 訊息。
     pub fn finish(mut self) -> Result<(), CmsError> {
         let last = self.cipher.finalize()?;
-        self.close(&last).map_err(CmsError::Io)
+        self.octets()?.write_all(&last)?;
+        end_content(self.output.finish().map_err(stream_error)?).map_err(stream_error)
     }
 
-    fn octets(&mut self) -> io::Result<&mut Asn1OctetWriter<'a, dyn CmsStreamOutput + 'a>> {
-        self.output
-            .content_enveloped_data()?
-            .encrypted_content_info()?
-            .content_octet()
-    }
-
-    fn close(&mut self, last: &[u8]) -> io::Result<()> {
-        let octets = self.octets()?;
-        octets.write_all(last)?;
-        octets.end()?;
-        let enveloped = self.output.content_enveloped_data()?;
-        enveloped.encrypted_content_info()?.end()?;
-        enveloped.end()?;
-        self.output.end()
+    fn octets(
+        &mut self,
+    ) -> io::Result<&mut Asn1OctetWriter<&'out mut dyn Write, &'a mut CmsStreamOutput<'out>>> {
+        self.output.encrypted_content_info()?.encrypted_content()
     }
 }
 
-impl Write for EnvelopedDataWriter<'_> {
+impl Write for EnvelopedDataWriter<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let encrypted = self.cipher.update(buf).map_err(io::Error::other)?;
         self.octets()?.write_all(&encrypted)?;
@@ -103,24 +100,18 @@ impl Write for EnvelopedDataWriter<'_> {
 
 // 收件人與演算法寫在密文之前，最後開啟 encryptedContent 等內容寫入
 fn open_content(
-    output: &mut ContentInfoWriter<'_, dyn CmsStreamOutput + '_>,
+    output: &mut EnvelopedDataWriterState<'_, '_>,
     version: &Asn1Integer,
     recipients: &[RecipientInfo],
     content_type: &Asn1Oid,
     algorithm: &AlgorithmIdentifier,
 ) -> io::Result<()> {
-    output.begin()?;
-    output.write_content_type(&ContentType::ENVELOPED_DATA.oid())?;
-    let enveloped = output.content_enveloped_data()?;
-    enveloped.begin()?;
-    enveloped.write_version(version)?;
-    for recipient in recipients {
-        enveloped.write_recipient_info(recipient)?;
-    }
-    let info = enveloped.encrypted_content_info()?;
-    info.begin()?;
+    output.init()?;
+    output.write_version(version)?;
+    output.write_recipient_infos(&Asn1SetOf::new(recipients.to_vec()))?;
+    let info = output.encrypted_content_info()?;
     info.write_content_type(content_type)?;
     info.write_content_encryption_algorithm(algorithm)?;
-    info.content_octet()?;
+    info.encrypted_content()?;
     Ok(())
 }

@@ -11,13 +11,18 @@
 //!
 //! The module uses implicit tags.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
 
-use tc_asn1::{
-    Asn1Error, Asn1Ref, Asn1SequenceOf, Asn1SetOf, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
-};
+use std::vec::Vec;
+
 use tc_asn1_cms::content::ContentInfo;
+use tc_asn1::{
+    Asn1SequenceOf, Asn1SetOf, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
+};
 use tc_asn1_x500::Attribute;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
@@ -92,14 +97,19 @@ impl ArchiveTimeStamp {
 }
 
 impl DecodeContent for ArchiveTimeStamp {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let digest_algorithm = fields.get_implicit_opt([0xa0])?;
-        let attributes = fields.get_implicit_opt([0xa1])?;
-        let reduced_hashtree = fields.get_implicit_opt([0xa2])?;
-        let time_stamp = fields.get()?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let digest_algorithm = fields.field_implicit_opt([0xa0], context)?;
+        let attributes = fields.field_implicit_opt([0xa1], context)?;
+        let reduced_hashtree = fields.field_implicit_opt([0xa2], context)?;
+        let time_stamp = fields.field(context)?;
+        fields.finish()?;
         let value = Self {
             digest_algorithm,
             attributes,
@@ -112,19 +122,17 @@ impl DecodeContent for ArchiveTimeStamp {
 
 impl DecodeInner for ArchiveTimeStamp {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for ArchiveTimeStamp {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.digest_algorithm
             .as_ref()
             .map_or(0, |v| Implicit::new(&[0xa0], v).encoded_len(rules))
@@ -140,19 +148,22 @@ impl EncodeContent for ArchiveTimeStamp {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         if let Some(v) = &self.digest_algorithm {
-            at += Implicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.attributes {
-            at += Implicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.reduced_hashtree {
-            at += Implicit::new(&[0xa2], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa2], v).encode_to_writer(rules, out)?;
         }
-        at += self.time_stamp.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.time_stamp.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -166,12 +177,16 @@ impl EncodeTagged for ArchiveTimeStamp {}
 
 impl Encode for ArchiveTimeStamp {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

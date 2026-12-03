@@ -4,10 +4,6 @@
 //! These types encode structure; checking signatures, nonces and freshness is
 //! the caller's job.
 
-#![no_std]
-
-extern crate alloc;
-
 mod basic_ocsp_response;
 mod cert_id;
 mod cert_status;

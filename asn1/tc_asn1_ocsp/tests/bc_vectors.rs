@@ -1,8 +1,8 @@
-use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_ocsp::{
     BasicOcspResponse, CertStatus, OcspId, OcspRequest, OcspResponse, OcspResponseStatus,
     ResponderId, ResponseBytes,
 };
+use tc_asn1::{Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 
 const UNSIGNED_REQUEST: &[u8] = include_bytes!("data/unsigned_request.der");
 const SIGNED_REQUEST: &[u8] = include_bytes!("data/signed_request.der");
@@ -15,7 +15,7 @@ fn der<T: Decode>(bytes: &[u8]) -> T {
 }
 
 #[test]
-fn bc_requests_round_trip_byte_for_byte() -> Result<(), Asn1Error> {
+fn bc_requests_round_trip_byte_for_byte() -> std::io::Result<()> {
     for encoding in [UNSIGNED_REQUEST, SIGNED_REQUEST] {
         let request: OcspRequest = der(encoding);
         assert_eq!(request.encode_to_vec(&EncodingOptions::DER)?, encoding);
@@ -38,7 +38,7 @@ fn bc_signed_request_carries_its_signer_certificate() {
 }
 
 #[test]
-fn bc_response_rebuilt_from_its_basic_response_encodes_the_same() -> Result<(), Asn1Error> {
+fn bc_response_rebuilt_from_its_basic_response_encodes_the_same() -> std::io::Result<()> {
     let response: OcspResponse = der(RESPONSE);
     assert_eq!(*response.response_status(), OcspResponseStatus::Successful);
     let bytes = response.response_bytes().unwrap();
@@ -47,7 +47,10 @@ fn bc_response_rebuilt_from_its_basic_response_encodes_the_same() -> Result<(), 
     let basic: BasicOcspResponse = der(bytes.response().as_bytes());
     let data = basic.tbs_response_data();
     assert!(matches!(data.responder_id(), ResponderId::ByName(_)));
-    assert!(matches!(data.responses()[0].cert_status(), CertStatus::Revoked(_)));
+    assert!(matches!(
+        data.responses()[0].cert_status(),
+        CertStatus::Revoked(_)
+    ));
 
     let rebuilt =
         OcspResponse::new(*response.response_status()).with_response_bytes(ResponseBytes::new(

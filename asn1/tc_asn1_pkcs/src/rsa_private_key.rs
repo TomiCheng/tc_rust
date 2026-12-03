@@ -17,11 +17,15 @@
 //!     prime INTEGER, exponent INTEGER, coefficient INTEGER }
 //! ```
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
+use std::vec::Vec;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Asn1SequenceOf, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1Integer, Asn1SequenceOf, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -41,7 +45,7 @@ use crate::RsaPublicKey;
 ///
 /// let prime = OtherPrimeInfo::new(23.into(), 7.into(), 2.into())?;
 /// assert_eq!(prime.prime(), &23.into());
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct OtherPrimeInfo {
@@ -128,42 +132,45 @@ impl fmt::Debug for OtherPrimeInfo {
 
 impl DecodeInner for OtherPrimeInfo {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
         // Each integer goes straight into the container, so an error after
         // reading one drops and wipes it.
         let mut value = Self {
-            prime: fields.get()?,
+            prime: fields.field(context)?,
             exponent: Asn1Integer::from(0),
             coefficient: Asn1Integer::from(0),
         };
-        value.exponent = fields.get()?;
-        value.coefficient = fields.get()?;
-        fields.end()?;
+        value.exponent = fields.field(context)?;
+        value.coefficient = fields.field(context)?;
+        fields.finish()?;
         value.check()?;
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for OtherPrimeInfo {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.prime.encoded_len(rules)
             + self.exponent.encoded_len(rules)
             + self.coefficient.encoded_len(rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = 0;
-        at += self.prime.encode(rules, &mut out[at..])?;
-        at += self.exponent.encode(rules, &mut out[at..])?;
-        at += self.coefficient.encode(rules, &mut out[at..])?;
-        Ok(at)
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.prime.encode_to_writer(rules, out)?;
+        self.exponent.encode_to_writer(rules, out)?;
+        self.coefficient.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -177,13 +184,17 @@ impl EncodeTagged for OtherPrimeInfo {}
 
 impl Encode for OtherPrimeInfo {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
@@ -205,7 +216,7 @@ impl Encode for OtherPrimeInfo {
 ///     13.into(), 11.into(), 9.into(),
 /// )?;
 /// assert_eq!(key.version(), 0);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct RsaPrivateKey {
@@ -391,18 +402,18 @@ impl fmt::Debug for RsaPrivateKey {
 
 impl DecodeInner for RsaPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        let version: Asn1Integer = fields.get()?;
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        let version: Asn1Integer = fields.field(context)?;
         // The secret fields go straight into the container, so an error after
         // reading one drops and wipes it.
         let mut value = Self {
-            modulus: fields.get()?,
-            public_exponent: fields.get()?,
+            modulus: fields.field(context)?,
+            public_exponent: fields.field(context)?,
             private_exponent: Asn1Integer::from(0),
             prime1: Asn1Integer::from(0),
             prime2: Asn1Integer::from(0),
@@ -411,28 +422,28 @@ impl DecodeInner for RsaPrivateKey {
             coefficient: Asn1Integer::from(0),
             other_prime_infos: Asn1SequenceOf::new(Vec::new()),
         };
-        value.private_exponent = fields.get()?;
-        value.prime1 = fields.get()?;
-        value.prime2 = fields.get()?;
-        value.exponent1 = fields.get()?;
-        value.exponent2 = fields.get()?;
-        value.coefficient = fields.get()?;
-        let infos = fields.get_opt::<Asn1SequenceOf<OtherPrimeInfo>>()?;
-        fields.end()?;
+        value.private_exponent = fields.field(context)?;
+        value.prime1 = fields.field(context)?;
+        value.prime2 = fields.field(context)?;
+        value.exponent1 = fields.field(context)?;
+        value.exponent2 = fields.field(context)?;
+        value.coefficient = fields.field(context)?;
+        let infos = fields.field_opt::<Asn1SequenceOf<OtherPrimeInfo>>(context)?;
+        fields.finish()?;
         value.check()?;
         if let Some(infos) = infos {
             value = value.with_other_prime_infos(infos.into_elements())?;
         }
         if version.as_bytes() != [value.version()] {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for RsaPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         3 + self.modulus.encoded_len(rules)
             + self.public_exponent.encoded_len(rules)
             + self.private_exponent.encoded_len(rules)
@@ -449,23 +460,28 @@ impl EncodeContent for RsaPrivateKey {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        out.get_mut(..3)
-            .ok_or(Asn1Error::BufferTooSmall)?
-            .copy_from_slice(&[2, 1, self.version()]);
-        let mut at = 3;
-        at += self.modulus.encode(rules, &mut out[at..])?;
-        at += self.public_exponent.encode(rules, &mut out[at..])?;
-        at += self.private_exponent.encode(rules, &mut out[at..])?;
-        at += self.prime1.encode(rules, &mut out[at..])?;
-        at += self.prime2.encode(rules, &mut out[at..])?;
-        at += self.exponent1.encode(rules, &mut out[at..])?;
-        at += self.exponent2.encode(rules, &mut out[at..])?;
-        at += self.coefficient.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        out.primitive(
+            tc_asn1::tag::INTEGER,
+            tc_asn1::Asn1Length::Definite(1),
+        )?;
+        out.value(&[self.version()])?;
+        self.modulus.encode_to_writer(rules, out)?;
+        self.public_exponent.encode_to_writer(rules, out)?;
+        self.private_exponent.encode_to_writer(rules, out)?;
+        self.prime1.encode_to_writer(rules, out)?;
+        self.prime2.encode_to_writer(rules, out)?;
+        self.exponent1.encode_to_writer(rules, out)?;
+        self.exponent2.encode_to_writer(rules, out)?;
+        self.coefficient.encode_to_writer(rules, out)?;
         if !self.other_prime_infos.elements().is_empty() {
-            at += self.other_prime_infos.encode(rules, &mut out[at..])?;
+            self.other_prime_infos.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -479,13 +495,17 @@ impl EncodeTagged for RsaPrivateKey {}
 
 impl Encode for RsaPrivateKey {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
@@ -496,11 +516,10 @@ fn not_positive(value: &Asn1Integer) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use alloc::{format, vec, vec::Vec};
+    use crate::test_util::{Failure, failure};
+    use std::{format, vec, vec::Vec};
 
-    use tc_asn1::{
-        Asn1Error, Asn1Integer, Decode, DecodingOptions, Encode, EncodeContent, EncodingOptions,
-    };
+    use tc_asn1::{Asn1Error, Asn1Integer, Decode, DecodingOptions, Encode, EncodingOptions};
 
     use super::{OtherPrimeInfo, RsaPrivateKey};
 
@@ -584,7 +603,7 @@ mod tests {
             EncodingOptions::DER,
         ] {
             let wire = key.encode_to_vec(&rules).unwrap();
-            assert_eq!(wire.len(), key.encoded_len(&rules));
+            assert_eq!(wire.len(), key.encoded_len(&rules) as usize);
             assert_eq!(
                 RsaPrivateKey::decode(&wire, &DecodingOptions::default())
                     .unwrap()
@@ -608,8 +627,11 @@ mod tests {
             let mut wire = TWO_PRIME.to_vec();
             wire[4] = version;
             assert_eq!(
-                RsaPrivateKey::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(RsaPrivateKey::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         let key = sample()
@@ -620,8 +642,11 @@ mod tests {
         let mut wire = key.encode_to_vec(&EncodingOptions::DER).unwrap();
         wire[4] = 0;
         assert_eq!(
-            RsaPrivateKey::decode_der(&wire, &DecodingOptions::default()),
-            Err(Asn1Error::MalformedValue)
+            failure(RsaPrivateKey::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         assert_eq!(
             sample().with_other_prime_infos(Vec::new()),
@@ -633,8 +658,11 @@ mod tests {
             wire[4] = version;
             wire.extend_from_slice(&[0x30, 0]);
             assert_eq!(
-                RsaPrivateKey::decode_der(&wire, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(RsaPrivateKey::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }
@@ -655,8 +683,11 @@ mod tests {
                     wire.extend_from_slice(&[2, 1, value as u8]);
                 }
                 assert_eq!(
-                    RsaPrivateKey::decode_der(&wire, &DecodingOptions::default()),
-                    Err(Asn1Error::MalformedValue)
+                    failure(RsaPrivateKey::decode_der(
+                        &wire,
+                        &DecodingOptions::default()
+                    )),
+                    Err(Failure::Asn1(Asn1Error::MalformedValue))
                 );
             }
         }
@@ -671,8 +702,11 @@ mod tests {
                     wire.extend_from_slice(&[2, 1, value as u8]);
                 }
                 assert_eq!(
-                    OtherPrimeInfo::decode_der(&wire, &DecodingOptions::default()),
-                    Err(Asn1Error::MalformedValue)
+                    failure(OtherPrimeInfo::decode_der(
+                        &wire,
+                        &DecodingOptions::default()
+                    )),
+                    Err(Failure::Asn1(Asn1Error::MalformedValue))
                 );
             }
         }
@@ -744,35 +778,48 @@ mod tests {
         let mut wrong = TWO_PRIME.to_vec();
         wrong[0] = 0x31;
         for (wire, error) in [
-            (missing, Asn1Error::Truncated),
-            (extra, Asn1Error::TrailingData),
-            (wrong, Asn1Error::UnexpectedTag),
+            (missing, Failure::Kind(std::io::ErrorKind::UnexpectedEof)),
+            (extra, Failure::Kind(std::io::ErrorKind::InvalidData)),
+            (wrong, Failure::Asn1(Asn1Error::UnexpectedTag)),
         ] {
             assert_eq!(
-                RsaPrivateKey::decode_der(&wire, &DecodingOptions::default()),
+                failure(RsaPrivateKey::decode_der(
+                    &wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }
         for (wire, error) in [
             (
                 &b"\x30\x06\x02\x01\x01\x02\x01\x01"[..],
-                Asn1Error::Truncated,
+                Failure::Kind(std::io::ErrorKind::UnexpectedEof),
             ),
             (
                 &b"\x30\x0b\x02\x01\x01\x02\x01\x01\x02\x01\x01\x05\x00"[..],
-                Asn1Error::TrailingData,
+                Failure::Kind(std::io::ErrorKind::InvalidData),
             ),
-            (&b"\x31\x00"[..], Asn1Error::UnexpectedTag),
-            (&b"\x30\x02\x05\x00"[..], Asn1Error::UnexpectedTag),
+            (&b"\x31\x00"[..], Failure::Asn1(Asn1Error::UnexpectedTag)),
+            (
+                &b"\x30\x02\x05\x00"[..],
+                Failure::Asn1(Asn1Error::UnexpectedTag),
+            ),
         ] {
             assert_eq!(
-                OtherPrimeInfo::decode_der(wire, &DecodingOptions::default()),
+                failure(OtherPrimeInfo::decode_der(
+                    wire,
+                    &DecodingOptions::default()
+                )),
                 Err(error)
             );
         }
         assert_eq!(
-            sample().encode_content(&EncodingOptions::DER, &mut [0; 2]),
-            Err(Asn1Error::BufferTooSmall)
+            failure(crate::writer_test_util::write_sequence_contents(
+                &sample(),
+                &EncodingOptions::DER,
+                &mut [0; 2]
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::WriteZero))
         );
     }
 }

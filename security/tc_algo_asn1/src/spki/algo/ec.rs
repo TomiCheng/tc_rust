@@ -173,10 +173,12 @@ where
     Ok(Box::new(key))
 }
 
+type DecodeKey = fn(&[u8]) -> Result<Box<dyn Params>, AlgoAsn1Error>;
+
 struct Entry {
     oid: &'static str,
     encode: fn(&dyn Params) -> Option<Vec<u8>>,
-    decode: fn(&[u8]) -> Result<Box<dyn Params>, AlgoAsn1Error>,
+    decode: DecodeKey,
 }
 
 macro_rules! curve {

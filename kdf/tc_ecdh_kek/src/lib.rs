@@ -77,10 +77,6 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-#![no_std]
-
-extern crate alloc;
-
 mod agreement_with_kdf;
 mod agreement_with_kdf_error;
 mod ecdh_kek;

@@ -1,9 +1,9 @@
+#[path = "../src/test_util.rs"]
+mod test_util;
+use test_util::{Failure, failure};
+
 use std::fmt::Debug;
 
-use tc_asn1::{
-    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1OctetString, Asn1Oid, Asn1UtcTime, Asn1Utf8String,
-    Decode, DecodingOptions, Encode, EncodingOptions, tag,
-};
 use tc_asn1_esf::{
     CertificateValues, CommitmentTypeIdentifier, CommitmentTypeIndication, CommitmentTypeQualifier,
     CompleteCertificateRefs, CompleteRevocationRefs, CrlIdentifier, CrlListId, CrlOcspRef,
@@ -13,6 +13,10 @@ use tc_asn1_esf::{
     SignerAttributeEntry, SignerLocation,
 };
 use tc_asn1_ocsp::ResponderId;
+use tc_asn1::{
+    Asn1Any, Asn1Error, Asn1GeneralizedTime, Asn1OctetString, Asn1Oid, Asn1UtcTime, Asn1Utf8String,
+    Decode, DecodingOptions, Encode, EncodingOptions, tag,
+};
 use tc_asn1_x500::{Attribute, AttributeValue, DirectoryString};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::crl::CertificateList;
@@ -94,8 +98,8 @@ fn bc_signer_location_rejects_seven_postal_lines_and_unknown_tags() {
     encoding[3] += line.len() as u8;
     encoding[5] += line.len() as u8;
     assert_eq!(
-        SignerLocation::decode_der(&encoding, &options),
-        Err(Asn1Error::MalformedValue)
+        failure(SignerLocation::decode_der(&encoding, &options)),
+        Err(Failure::Asn1(Asn1Error::MalformedValue))
     );
 
     let mut tagged = round_trip(&SignerLocation::new().with_country_name(text("AU")));
@@ -119,8 +123,11 @@ fn other_hashes_are_a_bare_sha1_octet_string_or_a_sequence() {
     assert_eq!(round_trip(&sha1_hash())[0], 0x04);
     assert_eq!(round_trip(&OtherHash::from(sha256_hash()))[0], 0x30);
     assert_eq!(
-        OtherHash::decode_der(&[0x02, 1, 0], &DecodingOptions::default()),
-        Err(Asn1Error::UnexpectedTag)
+        failure(OtherHash::decode_der(
+            &[0x02, 1, 0],
+            &DecodingOptions::default()
+        )),
+        Err(Failure::Asn1(Asn1Error::UnexpectedTag))
     );
 }
 

@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use tc_algo::Params;
-use tc_asn1::{Asn1Oid, NamedOid};
-use tc_asn1_ess::{EssAttribute, EssCertId, EssCertIdV2, SigningCertificate, SigningCertificateV2};
+use tc_asn1_ess::{
+    EssAttribute, EssCertId, EssCertIdV2, SigningCertificate, SigningCertificateV2,
+};
 use tc_asn1_tsp::{Accuracy, TstInfo};
+use tc_asn1::{Asn1Oid, NamedOid};
 use tc_asn1_x500::AttributeValue;
 use tc_asn1_x509::name::GeneralName;
 use tc_cms::signed::{CmsSignedData, SignerInformation};

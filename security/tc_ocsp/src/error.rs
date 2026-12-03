@@ -1,14 +1,14 @@
 use std::{fmt, io};
 
-use tc_asn1::Asn1Error;
 use tc_asn1_ocsp::OcspResponseStatus;
+use tc_asn1::Asn1Error;
 use tc_x509::X509Error;
 
 /// Errors from OCSP message generation or validation.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum OcspError {
-    Asn1(Asn1Error),
+    Asn1(std::io::Error),
     Crypto(tc_algo::AlgoError),
     X509(X509Error),
     Io(io::Error),
@@ -61,7 +61,7 @@ impl std::error::Error for OcspError {
 
 impl From<Asn1Error> for OcspError {
     fn from(error: Asn1Error) -> Self {
-        Self::Asn1(error)
+        Self::Asn1(error.into())
     }
 }
 

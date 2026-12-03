@@ -15,14 +15,19 @@
 //! The certificates, CRLs and signer infos are the CMS types, which cover the
 //! PKCS #7 forms.
 
-use alloc::vec::Vec;
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
 
-use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1Ref, Asn1SetOf, Children, Decode, DecodeContent, DecodeInner,
-    DecodingContext, Encode, EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
-};
+use std::vec::Vec;
+
 use tc_asn1_cms::content::{CertificateChoices, ContentInfo, RevocationInfoChoice};
 use tc_asn1_cms::signed::SignerInfo;
+use tc_asn1::{
+    Asn1Integer, Asn1SetOf, Decode, DecodeContent, DecodeInner, DecodingContext, Encode,
+    EncodeContent, EncodeTagged, EncodingOptions, Implicit, Tagged, tag,
+};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 
 /// The digest algorithms, the signed content, certificates and CRLs to help verify
@@ -115,16 +120,21 @@ impl SignedData {
 }
 
 impl DecodeContent for SignedData {
+    const CONSTRUCTED: bool = true;
     /// Variable time: branches only on the encoding structure.
-    fn decode_content(value: &[u8], context: &mut DecodingContext) -> Result<Self, Asn1Error> {
-        let mut fields = Children::from_contents(value, context)?;
-        let version: Asn1Integer = fields.get()?;
-        let digest_algorithms = fields.get()?;
-        let content_info = fields.get()?;
-        let certificates = fields.get_implicit_opt([0xa0])?;
-        let crls = fields.get_implicit_opt([0xa1])?;
-        let signer_infos = fields.get()?;
-        fields.end()?;
+    fn decode_content_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
+        context: &mut DecodingContext,
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::from_contents(reader);
+        fields.init()?;
+        let version: Asn1Integer = fields.field(context)?;
+        let digest_algorithms = fields.field(context)?;
+        let content_info = fields.field(context)?;
+        let certificates = fields.field_implicit_opt([0xa0], context)?;
+        let crls = fields.field_implicit_opt([0xa1], context)?;
+        let signer_infos = fields.field(context)?;
+        fields.finish()?;
         let mut value = Self {
             version: None,
             digest_algorithms,
@@ -142,19 +152,17 @@ impl DecodeContent for SignedData {
 
 impl DecodeInner for SignedData {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let value = Self::decode_content(element.value(), context)?;
-        Ok((element.total_len(), value))
+    ) -> io::Result<Self> {
+        reader.decode_tagged(Self::TAG, context)
     }
 }
 
 impl EncodeContent for SignedData {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         self.version().encoded_len(rules)
             + self.digest_algorithms.encoded_len(rules)
             + self.content_info.encoded_len(rules)
@@ -170,18 +178,22 @@ impl EncodeContent for SignedData {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        let mut at = self.version().encode(rules, out)?;
-        at += self.digest_algorithms.encode(rules, &mut out[at..])?;
-        at += self.content_info.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.version().encode_to_writer(rules, out)?;
+        self.digest_algorithms.encode_to_writer(rules, out)?;
+        self.content_info.encode_to_writer(rules, out)?;
         if let Some(v) = &self.certificates {
-            at += Implicit::new(&[0xa0], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa0], v).encode_to_writer(rules, out)?;
         }
         if let Some(v) = &self.crls {
-            at += Implicit::new(&[0xa1], v).encode(rules, &mut out[at..])?;
+            Implicit::new(&[0xa1], v).encode_to_writer(rules, out)?;
         }
-        at += self.signer_infos.encode(rules, &mut out[at..])?;
-        Ok(at)
+        self.signer_infos.encode_to_writer(rules, out)?;
+        Ok(())
     }
 }
 
@@ -195,12 +207,16 @@ impl EncodeTagged for SignedData {}
 
 impl Encode for SignedData {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }

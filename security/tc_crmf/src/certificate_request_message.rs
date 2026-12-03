@@ -1,7 +1,7 @@
-use tc_asn1::{Asn1Any, Asn1Integer, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_cmp::crmf::{
     AttributeTypeAndValue, AuthInfo, CertReqMsg, CertTemplate, PopoSigningKey, ProofOfPossession,
 };
+use tc_asn1::{Asn1Any, Asn1Integer, Asn1Oid, Encode, EncodingOptions};
 use tc_x509::operator::verifier::VerifierFactoryProvider;
 
 use crate::{Control, CrmfError, PkMacBuilder, PkMacValueVerifier, der};
@@ -31,7 +31,9 @@ impl CertificateRequestMessage {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, CrmfError> {
-        Ok(self.message.encode_to_vec(&EncodingOptions::DER)?)
+        self.message
+            .encode_to_vec(&EncodingOptions::DER)
+            .map_err(CrmfError::Asn1)
     }
 
     pub fn to_asn1(&self) -> &CertReqMsg {
@@ -154,18 +156,19 @@ impl CertificateRequestMessage {
         if pop.signature().unused_bits() != 0 {
             return Ok(false);
         }
-        let signed: &dyn Encode = match pop.poposk_input() {
-            Some(input) => {
-                if self.cert_template().public_key() != Some(input.public_key()) {
-                    return Ok(false);
-                }
-                input
-            }
-            None => self.message.cert_req(),
-        };
+        let input = pop.poposk_input();
+        if input.is_some_and(|input| self.cert_template().public_key() != Some(input.public_key()))
+        {
+            return Ok(false);
+        }
         let factory = provider.create_verifier_factory(pop.algorithm_identifier())?;
         let mut calculator = factory.create_calculator()?;
-        calculator.write_all(&signed.encode_to_vec(&EncodingOptions::DER)?)?;
+        let signed = match input {
+            Some(input) => input.encode_to_vec(&EncodingOptions::DER),
+            None => self.message.cert_req().encode_to_vec(&EncodingOptions::DER),
+        }
+        .map_err(CrmfError::Asn1)?;
+        calculator.write_all(&signed)?;
         Ok(calculator
             .result()
             .is_verified(pop.signature().as_bytes())?)

@@ -6,9 +6,13 @@
 //!     generalName GeneralName }
 //! ```
 
+use std::io::{self, Read, Write};
+use tc_asn1::extensions::Asn1ReaderDecode;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use tc_asn1::{
-    Asn1Error, Asn1Ref, Asn1Utf8String, Decode, DecodeInner, DecodingContext, Encode,
-    EncodeContent, EncodeTagged, EncodingOptions, tag,
+    Asn1Utf8String, Decode, DecodeInner, DecodingContext, Encode, EncodeContent, EncodeTagged,
+    EncodingOptions, tag,
 };
 use tc_asn1_x509::name::GeneralName;
 
@@ -26,16 +30,17 @@ pub enum EncKeyWithIdIdentifier {
 impl DecodeInner for EncKeyWithIdIdentifier {
     /// The identifier picks the alternative; any other is `UnexpectedTag`.
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?;
-        let value = match element.tag() {
-            tag::UTF8_STRING => Self::String(element.decode_as(context)?),
-            _ => Self::GeneralName(element.decode_as(context)?),
+    ) -> io::Result<Self> {
+        let value = match reader.tag() {
+            tag::UTF8_STRING => {
+                Self::String(DecodeInner::decode_inner_from_reader(reader, context)?)
+            }
+            _ => Self::GeneralName(DecodeInner::decode_inner_from_reader(reader, context)?),
         };
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
@@ -44,7 +49,7 @@ impl Decode for EncKeyWithIdIdentifier {}
 impl EncodeContent for EncKeyWithIdIdentifier {
     /// The contents under the alternative's identifier.
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::String(inner) => inner.content_len(rules),
             Self::GeneralName(inner) => inner.content_len(rules),
@@ -52,10 +57,14 @@ impl EncodeContent for EncKeyWithIdIdentifier {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::String(inner) => inner.encode_content(rules, out),
-            Self::GeneralName(inner) => inner.encode_content(rules, out),
+            Self::String(inner) => inner.encode_content_to_writer(rules, out),
+            Self::GeneralName(inner) => inner.encode_content_to_writer(rules, out),
         }
     }
 }
@@ -64,7 +73,7 @@ impl EncodeTagged for EncKeyWithIdIdentifier {}
 
 impl Encode for EncKeyWithIdIdentifier {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         match self {
             Self::String(inner) => inner.encoded_len(rules),
             Self::GeneralName(inner) => inner.encoded_len(rules),
@@ -72,10 +81,14 @@ impl Encode for EncKeyWithIdIdentifier {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
         match self {
-            Self::String(inner) => inner.encode(rules, out),
-            Self::GeneralName(inner) => inner.encode(rules, out),
+            Self::String(inner) => inner.encode_to_writer(rules, out),
+            Self::GeneralName(inner) => inner.encode_to_writer(rules, out),
         }
     }
 }

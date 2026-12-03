@@ -1,6 +1,5 @@
 use std::io::{self, BufRead, Read};
 
-use tc_asn1::Asn1Error;
 use tc_pem::PemReader;
 
 use super::{Parser, ParserEntry};
@@ -9,7 +8,7 @@ use crate::cert::{X509AttributeCertificate, X509Certificate};
 use crate::crl::X509Crl;
 
 // Decodes the content of one PEM block
-pub(super) type Decode<T> = fn(&[u8]) -> Result<T, Asn1Error>;
+pub(super) type Decode<T> = fn(&[u8]) -> std::io::Result<T>;
 
 // A BufRead that holds one octet at most, so that reading a PEM block takes nothing past it
 pub(super) struct OneOctet<'a> {
@@ -74,7 +73,9 @@ impl<T> Parser<T> for PemParser<T> {
         let mut reader = PemReader::new(OneOctet::new(input));
         while let Some(object) = reader.read_pem_object()? {
             if self.labels.contains(&object.pem_type()) {
-                return Ok(Some((self.decode)(object.content())?));
+                return Ok(Some(
+                    (self.decode)(object.content()).map_err(X509Error::Asn1)?,
+                ));
             }
         }
         Ok(None)

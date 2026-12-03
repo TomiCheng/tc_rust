@@ -12,10 +12,14 @@
 //! width checks, but still require a supported point prefix. No curve arithmetic,
 //! primality, point membership or subgroup validation is performed.
 
+use std::io::{self, Read, Write};
+use tc_asn1::io::Asn1SequenceReader;
+use tc_asn1::{Asn1Reader, Asn1Writer};
+
 use core::fmt;
 
 use tc_asn1::{
-    Asn1Error, Asn1Integer, Asn1OctetString, Asn1Ref, Decode, DecodeInner, DecodingContext, Encode,
+    Asn1Error, Asn1Integer, Asn1OctetString, Decode, DecodeInner, DecodingContext, Encode,
     EncodeContent, EncodeTagged, EncodingOptions, Tagged, tag,
 };
 
@@ -34,7 +38,7 @@ use crate::ec::{Curve, FieldId};
 /// )?.with_cofactor(1.into())?;
 /// let der = value.encode_to_vec(&EncodingOptions::DER)?;
 /// assert_eq!(X9EcParameters::decode_der(&der, &DecodingOptions::default())?.1, value);
-/// # Ok::<(), tc_asn1::Asn1Error>(())
+/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct X9EcParameters {
@@ -142,32 +146,32 @@ impl fmt::Display for X9EcParameters {
 
 impl DecodeInner for X9EcParameters {
     /// Variable time: branches only on the encoding structure.
-    fn decode_inner(
-        buff: &[u8],
+    fn decode_inner_from_reader<R: Read>(
+        reader: &mut Asn1Reader<R>,
         context: &mut DecodingContext,
-    ) -> Result<(usize, Self), Asn1Error> {
-        let element = Asn1Ref::parse(buff, context)?.assert_tag(Self::TAG)?;
-        let mut fields = element.children(context)?;
-        if fields.get::<Asn1Integer>()?.as_bytes() != [1] {
-            return Err(Asn1Error::MalformedValue);
+    ) -> io::Result<Self> {
+        let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
+        fields.init()?;
+        if fields.field::<Asn1Integer>(context)?.as_bytes() != [1] {
+            return Err(Asn1Error::MalformedValue.into());
         }
-        let field_id = fields.get()?;
-        let curve = fields.get()?;
-        let base = fields.get()?;
-        let order = fields.get()?;
-        let cofactor = fields.get_opt()?;
-        fields.end()?;
+        let field_id = fields.field(context)?;
+        let curve = fields.field(context)?;
+        let base = fields.field(context)?;
+        let order = fields.field(context)?;
+        let cofactor = fields.field_opt(context)?;
+        fields.finish()?;
         let mut value = Self::new(field_id, curve, base, order)?;
         if let Some(cofactor) = cofactor {
             value = value.with_cofactor(cofactor)?;
         }
-        Ok((element.total_len(), value))
+        Ok(value)
     }
 }
 
 impl EncodeContent for X9EcParameters {
     /// Variable time: branches only on the encoding structure.
-    fn content_len(&self, rules: &EncodingOptions) -> usize {
+    fn content_len(&self, rules: &EncodingOptions) -> u64 {
         3 + self.field_id.encoded_len(rules)
             + self.curve.encoded_len(rules)
             + self.base.encoded_len(rules)
@@ -176,19 +180,20 @@ impl EncodeContent for X9EcParameters {
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode_content(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        out.get_mut(..3)
-            .ok_or(Asn1Error::BufferTooSmall)?
-            .copy_from_slice(&[2, 1, 1]);
-        let mut at = 3;
-        at += self.field_id.encode(rules, &mut out[at..])?;
-        at += self.curve.encode(rules, &mut out[at..])?;
-        at += self.base.encode(rules, &mut out[at..])?;
-        at += self.order.encode(rules, &mut out[at..])?;
+    fn encode_content_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        Asn1Integer::from(1).encode_to_writer(rules, out)?;
+        self.field_id.encode_to_writer(rules, out)?;
+        self.curve.encode_to_writer(rules, out)?;
+        self.base.encode_to_writer(rules, out)?;
+        self.order.encode_to_writer(rules, out)?;
         if let Some(value) = &self.cofactor {
-            at += value.encode(rules, &mut out[at..])?;
+            value.encode_to_writer(rules, out)?;
         }
-        Ok(at)
+        Ok(())
     }
 }
 
@@ -202,19 +207,24 @@ impl EncodeTagged for X9EcParameters {}
 
 impl Encode for X9EcParameters {
     /// Variable time: branches only on the encoding structure.
-    fn encoded_len(&self, rules: &EncodingOptions) -> usize {
+    fn encoded_len(&self, rules: &EncodingOptions) -> u64 {
         self.encoded_len_tagged(Self::TAG, rules)
     }
 
     /// Variable time: branches only on the encoding structure.
-    fn encode(&self, rules: &EncodingOptions, out: &mut [u8]) -> Result<usize, Asn1Error> {
-        self.encode_tagged(Self::TAG, rules, out)
+    fn encode_to_writer<W: Write>(
+        &self,
+        rules: &EncodingOptions,
+        out: &mut Asn1Writer<W>,
+    ) -> io::Result<()> {
+        self.encode_tagged_to_writer(Self::TAG, rules, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::{vec, vec::Vec};
+    use crate::test_util::{Failure, failure};
+    use std::{vec, vec::Vec};
 
     use tc_asn1::{
         Asn1Error, Asn1Integer, Asn1Null, Asn1OctetString, Decode, DecodingOptions, Encode,
@@ -294,11 +304,11 @@ mod tests {
                 Err(Asn1Error::MalformedValue)
             );
             assert_eq!(
-                X9EcParameters::decode_der(
+                failure(X9EcParameters::decode_der(
                     &unchecked_wire(&c, &[0], 1),
                     &DecodingOptions::default()
-                ),
-                Err(Asn1Error::MalformedValue)
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }
@@ -333,7 +343,10 @@ mod tests {
                     assert_eq!(decoded.unwrap().1, value.unwrap());
                 } else {
                     assert_eq!(value, Err(Asn1Error::MalformedValue));
-                    assert_eq!(decoded, Err(Asn1Error::MalformedValue));
+                    assert_eq!(
+                        failure(decoded),
+                        Err(Failure::Asn1(Asn1Error::MalformedValue))
+                    );
                 }
             }
         }
@@ -341,7 +354,7 @@ mod tests {
 
     #[test]
     fn version_order_and_cofactor_constraints_apply_to_decoding_too() {
-        for n in [0, -1] {
+        for n in [0i32, -1] {
             assert_eq!(
                 X9EcParameters::new(
                     FieldId::prime_field(251).unwrap(),
@@ -352,11 +365,11 @@ mod tests {
                 Err(Asn1Error::MalformedValue)
             );
             assert_eq!(
-                X9EcParameters::decode_der(
+                failure(X9EcParameters::decode_der(
                     &unchecked_wire(&curve(&[1], &[2]), &[0], n),
                     &DecodingOptions::default()
-                ),
-                Err(Asn1Error::MalformedValue)
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             let wire = unchecked_wire(&curve(&[1], &[2]), &[0], 1);
             let value = X9EcParameters::decode_der(&wire, &DecodingOptions::default())
@@ -370,14 +383,20 @@ mod tests {
             bad.extend_from_slice(&[2, 1, n as u8]);
             bad[1] += 3;
             assert_eq!(
-                X9EcParameters::decode_der(&bad, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(X9EcParameters::decode_der(
+                    &bad,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             let mut bad_version = wire;
             bad_version[4] = n as u8;
             assert_eq!(
-                X9EcParameters::decode_der(&bad_version, &DecodingOptions::default()),
-                Err(Asn1Error::MalformedValue)
+                failure(X9EcParameters::decode_der(
+                    &bad_version,
+                    &DecodingOptions::default()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }
@@ -385,21 +404,30 @@ mod tests {
     #[test]
     fn explicit_parameters_require_all_mandatory_fields_and_no_trailing_object() {
         assert_eq!(
-            X9EcParameters::decode_der(b"\x30\x03\x02\x01\x01", &DecodingOptions::default()),
-            Err(Asn1Error::Truncated)
+            failure(X9EcParameters::decode_der(
+                b"\x30\x03\x02\x01\x01",
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::UnexpectedEof))
         );
         let mut wrong = unchecked_wire(&curve(&[1], &[2]), &[0], 1);
         wrong[5] = 0x31;
         assert_eq!(
-            X9EcParameters::decode_der(&wrong, &DecodingOptions::default()),
-            Err(Asn1Error::UnexpectedTag)
+            failure(X9EcParameters::decode_der(
+                &wrong,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::UnexpectedTag))
         );
         let mut extra = unchecked_wire(&curve(&[1], &[2]), &[0], 1);
         extra.extend_from_slice(&[5, 0]);
         extra[1] += 2;
         assert_eq!(
-            X9EcParameters::decode_der(&extra, &DecodingOptions::default()),
-            Err(Asn1Error::TrailingData)
+            failure(X9EcParameters::decode_der(
+                &extra,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Kind(std::io::ErrorKind::InvalidData))
         );
     }
 
