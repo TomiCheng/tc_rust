@@ -94,20 +94,26 @@ fn known_answer<C: Sm2Curve>(
         .calculate_key_with_confirmation(None, &public(alice, ALICE), &mut responder_key)
         .unwrap();
     assert_eq!(responder_key, k1);
-    assert_eq!(responder.to_send, bytes(tag_from_bill), "S_B");
-    assert_eq!(responder.expected, Some(bytes(tag_from_alice)), "S_A");
+    assert_eq!(responder.to_send(), bytes(tag_from_bill), "S_B");
+    assert_eq!(
+        responder.expected(),
+        Some(&bytes(tag_from_alice)[..]),
+        "S_A"
+    );
 
     let mut initiator_key = [0u8; 16];
     let initiator = exchange(alice, true, ALICE)
         .calculate_key_with_confirmation(
-            Some(&responder.to_send),
+            Some(responder.to_send()),
             &public(bill, BILL),
             &mut initiator_key,
         )
         .unwrap();
     assert_eq!(initiator_key, k1);
-    assert_eq!(initiator.to_send, bytes(tag_from_alice));
-    assert_eq!(initiator.expected, None);
+    assert_eq!(initiator.to_send(), bytes(tag_from_alice));
+    assert!(responder.verify(initiator.to_send()));
+    assert!(!initiator.verify(initiator.to_send()));
+    assert_eq!(initiator.expected(), None);
 }
 
 #[test]
@@ -222,13 +228,17 @@ fn errors_are_reported() {
 
     let initiator = exchange(&alice, true, ALICE);
     assert_eq!(
-        initiator.calculate_key_with_confirmation(None, &public(&bill, BILL), &mut [0; 16]),
-        Err(Sm2Error::MissingConfirmationTag)
+        initiator
+            .calculate_key_with_confirmation(None, &public(&bill, BILL), &mut [0; 16])
+            .err(),
+        Some(Sm2Error::MissingConfirmationTag)
     );
     let mut key = [0xffu8; 16];
     assert_eq!(
-        initiator.calculate_key_with_confirmation(Some(&[0; 32]), &public(&bill, BILL), &mut key),
-        Err(Sm2Error::ConfirmationMismatch)
+        initiator
+            .calculate_key_with_confirmation(Some(&[0; 32]), &public(&bill, BILL), &mut key)
+            .err(),
+        Some(Sm2Error::ConfirmationMismatch)
     );
     assert_eq!(key, [0; 16], "the key is wiped on a mismatch");
 

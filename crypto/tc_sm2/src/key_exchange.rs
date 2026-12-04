@@ -15,13 +15,33 @@ use tc_zeroize::Zeroizing;
 ///
 /// 發起方：`to_send` 是要寄給回應方的 S_A（BC 的 S2），回應方的 S_B 已在計算時核對過，
 /// `expected` 為 `None`。回應方：`to_send` 是要寄給發起方的 S_B（S1），`expected` 是之後
-/// 要向發起方核對的 S_A（S2），請以常數時間比較。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 要向發起方核對的 S_A（S2），以 [`verify`](Self::verify) 核對。
+///
+/// 不實作 `PartialEq`：`==` 是變動時間的比較。
+#[derive(Clone, Debug)]
 pub struct Sm2Confirmation {
-    /// 要寄給對方的標籤。
-    pub to_send: Vec<u8>,
-    /// 回應方之後要核對的標籤。
-    pub expected: Option<Vec<u8>>,
+    to_send: Vec<u8>,
+    expected: Option<Vec<u8>>,
+}
+
+impl Sm2Confirmation {
+    /// 要寄給對方的標籤。常數時間。
+    pub fn to_send(&self) -> &[u8] {
+        &self.to_send
+    }
+
+    /// 回應方之後要核對的標籤；發起方為 `None`。常數時間。
+    pub fn expected(&self) -> Option<&[u8]> {
+        self.expected.as_deref()
+    }
+
+    /// 以常數時間核對對方寄來的標籤；發起方沒有要核對的標籤，一律回傳 `false`。常數時間，
+    /// 只洩漏長度。
+    pub fn verify(&self, received: &[u8]) -> bool {
+        self.expected
+            .as_deref()
+            .is_some_and(|expected| fixed_time_eq(expected, received))
+    }
 }
 
 /// BC 的 `SM2KeyExchange`：雙方各有長期與臨時金鑰，交換公鑰與使用者 ID 後，各自算出

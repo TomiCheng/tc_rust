@@ -77,7 +77,11 @@ fn every_public_method_and_helper_states_constant_or_variable_time() {
         ),
         ("engine.rs", include_str!("../src/engine.rs"), 14),
         ("error.rs", include_str!("../src/error.rs"), 1),
-        ("key_exchange.rs", include_str!("../src/key_exchange.rs"), 8),
+        (
+            "key_exchange.rs",
+            include_str!("../src/key_exchange.rs"),
+            11,
+        ),
         (
             "key_exchange_params.rs",
             include_str!("../src/params/key_exchange_params.rs"),
