@@ -34,11 +34,11 @@ where
 {
     type Error = Infallible;
 
-    /// Initializes KDF2 with Z and the user keying material. Any parameters are
-    /// accepted, as in BC. Constant time with respect to Z.
+    /// Initializes KDF2 with the secret and the user keying material. Any parameters are
+    /// accepted, as in BC. Constant time with respect to the secret.
     fn init(&mut self, params: &P) -> Result<(), Infallible> {
         self.kdf
-            .init(&KdfParamsRef::with_iv(params.z(), params.extra_info()))
+            .init(&KdfParamsRef::with_iv(params.secret(), params.extra_info()))
     }
 }
 
@@ -47,7 +47,7 @@ impl<D: Digest> Kdf for RawUkmKek<D> {
 
     /// Fills `output` from the first block on, as KDF2 does. Fails before `init`,
     /// or when `output` is longer than `(2^32 - 1) * digest size` bytes. Constant
-    /// time with respect to Z when the digest is; the output length is public.
+    /// time with respect to the secret when the digest is; the output length is public.
     fn generate_bytes(&mut self, output: &mut [u8]) -> Result<usize, KdfError> {
         self.kdf.generate_bytes(output)
     }

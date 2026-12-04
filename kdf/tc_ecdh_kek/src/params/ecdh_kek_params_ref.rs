@@ -9,18 +9,18 @@ use crate::EcdhKekParams;
 pub struct EcdhKekParamsRef<'a> {
     key_info: &'a AlgorithmIdentifier,
     key_size: u32,
-    z: &'a [u8],
+    secret: &'a [u8],
     extra_info: &'a [u8],
 }
 
 impl<'a> EcdhKekParamsRef<'a> {
-    /// A KEK of `key_size` bits for `key_info` from Z, without user keying
+    /// A KEK of `key_size` bits for `key_info` from `secret`, without user keying
     /// material. Constant time.
-    pub const fn new(key_info: &'a AlgorithmIdentifier, key_size: u32, z: &'a [u8]) -> Self {
+    pub const fn new(key_info: &'a AlgorithmIdentifier, key_size: u32, secret: &'a [u8]) -> Self {
         Self {
             key_info,
             key_size,
-            z,
+            secret,
             extra_info: &[],
         }
     }
@@ -30,13 +30,13 @@ impl<'a> EcdhKekParamsRef<'a> {
     pub const fn with_extra_info(
         key_info: &'a AlgorithmIdentifier,
         key_size: u32,
-        z: &'a [u8],
+        secret: &'a [u8],
         extra_info: &'a [u8],
     ) -> Self {
         Self {
             key_info,
             key_size,
-            z,
+            secret,
             extra_info,
         }
     }
@@ -54,8 +54,8 @@ impl EcdhKekParams for EcdhKekParamsRef<'_> {
     }
 
     /// Constant time: returns the slice without reading it.
-    fn z(&self) -> &[u8] {
-        self.z
+    fn secret(&self) -> &[u8] {
+        self.secret
     }
 
     /// Constant time: returns the slice without reading it.

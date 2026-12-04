@@ -10,9 +10,9 @@ use tc_zeroize::Zeroizing;
 
 /// Bouncy Castle's `ECDHWithKdfBasicAgreement`, `ECDHCWithKdfBasicAgreement`
 /// and `ECMqvWithKdfBasicAgreement`, which differ only in the agreement
-/// underneath, as one generic: agreement `A` makes Z, and KDF `K`, an
+/// underneath, as one generic: agreement `A` makes the shared secret, and KDF `K`, an
 /// [`EcdhKek`](crate::EcdhKek) or [`RawUkmKek`](crate::RawUkmKek), derives a
-/// key of `key_size / 8` bytes from Z, `key_info`, `key_size` and the UKM.
+/// key of `key_size / 8` bytes from the secret, `key_info`, `key_size` and the UKM.
 ///
 /// Bouncy Castle looks the key size up from `key_info` with
 /// `GeneratorUtilities.GetDefaultKeySize`; here the caller gives it. Bouncy
@@ -71,10 +71,10 @@ where
     }
 
     /// Bouncy Castle's `CalculateAgreementWithKdf`: the agreement underneath
-    /// writes Z at its fixed length, the KDF is initialized with
-    /// `EcdhKekParamsRef::with_extra_info(key_info, key_size, Z, UKM)`, and the
-    /// key goes into the front of `output`. Z is wiped after use. As constant
-    /// time in Z as the agreement and the KDF are.
+    /// writes the shared secret at its fixed length, the KDF is initialized with
+    /// `EcdhKekParamsRef::with_extra_info(key_info, key_size, secret, UKM)`, and the
+    /// key goes into the front of `output`. The secret is wiped after use. As constant
+    /// time in the secret as the agreement and the KDF are.
     fn calculate_agreement(
         &self,
         public_key: &A::PublicKey,
@@ -86,16 +86,16 @@ where
         let output = output
             .get_mut(..self.agreement_size())
             .ok_or(AgreementWithKdfError::BufferTooSmall)?;
-        let mut z = Zeroizing::new(vec![0u8; self.agreement.agreement_size()]);
+        let mut secret = Zeroizing::new(vec![0u8; self.agreement.agreement_size()]);
         self.agreement
-            .calculate_agreement(public_key, &mut z)
+            .calculate_agreement(public_key, &mut secret)
             .map_err(AgreementWithKdfError::Agreement)?;
 
         let mut kdf = self.kdf.borrow_mut();
         let Ok(()) = kdf.init(&EcdhKekParamsRef::with_extra_info(
             &self.key_info,
             self.key_size,
-            &z,
+            &secret,
             &self.ukm,
         ));
         kdf.generate_bytes(output)

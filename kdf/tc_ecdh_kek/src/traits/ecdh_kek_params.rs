@@ -11,9 +11,9 @@ pub trait EcdhKekParams {
     /// should match the length asked of `generate_bytes`; nothing checks that.
     fn key_size(&self) -> u32;
 
-    /// The shared secret Z, BC's `Z`. Secret material: avoid logging it or keeping
+    /// The shared secret, BC's `Z`. Secret material: avoid logging it or keeping
     /// copies.
-    fn z(&self) -> &[u8];
+    fn secret(&self) -> &[u8];
 
     /// The sender's user keying material, BC's `ExtraInfo`, written into
     /// `entityUInfo`. Empty when there is none, which leaves `entityUInfo` out.

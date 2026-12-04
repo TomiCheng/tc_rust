@@ -1,9 +1,9 @@
 //! Bouncy Castle's `ECDHKEKGeneratorTest` vectors, and the behavior around them.
 
-use tc_asn1_cms::ecc::EccCmsSharedInfo;
 use tc_asn1::{Asn1OctetString, Encode, EncodingOptions};
+use tc_asn1_cms::ecc::EccCmsSharedInfo;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
-use tc_ecdh_kek::{EcdhKek, EcdhKekParamsRef, RawUkmKek};
+use tc_ecdh_kek::{EcdhKek, EcdhKekParamsOwned, EcdhKekParamsRef, RawUkmKek};
 use tc_kdf::kdf::{Kdf2, KdfParamsRef};
 use tc_kdf::{Kdf, KdfError, KdfInit};
 use tc_sha::Sha1Digest;
@@ -24,9 +24,9 @@ const AES128_WRAP: &str = "2.16.840.1.101.3.4.1.5";
 const AES256_WRAP: &str = "2.16.840.1.101.3.4.1.45";
 const CMS3DES_WRAP: &str = "1.2.840.113549.1.9.16.3.6";
 
-fn derive(key_info: &AlgorithmIdentifier, key_size: u32, z: &[u8], len: usize) -> Vec<u8> {
+fn derive(key_info: &AlgorithmIdentifier, key_size: u32, secret: &[u8], len: usize) -> Vec<u8> {
     let mut kek = EcdhKek::new(Sha1Digest::new());
-    kek.init(&EcdhKekParamsRef::new(key_info, key_size, z))
+    kek.init(&EcdhKekParamsRef::new(key_info, key_size, secret))
         .unwrap();
     let mut out = vec![0; len];
     assert_eq!(kek.generate_bytes(&mut out), Ok(len));
@@ -82,12 +82,14 @@ fn null_and_absent_key_info_parameters_derive_different_keys() {
 
 #[test]
 fn the_derivation_is_kdf2_over_the_der_shared_info_with_the_ukm() {
-    let z = [7u8; 32];
+    let secret = [7u8; 32];
     let ukm = [9u8; 64];
     let key_info = with_null(AES128_WRAP);
     let mut kek = EcdhKek::new(Sha1Digest::new());
-    kek.init(&EcdhKekParamsRef::with_extra_info(&key_info, 128, &z, &ukm))
-        .unwrap();
+    kek.init(&EcdhKekParamsRef::with_extra_info(
+        &key_info, 128, &secret, &ukm,
+    ))
+    .unwrap();
     let mut out = [0u8; 16];
     kek.generate_bytes(&mut out).unwrap();
 
@@ -96,7 +98,8 @@ fn the_derivation_is_kdf2_over_the_der_shared_info_with_the_ukm() {
         .encode_to_vec(&EncodingOptions::DER)
         .unwrap();
     let mut kdf2 = Kdf2::new(Sha1Digest::new());
-    kdf2.init(&KdfParamsRef::with_iv(&z, &shared_info)).unwrap();
+    kdf2.init(&KdfParamsRef::with_iv(&secret, &shared_info))
+        .unwrap();
     let mut direct = [0u8; 16];
     kdf2.generate_bytes(&mut direct).unwrap();
     assert_eq!(out, direct);
@@ -104,12 +107,12 @@ fn the_derivation_is_kdf2_over_the_der_shared_info_with_the_ukm() {
 
 #[test]
 fn raw_ukm_is_kdf2_over_the_ukm_and_ignores_the_wrap_algorithm() {
-    let z = [7u8; 32];
+    let secret = [7u8; 32];
     let ukm = [9u8; 64];
     let derive_raw = |key_info: &AlgorithmIdentifier, key_size| {
         let mut kek = RawUkmKek::new(Sha1Digest::new());
         kek.init(&EcdhKekParamsRef::with_extra_info(
-            key_info, key_size, &z, &ukm,
+            key_info, key_size, &secret, &ukm,
         ))
         .unwrap();
         let mut out = [0u8; 16];
@@ -117,13 +120,13 @@ fn raw_ukm_is_kdf2_over_the_ukm_and_ignores_the_wrap_algorithm() {
         out
     };
     let mut kdf2 = Kdf2::new(Sha1Digest::new());
-    kdf2.init(&KdfParamsRef::with_iv(&z, &ukm)).unwrap();
+    kdf2.init(&KdfParamsRef::with_iv(&secret, &ukm)).unwrap();
     let mut direct = [0u8; 16];
     kdf2.generate_bytes(&mut direct).unwrap();
 
     assert_eq!(derive_raw(&with_null(AES128_WRAP), 128), direct);
     assert_eq!(derive_raw(&with_null(AES256_WRAP), 256), direct);
-    assert_ne!(derive(&with_null(AES128_WRAP), 128, &z, 16), direct);
+    assert_ne!(derive(&with_null(AES128_WRAP), 128, &secret, 16), direct);
 }
 
 #[test]
@@ -142,4 +145,32 @@ fn generating_before_init_fails_and_every_call_starts_over() {
     let mut short = [0u8; 24];
     kek.generate_bytes(&mut short).unwrap();
     assert_eq!(short, long[..24]);
+}
+
+#[test]
+fn owned_parameters_derive_the_same_kek_as_borrowed_ones() {
+    let secret = [7u8; 32];
+    let ukm = [9u8; 64];
+    let key_info = with_null(AES128_WRAP);
+
+    let mut borrowed = [0u8; 16];
+    let mut kek = EcdhKek::new(Sha1Digest::new());
+    kek.init(&EcdhKekParamsRef::with_extra_info(
+        &key_info, 128, &secret, &ukm,
+    ))
+    .unwrap();
+    kek.generate_bytes(&mut borrowed).unwrap();
+
+    let mut owned = [0u8; 16];
+    let mut kek = EcdhKek::new(Sha1Digest::new());
+    kek.init(&EcdhKekParamsOwned::with_extra_info(
+        key_info,
+        128,
+        secret.to_vec(),
+        ukm.to_vec(),
+    ))
+    .unwrap();
+    kek.generate_bytes(&mut owned).unwrap();
+
+    assert_eq!(owned, borrowed);
 }
