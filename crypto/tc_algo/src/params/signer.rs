@@ -54,3 +54,5 @@ pub use tc_slh_dsa::SlhDsaParameters;
 pub use tc_slh_dsa::SlhDsaPrivateKey;
 #[cfg(feature = "slh-dsa")]
 pub use tc_slh_dsa::SlhDsaPublicKey;
+#[cfg(feature = "sm2")]
+pub use tc_sm2::Sm2SignerParams;

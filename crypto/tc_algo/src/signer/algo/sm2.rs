@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rand_core::CryptoRng;
 use tc_dsa::RandomDsaKCalculator;
-use tc_sm2::{Sm2Error, Sm2Signer};
+use tc_sm2::{Sm2Error, Sm2Signer, Sm2SignerParams};
 
 use super::row::{Inner, Kind, Row, keyed};
 use crate::params::key::sm2::{Sm2Curve, Sm2PrivateKey, Sm2PublicKey};
@@ -47,11 +47,14 @@ pub(super) fn sm2(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
     rows
 }
 
-// The signer keyed by the private key to sign, or the public key to verify
+// The signer keyed by the private key to sign, or the public key to verify, each alone or with a
+// user ID
 fn sign<S>(params: &dyn Params, signer: S) -> Result<Box<dyn Inner>, AlgoError>
 where
     S: tc_signer::SignerInit<Sm2PrivateKey, Error = Sm2Error>
         + tc_signer::SignerInit<Sm2PublicKey, Error = Sm2Error>
+        + tc_signer::SignerInit<Sm2SignerParams<Sm2PrivateKey>, Error = Sm2Error>
+        + tc_signer::SignerInit<Sm2SignerParams<Sm2PublicKey>, Error = Sm2Error>
         + Inner
         + 'static,
 {
@@ -59,10 +62,16 @@ where
     if let Some(key) = params.downcast_ref::<Sm2PrivateKey>() {
         return keyed(signer, key);
     }
-    let key = params
-        .downcast_ref::<Sm2PublicKey>()
+    if let Some(key) = params.downcast_ref::<Sm2PublicKey>() {
+        return keyed(signer, key);
+    }
+    if let Some(params) = params.downcast_ref::<Sm2SignerParams<Sm2PrivateKey>>() {
+        return keyed(signer, params);
+    }
+    let params = params
+        .downcast_ref::<Sm2SignerParams<Sm2PublicKey>>()
         .ok_or(AlgoError::new(ErrorKind::InvalidParams))?;
-    keyed(signer, key)
+    keyed(signer, params)
 }
 
 impl Kind for Sm2Error {
@@ -112,5 +121,42 @@ mod tests {
 
         let oid = "1.2.156.10197.1.501".parse().unwrap();
         assert!(algo().signer().get_by_oid(&oid).is_ok());
+    }
+
+    #[test]
+    fn a_signature_verifies_only_under_the_user_id_it_was_made_with() {
+        use crate::params::signer::{Sm2PrivateKey, Sm2PublicKey, Sm2SignerParams};
+
+        let pair: KeyPair = algo().key_pair_generator().generate_by_name("SM2").unwrap();
+        let private = pair
+            .private()
+            .as_any()
+            .downcast_ref::<Sm2PrivateKey>()
+            .unwrap();
+        let public = pair
+            .public()
+            .as_any()
+            .downcast_ref::<Sm2PublicKey>()
+            .unwrap();
+        let id = b"alice@example.com".to_vec();
+
+        let mut signer = algo().signer().get_by_name("SM3withSM2").unwrap();
+        signer
+            .init(&Sm2SignerParams::new(private.clone()).with_user_id(id.clone()))
+            .unwrap();
+        signer.update(MESSAGE).unwrap();
+        let signature = signer.sign().unwrap();
+
+        let verify = |params: &dyn crate::Params| {
+            let mut verifier = algo().signer().get_by_name("SM3withSM2").unwrap();
+            verifier.init(params).unwrap();
+            verifier.update(MESSAGE).unwrap();
+            verifier.verify_signature(&signature).unwrap()
+        };
+        assert!(verify(
+            &Sm2SignerParams::new(public.clone()).with_user_id(id)
+        ));
+        // The key alone means the default user ID
+        assert!(!verify(public));
     }
 }

@@ -417,6 +417,14 @@ impl Params for tc_naccache_stern::NaccacheSternKeyGenerationParams {
     }
 }
 
+// An SM2 key with the user ID that goes into Z, Bouncy Castle's ParametersWithID around it
+#[cfg(feature = "sm2")]
+impl<K: Send + Sync + 'static> Params for tc_sm2::Sm2SignerParams<K> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // The EC keys of tc_ec_key on a 'static curve, as the EC and SM2 key pair generators give them
 #[cfg(any(
     feature = "sm2",
