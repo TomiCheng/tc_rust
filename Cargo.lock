@@ -1779,8 +1779,9 @@ dependencies = [
 [[package]]
 name = "tc_sm2"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b027e027ab3be77535577108a9cc8fa34175aa18ede4c9c4b6db2892635ed3e7"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_bigint",
@@ -1793,7 +1794,6 @@ dependencies = [
  "tc_fp_curve",
  "tc_fp_custom",
  "tc_modular",
- "tc_sha",
  "tc_signer",
  "tc_sm3",
  "tc_zeroize",
