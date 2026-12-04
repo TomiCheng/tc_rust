@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 tc_asn1 = { version = "0.3.0" }
-tc_asn1_x9 = { version = "0.1.0", path = "../../asn1/tc_asn1_x9" }
+tc_asn1_x9 = "0.1.0"
 tc_digest = "0.1.0"
 tc_kdf = "0.1.0"
 # init 時複製 ZZ 與 extraInfo，drop 或重新 init 時清除

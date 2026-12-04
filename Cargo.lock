@@ -720,6 +720,8 @@ dependencies = [
 [[package]]
 name = "tc_asn1_x9"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "571b997b54c51d727cf151d1b59dbce19b70f16d4cec0917649441d6d0bcf963"
 dependencies = [
  "tc_asn1 0.3.0",
  "tc_zeroize",
