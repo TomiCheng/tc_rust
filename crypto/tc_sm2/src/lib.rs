@@ -120,15 +120,13 @@ mod curve;
 mod engine;
 mod error;
 mod key_exchange;
-mod key_exchange_params;
+mod params;
 mod signer;
-mod signer_params;
 mod user_id;
 
 pub use curve::Sm2Curve;
 pub use engine::{Sm2Engine, Sm2Mode};
 pub use error::Sm2Error;
 pub use key_exchange::{Sm2Confirmation, Sm2KeyExchange};
-pub use key_exchange_params::{Sm2KeyExchangePrivateParams, Sm2KeyExchangePublicParams};
+pub use params::{Sm2KeyExchangePrivateParams, Sm2KeyExchangePublicParams, Sm2SignerParams};
 pub use signer::Sm2Signer;
-pub use signer_params::Sm2SignerParams;

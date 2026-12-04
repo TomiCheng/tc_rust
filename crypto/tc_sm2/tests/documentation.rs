@@ -76,13 +76,13 @@ fn every_public_method_and_helper_states_constant_or_variable_time() {
         ("key_exchange.rs", include_str!("../src/key_exchange.rs"), 8),
         (
             "key_exchange_params.rs",
-            include_str!("../src/key_exchange_params.rs"),
+            include_str!("../src/params/key_exchange_params.rs"),
             10,
         ),
         ("signer.rs", include_str!("../src/signer.rs"), 15),
         (
             "signer_params.rs",
-            include_str!("../src/signer_params.rs"),
+            include_str!("../src/params/signer_params.rs"),
             4,
         ),
         ("user_id.rs", include_str!("../src/user_id.rs"), 2),
