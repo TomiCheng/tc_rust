@@ -1480,8 +1480,9 @@ dependencies = [
 [[package]]
 name = "tc_naccache_stern"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85f459ea5b2dbb9d1fdd1154f4587420a2044c0cedb81709567d1703f91030a3"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_bigint",
