@@ -70,7 +70,11 @@ fn missing_timing_docs(source: &str) -> (usize, Vec<String>) {
 #[test]
 fn every_public_method_and_helper_states_constant_or_variable_time() {
     for (name, source, minimum) in [
-        ("curve.rs", include_str!("../src/curve.rs"), 3),
+        (
+            "sm2_curve.rs",
+            include_str!("../src/traits/sm2_curve.rs"),
+            3,
+        ),
         ("engine.rs", include_str!("../src/engine.rs"), 14),
         ("error.rs", include_str!("../src/error.rs"), 1),
         ("key_exchange.rs", include_str!("../src/key_exchange.rs"), 8),
