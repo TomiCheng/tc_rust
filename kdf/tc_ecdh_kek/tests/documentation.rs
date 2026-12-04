@@ -1,10 +1,23 @@
-//! The agreement with a KDF states the timing of every public method and
-//! trait method it implements.
+//! Every public method and trait method the crate implements states its timing.
 
-const METHODS: [&str; 4] = ["fmt", "init", "agreement_size", "calculate_agreement"];
+const METHODS: [&str; 10] = [
+    "fmt",
+    "init",
+    "agreement_size",
+    "calculate_agreement",
+    "generate_bytes",
+    "key_info",
+    "key_size",
+    "secret",
+    "extra_info",
+    "drop",
+];
 
 fn checked(line: &str) -> bool {
-    if line.starts_with("pub fn ") || line.starts_with("pub(crate) fn ") {
+    if ["pub fn ", "pub const fn ", "pub(crate) fn "]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+    {
         return true;
     }
     line.strip_prefix("fn ")
@@ -55,7 +68,23 @@ fn every_public_method_and_helper_states_constant_or_variable_time() {
             include_str!("../src/agreement_with_kdf.rs"),
             4,
         ),
-        ("ukm_params.rs", include_str!("../src/ukm_params.rs"), 4),
+        (
+            "ukm_params.rs",
+            include_str!("../src/params/ukm_params.rs"),
+            4,
+        ),
+        ("ecdh_kek.rs", include_str!("../src/ecdh_kek.rs"), 3),
+        ("raw_ukm_kek.rs", include_str!("../src/raw_ukm_kek.rs"), 3),
+        (
+            "ecdh_kek_params_ref.rs",
+            include_str!("../src/params/ecdh_kek_params_ref.rs"),
+            6,
+        ),
+        (
+            "ecdh_kek_params_owned.rs",
+            include_str!("../src/params/ecdh_kek_params_owned.rs"),
+            7,
+        ),
         (
             "agreement_with_kdf_error.rs",
             include_str!("../src/agreement_with_kdf_error.rs"),

@@ -83,12 +83,10 @@ mod ecdh_kek;
 mod params;
 mod raw_ukm_kek;
 mod traits;
-mod ukm_params;
 
 pub use agreement_with_kdf::AgreementWithKdf;
 pub use agreement_with_kdf_error::AgreementWithKdfError;
 pub use ecdh_kek::EcdhKek;
-pub use params::{EcdhKekParamsOwned, EcdhKekParamsRef};
+pub use params::{EcdhKekParamsOwned, EcdhKekParamsRef, UkmParams};
 pub use raw_ukm_kek::RawUkmKek;
 pub use traits::EcdhKekParams;
-pub use ukm_params::UkmParams;
