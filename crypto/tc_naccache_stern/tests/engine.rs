@@ -168,3 +168,43 @@ fn invalid_keys_are_rejected_at_init() {
         Err(NaccacheSternError::InvalidKey)
     );
 }
+
+#[test]
+fn small_primes_that_are_repeated_composite_or_shared_by_p_and_q_are_rejected_at_init() {
+    let phi = PaddedBigUint::from((P - 1) * (Q - 1));
+    for primes in [
+        // 2 不是奇質數。
+        vec![2, 3, 5, 7, 11, 13, 17],
+        // 15 不是質數。
+        vec![3, 5, 7, 11, 13, 15],
+        // 3 重複。
+        vec![3, 3, 5, 7, 11, 13, 17],
+    ] {
+        let key = NaccacheSternPrivateKey::new(
+            PaddedBigUint::from(131u8),
+            PaddedBigUint::from(P * Q),
+            SIGMA_BITS,
+            primes.clone(),
+            phi.clone(),
+        );
+        assert_eq!(
+            NaccacheSternEngine::new().init(CipherDirection::Decrypt, &key),
+            Err(NaccacheSternError::InvalidKey),
+            "{primes:?}"
+        );
+    }
+
+    // p = 2·3·5·2 + 1 = 61，q = 2·3·7·3 + 1 = 127：3 同時整除 p − 1 與 q − 1，g^(φ/3) = 1，
+    // 查表的每一格都相同。
+    let shared = NaccacheSternPrivateKey::new(
+        PaddedBigUint::from(2u8),
+        PaddedBigUint::from(61u32 * 127),
+        7,
+        vec![3, 5, 7],
+        PaddedBigUint::from(60u32 * 126),
+    );
+    assert_eq!(
+        NaccacheSternEngine::new().init(CipherDirection::Decrypt, &shared),
+        Err(NaccacheSternError::InvalidKey)
+    );
+}

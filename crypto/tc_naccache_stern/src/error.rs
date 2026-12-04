@@ -7,7 +7,8 @@ pub enum NaccacheSternError {
     NotInitialized,
     /// 解密要私鑰，給了公鑰。
     WrongKeyForDirection,
-    /// 金鑰不合格：n 不是大於 2 的奇數、沒有小質數，或小質數不整除 φ(n)。
+    /// 金鑰不合格：n 不是大於 2 的奇數；小質數是空的、重複、不是奇質數或不整除 φ(n)；或
+    /// 某個小質數同時整除 p − 1 與 q − 1。
     InvalidKey,
     /// 明文超過輸入區塊。
     InputTooLarge,

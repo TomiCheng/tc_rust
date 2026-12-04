@@ -14,8 +14,9 @@ use tc_zeroize::{Zeroize, Zeroizing};
 /// 位元組，保證小於 σ，輸出 `b / 8 + 1`；解密的輸入恰好 `b / 8 + 1`，輸出固定
 /// `⌈s / 8⌉` 位元組、前面補零。BC 解密輸出有號的 `ToByteArray`，長度不定。
 ///
-/// BC 以 `IndexOf` 查表，找到就停，花費的時間透露明文；這裡每張表都掃完，以常數時間
-/// 比較與選取。建表時以 g^(φ/pᵢ) 連乘取代 BC 的逐項取冪，結果相同。
+/// 同 BC：每個區塊只做一次秘密指數 φ/σ 的取冪，再對每個 pᵢ 以公開的 σ/pᵢ 取冪；查表時
+/// 整張掃完，以常數時間比較與選取。建表時先算 g^(φ/σ)，再對每個 pᵢ 取 σ/pᵢ 次方，這是
+/// BC 的 TODO（它缺常數時間的取冪，改以盲化逐項取冪）。
 #[derive(Default)]
 pub struct NaccacheSternEngine {
     state: Option<State>,
@@ -31,14 +32,15 @@ struct State {
     decryption: Option<Decryption>,
 }
 
-/// 解密用的預先計算：每個小質數的指數、查表與 CRT 權重，以及 σ。
+/// 解密用的預先計算：秘密的 φ/σ、每個小質數的指數、查表與 CRT 權重，以及 σ。
 struct Decryption {
+    phi_over_sigma: PaddedBigUint,
     primes: Vec<PrimeTable>,
     sigma: NonZero<PaddedBigUint>,
 }
 
 struct PrimeTable {
-    /// φ / pᵢ，秘密。
+    /// σ / pᵢ，公開。
     exponent: PaddedBigUint,
     /// g^(j·φ/pᵢ) mod n，j = 0, 1, …, pᵢ − 1，秘密。
     table: Vec<PaddedBigUint>,
@@ -47,10 +49,10 @@ struct PrimeTable {
 }
 
 impl Drop for Decryption {
-    /// 清除指數與查表。常數時間。
+    /// 清除 φ/σ 與查表。常數時間。
     fn drop(&mut self) {
+        self.phi_over_sigma.zeroize();
         for prime in &mut self.primes {
-            prime.exponent.zeroize();
             for entry in &mut prime.table {
                 entry.zeroize();
             }
@@ -137,9 +139,9 @@ impl AsymmetricBlockCipherInit<NaccacheSternPublicKey> for NaccacheSternEngine {
 impl AsymmetricBlockCipherInit<NaccacheSternPrivateKey> for NaccacheSternEngine {
     type Error = NaccacheSternError;
 
-    /// 以私鑰準備加密或解密，同 BC。解密時檢查每個小質數整除 φ(n)，並建好查表與 CRT
-    /// 權重。對 φ(n) 是常數時間：除法、取冪與連乘都不依它的值分支；小質數的個數與大小
-    /// 是公開的。
+    /// 以私鑰準備加密或解密，同 BC。解密時檢查小質數並建好查表與 CRT 權重，見
+    /// [`decryption`]。對 φ(n) 是常數時間：除法、取冪與連乘都不依它的值分支；小質數的個數
+    /// 與大小是公開的。
     fn init(
         &mut self,
         direction: CipherDirection,
@@ -155,20 +157,32 @@ impl AsymmetricBlockCipherInit<NaccacheSternPrivateKey> for NaccacheSternEngine 
     }
 }
 
-/// 解密的預先計算：每個 pᵢ 要整除 φ，指數 φ / pᵢ，表 g^(j·φ/pᵢ) 以 g^(φ/pᵢ) 連乘而得，
-/// CRT 權重以小整數算出。對 φ(n) 是常數時間；權重只依公開的小質數。
+/// 解密的預先計算。小質數要是互不相同的奇質數；φ 依序除以每個 pᵢ，每次都要整除，得到
+/// φ/σ。表的底 hᵢ = g^(φ/pᵢ) 由 g^(φ/σ) 取 σ/pᵢ 次方而得，表是 hᵢ 的 0 到 pᵢ − 1 次方，
+/// CRT 權重以小整數算出。pᵢ 同時整除 p − 1 與 q − 1 時 hᵢ = 1，表的每一格都相同，查表無法
+/// 分辨，所以拒絕；BC 不檢查。對 φ(n) 是常數時間：除法、取冪與連乘不依它的值分支，整除與
+/// hᵢ = 1 的檢查只透露金鑰是否合格；小質數是公開的。
 fn decryption(
     state: &State,
     key: &NaccacheSternPrivateKey,
 ) -> Result<Decryption, NaccacheSternError> {
     let primes = key.small_primes();
-    if primes.is_empty() || primes.iter().any(|&p| p < 2) {
+    if primes.is_empty()
+        || !primes.iter().all(|&p| is_odd_prime(p))
+        || primes
+            .iter()
+            .enumerate()
+            .any(|(i, p)| primes[..i].contains(p))
+    {
         return Err(NaccacheSternError::InvalidKey);
     }
     let zero = PaddedBigUint::from(0u8);
-    let divides = primes.iter().fold(Choice::from_lsb(1), |all, &p| {
-        all & (key.phi_n() % p).ct_eq(&zero)
-    });
+    let mut phi_over_sigma = Zeroizing::new(key.phi_n().clone());
+    let mut divides = Choice::from_lsb(1);
+    for &p in primes {
+        divides = divides & (&*phi_over_sigma % p).ct_eq(&zero);
+        *phi_over_sigma /= p;
+    }
     if divides.unwrap_u8() == 0 {
         return Err(NaccacheSternError::InvalidKey);
     }
@@ -177,27 +191,45 @@ fn decryption(
         .iter()
         .fold(BigUint::from(1u8), |sigma, &p| sigma * BigUint::from(p));
     let one = PaddedMontyForm::new(&PaddedBigUint::from(1u8), &state.monty);
-    let g = PaddedMontyForm::new(&state.g, &state.monty);
+    let g_to_phi_over_sigma =
+        Zeroizing::new(PaddedMontyForm::new(&state.g, &state.monty).pow(&phi_over_sigma));
+    let mut degenerate = Choice::from_lsb(0);
     let mut tables = Vec::with_capacity(primes.len());
     for &p in primes {
-        let exponent = key.phi_n() / p;
-        let base = Zeroizing::new(g.pow(&exponent));
+        let exponent = PaddedBigUint::from(&sigma / &BigUint::from(p));
+        let base = Zeroizing::new(g_to_phi_over_sigma.pow(&exponent));
         let mut power = Zeroizing::new(one.clone());
         let mut table = Vec::with_capacity(p as usize);
         for _ in 0..p {
             table.push(power.retrieve());
             *power *= &*base;
         }
+        degenerate = degenerate | table[1].ct_eq(&table[0]);
         tables.push(PrimeTable {
             exponent,
             table,
             weight: crt_weight(&sigma, p),
         });
     }
-    Ok(Decryption {
+    let decryption = Decryption {
+        phi_over_sigma: phi_over_sigma.clone(),
         primes: tables,
         sigma: NonZero::new(PaddedBigUint::from(sigma)).expect("σ is a product of primes"),
-    })
+    };
+    if degenerate.unwrap_u8() == 1 {
+        return Err(NaccacheSternError::InvalidKey);
+    }
+    Ok(decryption)
+}
+
+/// `p` 是否為奇質數，以試除判定。變動時間：只用於公開的小質數。
+fn is_odd_prime(p: u32) -> bool {
+    p > 2
+        && p % 2 == 1
+        && (3..)
+            .step_by(2)
+            .take_while(|d| d * d <= p)
+            .all(|d| p % d != 0)
 }
 
 /// BC `ChineseRemainder` 的係數：bᵢ·(bᵢ⁻¹ mod pᵢ) mod σ，bᵢ = σ / pᵢ；pᵢ 是質數，反元素
@@ -296,9 +328,9 @@ fn encrypt(state: &State, input: &[u8], output: &mut [u8]) {
     write_be(&c, output);
 }
 
-/// BC 的解密：c 先化約到 n 以下；每個 pᵢ 算 c^(φ/pᵢ)，與整張表逐格以常數時間比較，選出
-/// 相符的 j = m mod pᵢ；再以 m = Σ jᵢ·wᵢ mod σ 組回。對 φ(n) 與 m 是常數時間；查不到時
-/// 回傳錯誤，只透露密文不屬於這把金鑰。
+/// BC 的解密：c 先化約到 n 以下，算一次 c^(φ/σ)；每個 pᵢ 再取 σ/pᵢ 次方得到 c^(φ/pᵢ)，
+/// 與整張表逐格以常數時間比較，選出相符的 j = m mod pᵢ；最後以 m = Σ jᵢ·wᵢ mod σ 組回。
+/// 對 φ(n) 與 m 是常數時間；查不到時回傳錯誤，只透露密文不屬於這把金鑰。
 fn decrypt(
     state: &State,
     decryption: &Decryption,
@@ -307,11 +339,12 @@ fn decrypt(
 ) -> Result<(), NaccacheSternError> {
     let Ok(c) = PaddedBigUint::from_be(input);
     let c = &c % &state.n;
-    let form = PaddedMontyForm::new(&c, &state.monty);
+    let power =
+        Zeroizing::new(PaddedMontyForm::new(&c, &state.monty).pow(&decryption.phi_over_sigma));
     let mut found_all = Choice::from_lsb(1);
     let mut m = Zeroizing::new(PaddedBigUint::from(0u8));
     for prime in &decryption.primes {
-        let value = Zeroizing::new(form.pow(&prime.exponent).retrieve());
+        let value = Zeroizing::new(power.pow(&prime.exponent).retrieve());
         let mut index = 0u32;
         let mut found = Choice::from_lsb(0);
         for (j, entry) in prime.table.iter().enumerate() {

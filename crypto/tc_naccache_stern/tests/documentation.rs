@@ -1,4 +1,4 @@
-const METHODS: [&str; 20] = [
+const METHODS: [&str; 21] = [
     "fmt",
     "drop",
     "init",
@@ -10,6 +10,7 @@ const METHODS: [&str; 20] = [
     "public_state",
     "decryption",
     "crt_weight",
+    "is_odd_prime",
     "rem_u32",
     "encrypt",
     "decrypt",
@@ -66,7 +67,7 @@ fn missing_timing_docs(source: &str) -> (usize, Vec<String>) {
 #[test]
 fn every_public_method_and_helper_states_constant_or_variable_time() {
     for (name, source, minimum) in [
-        ("engine.rs", include_str!("../src/engine.rs"), 16),
+        ("engine.rs", include_str!("../src/engine.rs"), 17),
         ("error.rs", include_str!("../src/error.rs"), 1),
         (
             "key_pair_generator.rs",

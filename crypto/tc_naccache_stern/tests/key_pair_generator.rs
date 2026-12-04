@@ -71,7 +71,8 @@ fn init_checks_the_generation_parameters() {
         (102, NaccacheSternError::InvalidSmallPrimeCount),
     ] {
         assert_eq!(
-            NaccacheSternKeyPairGenerator::new(&mut rng).init(&NaccacheSternKeyGenerationParams::new(768, 8, count)),
+            NaccacheSternKeyPairGenerator::new(&mut rng)
+                .init(&NaccacheSternKeyGenerationParams::new(768, 8, count)),
             Err(error),
             "{count} small primes"
         );
