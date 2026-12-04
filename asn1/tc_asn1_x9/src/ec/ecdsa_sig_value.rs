@@ -39,9 +39,9 @@ pub struct EcdsaSigValue {
 impl EcdsaSigValue {
     /// Rejects zero or negative values with `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(r: Asn1Integer, s: Asn1Integer) -> Result<Self, Asn1Error> {
+    pub fn new(r: Asn1Integer, s: Asn1Integer) -> io::Result<Self> {
         if r.is_negative() || r.as_bytes() == [0] || s.is_negative() || s.as_bytes() == [0] {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self { r, s })
     }
@@ -77,7 +77,7 @@ impl DecodeInner for EcdsaSigValue {
         let r = fields.field(context)?;
         let s = fields.field(context)?;
         fields.finish()?;
-        Ok(Self::new(r, s)?)
+        Self::new(r, s)
     }
 }
 
@@ -158,8 +158,8 @@ mod tests {
     fn zero_and_negative_signature_integers_are_rejected_in_either_position() {
         for (r, s) in [(0i32, 1i32), (-1, 1), (1, 0), (1, -1)] {
             assert_eq!(
-                EcdsaSigValue::new(r.into(), s.into()),
-                Err(Asn1Error::MalformedValue)
+                failure(EcdsaSigValue::new(r.into(), s.into())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             let wire = [0x30, 6, 2, 1, r as u8, 2, 1, s as u8];
             assert_eq!(

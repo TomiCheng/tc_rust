@@ -58,12 +58,12 @@ impl X9EcParameters {
         curve: Curve,
         base: Asn1OctetString,
         order: Asn1Integer,
-    ) -> Result<Self, Asn1Error> {
+    ) -> io::Result<Self> {
         field_id.validate()?;
         let width = field_id.field_size_bytes();
         if width.is_some_and(|n| curve.a().as_bytes().len() != n || curve.b().as_bytes().len() != n)
         {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         let bytes = base.as_bytes();
         let expected = match bytes.first() {
@@ -78,10 +78,10 @@ impl X9EcParameters {
                         .ok_or(Asn1Error::LengthOverflow)
                 })
                 .transpose()?,
-            _ => return Err(Asn1Error::MalformedValue),
+            _ => return Err(Asn1Error::MalformedValue.into()),
         };
         if expected.is_some_and(|n| n != bytes.len()) || !positive(&order) {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self {
             field_id,
@@ -94,9 +94,9 @@ impl X9EcParameters {
 
     /// Sets a positive cofactor; zero or negative values return `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    pub fn with_cofactor(mut self, cofactor: Asn1Integer) -> Result<Self, Asn1Error> {
+    pub fn with_cofactor(mut self, cofactor: Asn1Integer) -> io::Result<Self> {
         if !positive(&cofactor) {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         self.cofactor = Some(cofactor);
         Ok(self)
@@ -295,13 +295,13 @@ mod tests {
         ] {
             let c = curve(a, b);
             assert_eq!(
-                X9EcParameters::new(
+                failure(X9EcParameters::new(
                     FieldId::prime_field(251).unwrap(),
                     c.clone(),
                     Asn1OctetString::new(&[0]),
                     1.into()
-                ),
-                Err(Asn1Error::MalformedValue)
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             assert_eq!(
                 failure(X9EcParameters::decode_der(
@@ -342,7 +342,10 @@ mod tests {
                 if size == length {
                     assert_eq!(decoded.unwrap().1, value.unwrap());
                 } else {
-                    assert_eq!(value, Err(Asn1Error::MalformedValue));
+                    assert_eq!(
+                        failure(value),
+                        Err(Failure::Asn1(Asn1Error::MalformedValue))
+                    );
                     assert_eq!(
                         failure(decoded),
                         Err(Failure::Asn1(Asn1Error::MalformedValue))
@@ -356,13 +359,13 @@ mod tests {
     fn version_order_and_cofactor_constraints_apply_to_decoding_too() {
         for n in [0i32, -1] {
             assert_eq!(
-                X9EcParameters::new(
+                failure(X9EcParameters::new(
                     FieldId::prime_field(251).unwrap(),
                     curve(&[1], &[2]),
                     Asn1OctetString::new(&[0]),
                     n.into()
-                ),
-                Err(Asn1Error::MalformedValue)
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             assert_eq!(
                 failure(X9EcParameters::decode_der(
@@ -376,8 +379,8 @@ mod tests {
                 .unwrap()
                 .1;
             assert_eq!(
-                value.with_cofactor(n.into()),
-                Err(Asn1Error::MalformedValue)
+                failure(value.with_cofactor(n.into())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             let mut bad = wire.clone();
             bad.extend_from_slice(&[2, 1, n as u8]);
@@ -453,8 +456,13 @@ mod tests {
         for base in [&b"\x05"[..], &b"\x00\x00"[..]] {
             let field = FieldId::other("1.2.3".parse().unwrap(), Asn1Null.into()).unwrap();
             assert_eq!(
-                X9EcParameters::new(field, curve(&[], &[]), Asn1OctetString::new(base), 1.into()),
-                Err(Asn1Error::MalformedValue)
+                failure(X9EcParameters::new(
+                    field,
+                    curve(&[], &[]),
+                    Asn1OctetString::new(base),
+                    1.into()
+                )),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }

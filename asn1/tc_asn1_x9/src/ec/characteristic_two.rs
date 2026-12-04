@@ -43,9 +43,9 @@ pub struct Pentanomial {
 impl Pentanomial {
     /// Requires `0 < k1 < k2 < k3`; the enclosing field checks `k3 < m`.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(k1: u32, k2: u32, k3: u32) -> Result<Self, Asn1Error> {
+    pub fn new(k1: u32, k2: u32, k3: u32) -> io::Result<Self> {
         if k1 == 0 || k1 >= k2 || k2 >= k3 {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self { k1, k2, k3 })
     }
@@ -88,7 +88,7 @@ impl DecodeInner for Pentanomial {
         let k2 = exponent(fields.field(context)?)?;
         let k3 = exponent(fields.field(context)?)?;
         fields.finish()?;
-        Ok(Self::new(k1, k2, k3)?)
+        Self::new(k1, k2, k3)
     }
 }
 
@@ -216,9 +216,9 @@ impl Basis {
 
     /// Preserves an unknown basis; recognized identifiers return `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    pub fn other(basis: Asn1Oid, parameters: Asn1Object) -> Result<Self, Asn1Error> {
+    pub fn other(basis: Asn1Oid, parameters: Asn1Object) -> io::Result<Self> {
         if Self::GN_BASIS == basis || Self::TP_BASIS == basis || Self::PP_BASIS == basis {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self::Other(UnknownBasis { basis, parameters }))
     }
@@ -298,7 +298,7 @@ pub struct CharacteristicTwo {
 impl CharacteristicTwo {
     /// Requires a positive field size and polynomial exponents strictly below it.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(m: u32, basis: Basis) -> Result<Self, Asn1Error> {
+    pub fn new(m: u32, basis: Basis) -> io::Result<Self> {
         if m == 0
             || match &basis {
                 Basis::Trinomial(k) => *k == 0 || *k >= m,
@@ -306,7 +306,7 @@ impl CharacteristicTwo {
                 _ => false,
             }
         {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self { m, basis })
     }
@@ -356,7 +356,7 @@ impl DecodeInner for CharacteristicTwo {
             Basis::other(oid, fields.field(context)?)?
         };
         fields.finish()?;
-        Ok(Self::new(m, basis)?)
+        Self::new(m, basis)
     }
 }
 
@@ -448,13 +448,13 @@ mod tests {
     #[test]
     fn field_degrees_and_polynomial_exponents_must_be_positive_and_ordered() {
         assert_eq!(
-            CharacteristicTwo::new(0, Basis::Gaussian),
-            Err(Asn1Error::MalformedValue)
+            failure(CharacteristicTwo::new(0, Basis::Gaussian)),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         for k in [0, 5] {
             assert_eq!(
-                CharacteristicTwo::new(5, Basis::Trinomial(k)),
-                Err(Asn1Error::MalformedValue)
+                failure(CharacteristicTwo::new(5, Basis::Trinomial(k))),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
             let mut wire =
                 b"\x30\x11\x02\x01\x05\x06\x09\x2a\x86\x48\xce\x3d\x01\x02\x03\x02\x02\x01\x02"
@@ -469,7 +469,10 @@ mod tests {
             );
         }
         for (a, b, c) in [(0, 2, 3), (2, 1, 3), (1, 2, 2)] {
-            assert_eq!(Pentanomial::new(a, b, c), Err(Asn1Error::MalformedValue));
+            assert_eq!(
+                failure(Pentanomial::new(a, b, c)),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
+            );
             let wire = [0x30, 9, 2, 1, a as u8, 2, 1, b as u8, 2, 1, c as u8];
             assert_eq!(
                 failure(Pentanomial::decode_der(&wire, &DecodingOptions::default())),
@@ -477,8 +480,11 @@ mod tests {
             );
         }
         assert_eq!(
-            CharacteristicTwo::new(3, Basis::Pentanomial(Pentanomial::new(1, 2, 3).unwrap())),
-            Err(Asn1Error::MalformedValue)
+            failure(CharacteristicTwo::new(
+                3,
+                Basis::Pentanomial(Pentanomial::new(1, 2, 3).unwrap())
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
     }
 
@@ -566,8 +572,8 @@ mod tests {
     fn unknown_bases_preserve_the_parameter_tree_but_known_oids_cannot_use_other() {
         for oid in [Basis::GN_BASIS, Basis::TP_BASIS, Basis::PP_BASIS] {
             assert_eq!(
-                Basis::other(oid.into(), Asn1Null.into()),
-                Err(Asn1Error::MalformedValue)
+                failure(Basis::other(oid.into(), Asn1Null.into())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
         let value = CharacteristicTwo::new(

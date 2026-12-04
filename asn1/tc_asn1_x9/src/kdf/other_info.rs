@@ -151,9 +151,7 @@ mod tests {
     use crate::test_util::{Failure, failure};
     use std::vec;
 
-    use tc_asn1::{
-        Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions,
-    };
+    use tc_asn1::{Asn1Error, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 
     use super::OtherInfo;
     use crate::kdf::KeySpecificInfo;

@@ -95,7 +95,7 @@ impl FieldId {
 
     /// Rejects an even or non-positive modulus with `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    pub fn prime_field(p: impl Into<Asn1Integer>) -> Result<Self, Asn1Error> {
+    pub fn prime_field(p: impl Into<Asn1Integer>) -> io::Result<Self> {
         let value = Self::PrimeField(p.into());
         value.validate()?;
         Ok(value)
@@ -109,9 +109,9 @@ impl FieldId {
 
     /// Preserves an unknown field; known OIDs return `MalformedValue`.
     /// Variable time: branches only on the encoding structure.
-    pub fn other(field_type: Asn1Oid, parameters: Asn1Object) -> Result<Self, Asn1Error> {
+    pub fn other(field_type: Asn1Oid, parameters: Asn1Object) -> io::Result<Self> {
         if Self::PRIME_FIELD == field_type || Self::CHARACTERISTIC_TWO_FIELD == field_type {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self::Other(UnknownField {
             field_type,
@@ -286,7 +286,10 @@ mod tests {
     #[test]
     fn even_and_nonpositive_moduli_are_rejected_even_for_direct_variants() {
         for p in [-1i32, 0, 2, 4] {
-            assert_eq!(FieldId::prime_field(p), Err(Asn1Error::MalformedValue));
+            assert_eq!(
+                failure(FieldId::prime_field(p)),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
+            );
             let value = FieldId::PrimeField(p.into());
             assert_eq!(
                 failure(value.encode_to_vec(&EncodingOptions::DER)),
@@ -311,8 +314,8 @@ mod tests {
         assert_eq!(value.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
         for oid in [FieldId::PRIME_FIELD, FieldId::CHARACTERISTIC_TWO_FIELD] {
             assert_eq!(
-                FieldId::other(oid.into(), Asn1Null.into()),
-                Err(Asn1Error::MalformedValue)
+                failure(FieldId::other(oid.into(), Asn1Null.into())),
+                Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
     }

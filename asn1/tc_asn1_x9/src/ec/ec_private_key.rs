@@ -59,9 +59,9 @@ impl EcPrivateKey {
     /// Requires non-empty private key octets; no scalar range check is performed.
     /// Variable time: branches only on the encoding structure.
     /// Control flow does not depend on private-key octet values.
-    pub fn new(private_key: Asn1OctetString) -> Result<Self, Asn1Error> {
+    pub fn new(private_key: Asn1OctetString) -> io::Result<Self> {
         if private_key.as_bytes().is_empty() {
-            return Err(Asn1Error::MalformedValue);
+            return Err(Asn1Error::MalformedValue.into());
         }
         Ok(Self {
             private_key,
@@ -304,8 +304,8 @@ mod tests {
     #[test]
     fn empty_private_keys_wrong_versions_and_wrong_optional_order_are_rejected() {
         assert_eq!(
-            EcPrivateKey::new(Asn1OctetString::new(&[])),
-            Err(Asn1Error::MalformedValue)
+            failure(EcPrivateKey::new(Asn1OctetString::new(&[]))),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         for (wire, error) in [
             (

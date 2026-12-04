@@ -89,10 +89,7 @@ impl EncodeContent for KeySpecificInfo {
         out: &mut Asn1Writer<W>,
     ) -> io::Result<()> {
         self.algorithm.encode_to_writer(rules, out)?;
-        out.primitive(
-            tc_asn1::tag::OCTET_STRING,
-            tc_asn1::Asn1Length::Definite(4),
-        )?;
+        out.primitive(tc_asn1::tag::OCTET_STRING, tc_asn1::Asn1Length::Definite(4))?;
         out.value(&self.counter.to_be_bytes())
     }
 }
