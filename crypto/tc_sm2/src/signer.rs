@@ -17,36 +17,7 @@ use tc_zeroize::Zeroizing;
 /// 預設是 DER。k 由 `K` 提供：BC 固定用亂數的 `RandomDsaKCalculator`，這裡也可以用
 /// RFC 6979 的確定性 k。雜湊預設是 SM3。
 ///
-/// ```
-/// use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
-/// use tc_dsa::RandomDsaKCalculator;
-/// use tc_ec_key::{EcKeyGenerationParams, EcKeyPairGenerator};
-/// use tc_fp_custom::named_curves::SM2P256V1;
-/// use tc_fp_custom::{SM2P256V1FieldElement, SecPCtCurve};
-/// use tc_signer::{Signer, SignerInit};
-/// use tc_sm2::{Sm2Signer, Sm2SignerParams};
-///
-/// let curve = SM2P256V1.ct_curve();
-/// let g = SM2P256V1.ct_generator(&curve);
-/// let mut rng = rand::rng();
-/// let mut generator = EcKeyPairGenerator::<&SecPCtCurve<SM2P256V1FieldElement>, _>::new(&mut rng);
-/// generator.init(&EcKeyGenerationParams::new(g))?;
-/// let (public_key, private_key) = generator.generate_key_pair()?;
-///
-/// // 簽章與驗證要用同一個使用者 ID。
-/// let id = b"alice@example.com".to_vec();
-/// let mut signer = Sm2Signer::new(RandomDsaKCalculator::new(rand::rng()));
-/// signer.init(&Sm2SignerParams::new(private_key).with_user_id(id.clone()))?;
-/// signer.update(b"hello")?;
-/// let mut signature = vec![0; signer.max_signature_size()];
-/// let length = signer.generate_signature(&mut signature)?;
-///
-/// let mut verifier = Sm2Signer::new(RandomDsaKCalculator::new(rand::rng()));
-/// verifier.init(&Sm2SignerParams::new(public_key).with_user_id(id))?;
-/// verifier.update(b"hello")?;
-/// assert!(verifier.verify_signature(&signature[..length])?);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
+/// 用法見 [crate 層級文件](crate#簽章)。
 pub struct Sm2Signer<C: Sm2Curve, K, D = Sm3Digest, N = StandardDsaEncoding> {
     k_calculator: K,
     digest: D,
