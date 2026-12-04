@@ -133,7 +133,7 @@ use tc_ec_agreement::{MqvPrivateParams, MqvPublicParams};
         feature = "f2m-curve"
     )
 ))]
-use tc_ecdh_kek::UkmParams;
+use tc_ecdh_kek::UkmParamsOwned;
 #[cfg(feature = "gost3410")]
 use tc_gost3410::{Gost3410Parameters, Gost3410PrivateKey, Gost3410PublicKey};
 #[cfg(feature = "gost28147")]
@@ -589,7 +589,7 @@ impl Params for X448PublicKey {
         feature = "f2m-curve"
     )
 ))]
-impl<P: Send + Sync + 'static> Params for UkmParams<P> {
+impl<P: Send + Sync + 'static> Params for UkmParamsOwned<P> {
     fn as_any(&self) -> &dyn Any {
         self
     }

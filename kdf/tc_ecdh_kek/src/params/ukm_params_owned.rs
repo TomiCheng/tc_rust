@@ -1,16 +1,16 @@
 use std::vec::Vec;
 
-/// Bouncy Castle's `ParametersWithUkm`: the private-key parameters of the
-/// agreement underneath, and the sender's UKM (user keying material), which
-/// goes into the KDF's `entityUInfo`. It is a container alone; `init` reads
-/// it.
+use crate::UkmParams;
+
+/// Owned [`UkmParams`]: the parameters of the agreement underneath and the
+/// UKM. It is a container alone; `init` reads it.
 #[derive(Clone)]
-pub struct UkmParams<P> {
+pub struct UkmParamsOwned<P> {
     params: P,
     ukm: Vec<u8>,
 }
 
-impl<P> UkmParams<P> {
+impl<P> UkmParamsOwned<P> {
     /// Parameters without a UKM, as Bouncy Castle without `ParametersWithUkm`.
     /// Constant time.
     pub fn new(params: P) -> Self {
@@ -25,14 +25,18 @@ impl<P> UkmParams<P> {
         self.ukm = ukm;
         self
     }
+}
 
-    /// The private-key parameters of the agreement underneath. Constant time.
-    pub fn params(&self) -> &P {
+impl<P> UkmParams for UkmParamsOwned<P> {
+    type Params = P;
+
+    /// Constant time: returns the reference without reading it.
+    fn params(&self) -> &P {
         &self.params
     }
 
-    /// The UKM. Constant time.
-    pub fn ukm(&self) -> &[u8] {
+    /// Constant time: returns the slice without reading it.
+    fn ukm(&self) -> &[u8] {
         &self.ukm
     }
 }

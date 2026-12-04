@@ -40,7 +40,7 @@
 //! use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 //! use tc_ec_agreement::EcdhBasicAgreement;
 //! use tc_ec_key::{EcKeyGenerationParams, EcKeyPairGenerator};
-//! use tc_ecdh_kek::{AgreementWithKdf, EcdhKek, UkmParams};
+//! use tc_ecdh_kek::{AgreementWithKdf, EcdhKek, UkmParamsRef};
 //! use tc_fp_curve::FpCtCurve;
 //! use tc_fp_curve::named_curves::SECP256R1;
 //! use tc_sha::Sha256Digest;
@@ -57,19 +57,19 @@
 //! // A 128-bit key for AES-128 key wrap; the sender picks the UKM and sends it
 //! // with the message.
 //! let aes128_wrap = AlgorithmIdentifier::new("2.16.840.1.101.3.4.1.5".parse()?);
-//! let ukm = vec![1, 2, 3, 4, 5, 6, 7, 8];
+//! let ukm = [1, 2, 3, 4, 5, 6, 7, 8];
 //! let agreement = || {
 //!     let kdf = EcdhKek::new(Sha256Digest::default());
 //!     AgreementWithKdf::new(EcdhBasicAgreement::new(), kdf, aes128_wrap.clone(), 128)
 //! };
 //!
 //! let mut alice = agreement();
-//! alice.init(&UkmParams::new(alice_private).with_ukm(ukm.clone()))?;
+//! alice.init(&UkmParamsRef::new(&alice_private).with_ukm(&ukm))?;
 //! let mut alice_key = vec![0; alice.agreement_size()];
 //! alice.calculate_agreement(&bob_public, &mut alice_key)?;
 //!
 //! let mut bob = agreement();
-//! bob.init(&UkmParams::new(bob_private).with_ukm(ukm))?;
+//! bob.init(&UkmParamsRef::new(&bob_private).with_ukm(&ukm))?;
 //! let mut bob_key = vec![0; bob.agreement_size()];
 //! bob.calculate_agreement(&alice_public, &mut bob_key)?;
 //!
@@ -87,6 +87,6 @@ mod traits;
 pub use agreement_with_kdf::AgreementWithKdf;
 pub use agreement_with_kdf_error::AgreementWithKdfError;
 pub use ecdh_kek::EcdhKek;
-pub use params::{EcdhKekParamsOwned, EcdhKekParamsRef, UkmParams};
+pub use params::{EcdhKekParamsOwned, EcdhKekParamsRef, UkmParamsOwned, UkmParamsRef};
 pub use raw_ukm_kek::RawUkmKek;
-pub use traits::EcdhKekParams;
+pub use traits::{EcdhKekParams, UkmParams};

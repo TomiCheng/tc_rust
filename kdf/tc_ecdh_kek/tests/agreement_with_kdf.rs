@@ -10,7 +10,7 @@ use tc_ec_agreement::{EcMqvBasicAgreement, MqvPrivateParams, MqvPublicParams};
 use tc_ec_agreement::{EcdhBasicAgreement, EcdhError, EcdhcBasicAgreement};
 use tc_ec_core::Curve;
 use tc_ec_key::{EcPrivateKey, EcPublicKey};
-use tc_ecdh_kek::{AgreementWithKdf, AgreementWithKdfError, EcdhKek, UkmParams};
+use tc_ecdh_kek::{AgreementWithKdf, AgreementWithKdfError, EcdhKek, UkmParamsOwned};
 use tc_f2m_curve::F2mCtCurve;
 use tc_f2m_curve::named_curves::SECT163K1;
 use tc_fp_curve::FpCtCurve;
@@ -48,7 +48,7 @@ fn key_pair<C: Curve<Scalar = PaddedBigUint>>(
     )
 }
 
-fn derive<A, P>(agreement: A, params: UkmParams<P>, public_key: &A::PublicKey) -> Vec<u8>
+fn derive<A, P>(agreement: A, params: UkmParamsOwned<P>, public_key: &A::PublicKey) -> Vec<u8>
 where
     A: Agreement + AgreementInit<P>,
     <A as Agreement>::Error: core::fmt::Debug,
@@ -69,7 +69,7 @@ fn ecdh_with_kdf_matches_bouncy_castle() {
     let (alice_public, alice_private) = key_pair::<&FpCtCurve<'_>>(&g, &"11".repeat(32));
     let (bob_public, bob_private) = key_pair::<&FpCtCurve<'_>>(&g, &"22".repeat(32));
 
-    let ukm = |key: &EcPrivateKey<_>| UkmParams::new(key.clone()).with_ukm(UKM.to_vec());
+    let ukm = |key: &EcPrivateKey<_>| UkmParamsOwned::new(key.clone()).with_ukm(UKM.to_vec());
     let key = derive(EcdhBasicAgreement::new(), ukm(&alice_private), &bob_public);
     assert_eq!(key, bytes("85b41b8af1eae80fc72a46097a2dd2ce"));
     assert_eq!(
@@ -79,7 +79,7 @@ fn ecdh_with_kdf_matches_bouncy_castle() {
 
     let without_ukm = derive(
         EcdhBasicAgreement::new(),
-        UkmParams::new(alice_private),
+        UkmParamsOwned::new(alice_private),
         &bob_public,
     );
     assert_eq!(without_ukm, bytes("27622a511b87712afeada50f40e8cf27"));
@@ -94,7 +94,7 @@ fn ecdhc_with_kdf_on_sect163k1_matches_bouncy_castle() {
     let (bob_public, bob_private) =
         key_pair::<&F2mCtCurve>(&g, "0444444444444444444444444444444444444444");
 
-    let ukm = |key: &EcPrivateKey<_>| UkmParams::new(key.clone()).with_ukm(UKM.to_vec());
+    let ukm = |key: &EcPrivateKey<_>| UkmParamsOwned::new(key.clone()).with_ukm(UKM.to_vec());
     let key = derive(EcdhcBasicAgreement::new(), ukm(&alice_private), &bob_public);
     assert_eq!(key, bytes("9174d4a60d2ab7a2ca6649fa8bce39d7"));
     assert_eq!(
@@ -116,7 +116,8 @@ fn ecmqv_with_kdf_matches_bouncy_castle() {
 
     let key = derive(
         EcMqvBasicAgreement::new(),
-        UkmParams::new(MqvPrivateParams::new(alice_static, alice_ephemeral)).with_ukm(UKM.to_vec()),
+        UkmParamsOwned::new(MqvPrivateParams::new(alice_static, alice_ephemeral))
+            .with_ukm(UKM.to_vec()),
         &MqvPublicParams::new(bob_static_public, bob_ephemeral_public),
     );
     assert_eq!(key, bytes("9d884ff7897419c29677c3a1be8b52df"));
@@ -124,7 +125,8 @@ fn ecmqv_with_kdf_matches_bouncy_castle() {
         key,
         derive(
             EcMqvBasicAgreement::new(),
-            UkmParams::new(MqvPrivateParams::new(bob_static, bob_ephemeral)).with_ukm(UKM.to_vec()),
+            UkmParamsOwned::new(MqvPrivateParams::new(bob_static, bob_ephemeral))
+                .with_ukm(UKM.to_vec()),
             &MqvPublicParams::new(alice_static_public, alice_ephemeral_public),
         )
     );
@@ -146,7 +148,7 @@ fn errors_are_reported() {
         agreement.calculate_agreement(&public_key, &mut [0; 16]),
         Err(AgreementWithKdfError::NotInitialized)
     );
-    agreement.init(&UkmParams::new(private_key)).unwrap();
+    agreement.init(&UkmParamsOwned::new(private_key)).unwrap();
     assert_eq!(
         agreement.calculate_agreement(&public_key, &mut [0; 15]),
         Err(AgreementWithKdfError::BufferTooSmall)

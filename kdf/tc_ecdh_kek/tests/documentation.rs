@@ -1,6 +1,6 @@
 //! Every public method and trait method the crate implements states its timing.
 
-const METHODS: [&str; 10] = [
+const METHODS: [&str; 13] = [
     "fmt",
     "init",
     "agreement_size",
@@ -11,6 +11,9 @@ const METHODS: [&str; 10] = [
     "secret",
     "extra_info",
     "drop",
+    "params",
+    "ukm",
+    "clone",
 ];
 
 fn checked(line: &str) -> bool {
@@ -69,9 +72,14 @@ fn every_public_method_and_helper_states_constant_or_variable_time() {
             4,
         ),
         (
-            "ukm_params.rs",
-            include_str!("../src/params/ukm_params.rs"),
+            "ukm_params_owned.rs",
+            include_str!("../src/params/ukm_params_owned.rs"),
             4,
+        ),
+        (
+            "ukm_params_ref.rs",
+            include_str!("../src/params/ukm_params_ref.rs"),
+            5,
         ),
         ("ecdh_kek.rs", include_str!("../src/ecdh_kek.rs"), 3),
         ("raw_ukm_kek.rs", include_str!("../src/raw_ukm_kek.rs"), 3),

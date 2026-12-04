@@ -42,13 +42,17 @@ impl<A, K> AgreementWithKdf<A, K> {
     }
 }
 
-impl<A: AgreementInit<P>, K, P> AgreementInit<UkmParams<P>> for AgreementWithKdf<A, K> {
+impl<A, K, U> AgreementInit<U> for AgreementWithKdf<A, K>
+where
+    U: UkmParams + ?Sized,
+    A: AgreementInit<U::Params>,
+{
     type Error = A::Error;
 
     /// Bouncy Castle's `Init`: keeps the UKM and initializes the agreement
     /// underneath with the parameters inside. As constant time as that
     /// agreement's `init`.
-    fn init(&mut self, params: &UkmParams<P>) -> Result<(), A::Error> {
+    fn init(&mut self, params: &U) -> Result<(), A::Error> {
         self.initialized = false;
         self.agreement.init(params.params())?;
         self.ukm = params.ukm().to_vec();

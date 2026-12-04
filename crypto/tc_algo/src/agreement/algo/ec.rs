@@ -17,7 +17,7 @@ use tc_ec_core::Curve;
 ))]
 use tc_ec_key::EcPrivateKey;
 use tc_ecdh_kek::EcdhKek;
-use tc_ecdh_kek::{AgreementWithKdf, UkmParams};
+use tc_ecdh_kek::{AgreementWithKdf, UkmParams, UkmParamsOwned, UkmParamsRef};
 
 use super::typed::{Erased, Inner, init_as, init_with};
 use crate::agreement::{Agreement, AgreementEntry};
@@ -435,23 +435,25 @@ fn wrap_key_size(oid: &Asn1Oid) -> Option<u32> {
         .map(|&(_, bits)| bits)
 }
 
-// Inits the KDF agreement with a UkmParams of a P, or with a P alone, which has no UKM, as Bouncy
-// Castle takes either; None for params of another type
+// Inits the KDF agreement with a UkmParamsOwned of a P, or with a P alone, which has no UKM, as
+// Bouncy Castle takes either; None for params of another type. Both are lent to the agreement, so
+// the key is not copied
 #[allow(dead_code)]
 fn ukm_or_key<P, A>(agreement: A, params: &dyn Params) -> Option<Result<Box<dyn Inner>, AlgoError>>
 where
-    P: Clone + 'static,
-    A: AgreementInit<UkmParams<P>> + tc_agreement::Agreement + 'static,
+    P: 'static,
+    A: for<'a> AgreementInit<UkmParamsRef<'a, P>> + tc_agreement::Agreement + 'static,
     A::PublicKey: Sized + 'static,
-    <A as AgreementInit<UkmParams<P>>>::Error: Error + Send + Sync + 'static,
+    for<'a> <A as AgreementInit<UkmParamsRef<'a, P>>>::Error: Error + Send + Sync + 'static,
     <A as tc_agreement::Agreement>::Error: Error + Send + Sync + 'static,
 {
     let any = params.as_any();
-    if let Some(params) = any.downcast_ref::<UkmParams<P>>() {
-        return Some(init_with(agreement, params));
+    if let Some(params) = any.downcast_ref::<UkmParamsOwned<P>>() {
+        let lent = UkmParamsRef::new(params.params()).with_ukm(params.ukm());
+        return Some(init_with(agreement, &lent));
     }
     let key = any.downcast_ref::<P>()?;
-    Some(init_with(agreement, &UkmParams::new(key.clone())))
+    Some(init_with(agreement, &UkmParamsRef::new(key)))
 }
 
 #[cfg(all(
@@ -738,7 +740,7 @@ mod tests {
                 .get_with_kdf_by_oid(&"1.3.132.1.11.1".parse().unwrap(), &aes128_wrap())
                 .unwrap();
             agreement
-                .init(&crate::params::agreement::UkmParams::new(private).with_ukm(ukm.clone()))
+                .init(&crate::params::agreement::UkmParamsOwned::new(private).with_ukm(ukm.clone()))
                 .unwrap();
             agreement
         };

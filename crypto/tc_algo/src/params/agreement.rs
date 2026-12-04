@@ -38,4 +38,4 @@ pub use tc_ec_agreement::MqvPublicParams;
         feature = "f2m-curve"
     )
 ))]
-pub use tc_ecdh_kek::UkmParams;
+pub use tc_ecdh_kek::UkmParamsOwned;
