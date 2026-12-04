@@ -751,6 +751,53 @@ mod tests {
         assert_eq!(alice.len(), 16);
     }
 
+    // tc_cms holds the recipient's key only as &dyn Params, with the UKM from the message
+    #[test]
+    fn a_private_key_behind_dyn_params_with_a_ukm_reaches_the_kek_of_the_sender() {
+        use tc_agreement::{Agreement as _, AgreementInit as _};
+        use tc_ec_agreement::EcdhBasicAgreement;
+        use tc_ecdh_kek::{AgreementWithKdf, EcdhKek, UkmParamsRef};
+        use tc_sha::Sha256Digest;
+
+        let algo = DefaultAlgoBuilder::default().build();
+        let (sender_public, sender_private) = p256();
+        let (recipient_public, recipient_private) = pair("P-256");
+        let ukm = [0x42u8; 64];
+
+        let mut sender = algo
+            .agreement()
+            .get_with_kdf_by_oid(&"1.3.132.1.11.1".parse().unwrap(), &aes128_wrap())
+            .unwrap();
+        sender
+            .init(
+                &crate::params::agreement::UkmParamsOwned::new(sender_private)
+                    .with_ukm(ukm.to_vec()),
+            )
+            .unwrap();
+        let sent = secret(sender.as_ref(), recipient_public.as_ref());
+
+        let erased: &dyn Params = recipient_private.as_ref();
+        let key = erased
+            .as_any()
+            .downcast_ref::<EcPrivateKey<P256>>()
+            .unwrap();
+        let mut recipient = AgreementWithKdf::new(
+            EcdhBasicAgreement::<P256>::new(),
+            EcdhKek::new(Sha256Digest::default()),
+            aes128_wrap(),
+            128,
+        );
+        recipient
+            .init(&UkmParamsRef::new(key).with_ukm(&ukm))
+            .unwrap();
+        let mut received = vec![0; recipient.agreement_size()];
+        recipient
+            .calculate_agreement(&sender_public, &mut received)
+            .unwrap();
+
+        assert_eq!(received, sent);
+    }
+
     #[test]
     fn a_kdf_row_takes_a_private_key_without_a_ukm_and_refuses_an_unknown_wrap() {
         let algo = DefaultAlgoBuilder::default().build();
