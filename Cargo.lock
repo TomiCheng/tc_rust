@@ -1172,22 +1172,15 @@ dependencies = [
 [[package]]
 name = "tc_ecdh_kek"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40f102f03e12fae2912d413b977d4817cf09ac778f9bfd25d06dce666ac45c51"
 dependencies = [
- "rand",
  "tc_agreement",
  "tc_asn1 0.3.0",
  "tc_asn1_cms",
  "tc_asn1_x509",
- "tc_asym_cipher",
- "tc_bigint",
  "tc_digest",
- "tc_ec_agreement",
- "tc_ec_core",
- "tc_ec_key",
- "tc_f2m_curve",
- "tc_fp_curve",
  "tc_kdf",
- "tc_sha",
  "tc_zeroize",
 ]
 
