@@ -382,6 +382,70 @@ fn drbg_lists_its_names() {
     assert!(stdout(&output).lines().any(|line| line == "HMAC/SHA-256"));
 }
 
+const EMPTY_SHAKE128_32: &str = "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26";
+
+#[test]
+fn xof_without_a_length_outputs_its_digest_size() {
+    let output = tcli(&["algo", "xof", "-n", "SHAKE128", "-i", ""]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{EMPTY_SHAKE128_32}
+"
+        )
+    );
+}
+
+#[test]
+fn xof_with_a_length_outputs_that_many_bytes_of_the_same_stream() {
+    let output = tcli(&[
+        "algo", "xof", "hash", "-n", "SHAKE128", "-i", "", "--length", "16",
+    ]);
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{}
+",
+            &EMPTY_SHAKE128_32[..32]
+        )
+    );
+}
+
+#[test]
+fn xof_verify_takes_the_length_of_the_expected_hash() {
+    let short = tcli(&[
+        "algo",
+        "xof",
+        "verify",
+        "-n",
+        "SHAKE128",
+        "-i",
+        "",
+        "--hash",
+        &EMPTY_SHAKE128_32[..8],
+    ]);
+    let wrong = tcli(&[
+        "algo", "xof", "verify", "-n", "SHAKE128", "-i", "", "--hash", "7f9c2ba5",
+    ]);
+    assert_eq!(short.status.code(), Some(0));
+    assert_eq!(wrong.status.code(), Some(1));
+}
+
+#[test]
+fn xof_verify_takes_no_length() {
+    let output = tcli(&[
+        "algo", "xof", "verify", "-n", "SHAKE128", "-i", "", "--hash", "7f9c", "--length", "2",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn xof_lists_its_names() {
+    let output = tcli(&["algo", "xof", "list"]);
+    assert!(stdout(&output).lines().any(|line| line == "SHAKE256"));
+}
+
 #[test]
 fn drbg_prints_the_asked_number_of_bytes_in_hex() {
     let output = tcli(&["algo", "drbg", "-n", "HMAC/SHA-256", "--length", "32"]);

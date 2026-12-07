@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
 use tc_encoders::Encoder;
@@ -72,6 +73,35 @@ impl InputArgs {
         let mut data = Vec::new();
         reader.read_to_end(&mut data)?;
         sink(&self.input_format.decode(data)?)
+    }
+}
+
+// verify 的預期值：--hash 或 --hash-file 擇一，由 clap 保證
+pub(crate) fn read_expected(
+    hash: Option<String>,
+    hash_file: Option<&Path>,
+    format: Format,
+) -> io::Result<Vec<u8>> {
+    let encoded = match (hash, hash_file) {
+        (_, Some(path)) => read_file(path)?,
+        (_, None) if matches!(format, Format::Raw) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a raw hash cannot be given on the command line; use --hash-file",
+            ));
+        }
+        (text, None) => text.unwrap_or_default().into_bytes(),
+    };
+    format.decode(encoded)
+}
+
+// 相符 0；不符 1，並在 stderr 說明
+pub(crate) fn verdict(matches: bool) -> ExitCode {
+    if matches {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("tcli: verification failed");
+        ExitCode::from(1)
     }
 }
 

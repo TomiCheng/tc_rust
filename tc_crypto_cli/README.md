@@ -131,6 +131,20 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 - `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
 - 命令列的 hash 由 `--hash-format` 指定格式，不從長度猜：寫錯格式時是錯誤（2），不是不符（1）。
 
+## `algo xof`
+
+```text
+tcli algo xof list [--aliases | --oids]
+tcli algo xof [hash] -n SHAKE256 -i abc [--length 100]
+tcli algo xof verify -n SHAKE256 -i abc --hash <hex>
+```
+
+- 命令與選項同 `digest`，多一個 `--length`（位元組）。
+- `--length` 選填，省略時用該 XOF 的 `digest_size`（SHAKE128 32、SHAKE256 64，同 BC）。
+- `verify` 沒有 `--length`：輸出長度就是預期值的長度；給了 `--length` 是用法錯誤（2）。
+- 需要參數的 XOF（cSHAKE 的 N／S、TupleHash、ParallelHash、BLAKE2Xs、BLAKE3 的 key、Ascon-CXOF）
+  目前只能用預設的空參數。
+
 ## `algo drbg`
 
 ```text
@@ -152,6 +166,7 @@ tcli algo drbg -n CTR/AES-256 --length 32 --output-format raw --output-file key.
 - `tcli algo digest [hash|verify|list]` — 見上節。
 - `tcli algo mac list [--aliases | --oids]` — 列出 MAC。
 - `tcli algo kdf list [--aliases | --oids]` — 列出 KDF。
+- `tcli algo xof [hash|verify|list]` — 見上節。
 - `tcli algo drbg [generate|list]` — 見上節。
 
 `util` 的命令還是只讀標準輸入、寫標準輸出，`-d`、`-u` 也還沒照新的縮寫規則調整。
@@ -159,13 +174,17 @@ tcli algo drbg -n CTR/AES-256 --length 32 --output-format raw --output-file key.
 ## 依賴
 
 這是執行檔，不是函式庫，可以依賴第三方 crate（目前是 clap 4.6 derive，守 1.85），不受函式庫
-「只依賴 tc_*」的規則限制。tc_algo 目前只開常用的 feature，完整度之後再定。
+「只依賴 tc_*」的規則限制。tc_algo 的 feature 全開（tc_algo 沒有 `full`，`Cargo.toml` 逐一列出；tc_algo 新增 feature 時要跟著加）。
 
 ## 待議
 
 - **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`、`-i`」；要改成完整名稱，並加上
   `--input-file`、`--output-file`。
-- **DRBG 的 `init` 參數**：nonce、personalization string，與 xof 的參數一起設計。
+- **演算法參數（方向已定，未實作）**：用可重複的 `--param 名稱=值`，同 OpenSSL 的 `-macopt`、
+  `-pkeyopt`。值無前綴是 UTF-8 文字，`hex:`、`base64:`、`file:` 指定編碼與來源；金鑰用 `file:` 就不會
+  出現在命令列。名稱錯或不適用是錯誤（2）。適用 cSHAKE 的 N／S、BLAKE3 的 key、DRBG 的 nonce、
+  `mac` 的 key、`keypair` 的長度與曲線等；CLI 要逐一把字串轉成 tc_algo 的參數型別。各參數名稱待定；
+  TupleHash 的多段輸入先不支援。
 - **`-n` 接受 OID**：字串全是數字和點時改用 `get_by_oid`。
 - **`-` 代表 stdin／stdout**：POSIX 慣例，可用在 `--input-file`、`--hash-file`、`--output-file`；
   資料與預期值不能同時取 stdin。先不做。

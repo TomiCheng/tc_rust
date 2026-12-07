@@ -92,23 +92,8 @@ fn hash(args: HashArgs) -> io::Result<ExitCode> {
 }
 
 fn verify(args: VerifyArgs) -> io::Result<ExitCode> {
-    let expected = match (args.hash, &args.hash_file) {
-        (_, Some(path)) => data::read_file(path)?,
-        (_, None) if matches!(args.hash_format, Format::Raw) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a raw hash cannot be given on the command line; use --hash-file",
-            ));
-        }
-        (text, None) => text.unwrap_or_default().into_bytes(),
-    };
-    let expected = args.hash_format.decode(expected)?;
-    if compute(&args.name, &args.input)? == expected {
-        Ok(ExitCode::SUCCESS)
-    } else {
-        eprintln!("tcli: verification failed");
-        Ok(ExitCode::from(1))
-    }
+    let expected = data::read_expected(args.hash, args.hash_file.as_deref(), args.hash_format)?;
+    Ok(data::verdict(compute(&args.name, &args.input)? == expected))
 }
 
 fn compute(name: &str, input: &InputArgs) -> io::Result<Vec<u8>> {

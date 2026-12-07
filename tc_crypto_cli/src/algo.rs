@@ -1,5 +1,6 @@
 mod digest;
 mod drbg;
+mod xof;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -11,6 +12,8 @@ use tc_algo::{AlgoBuilder, DefaultAlgoBuilder, EntryBase};
 pub(crate) enum AlgoCommand {
     /// Message digests
     Digest(Box<digest::DigestArgs>),
+    /// Extendable-output functions
+    Xof(Box<xof::XofArgs>),
     /// MACs
     Mac {
         #[command(subcommand)]
@@ -47,6 +50,7 @@ pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
     let algo = DefaultAlgoBuilder::default().build();
     match command {
         AlgoCommand::Digest(args) => return digest::run(*args),
+        AlgoCommand::Xof(args) => return xof::run(*args),
         AlgoCommand::Mac {
             command: ListOnly::List(args),
         } => list(algo.mac().algorithms().map(|e| e as &dyn EntryBase), &args)?,

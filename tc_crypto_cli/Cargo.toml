@@ -14,6 +14,16 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 rand_core = "0.10"
-tc_algo = { version = "0.1.0", path = "../crypto/tc_algo", features = ["sha", "md", "blake", "keccak", "macs", "kdf", "pbe", "aes", "drbg"] }
+# tc_algo 的 feature 全開；tc_algo 新增 feature 時這裡要跟著加
+tc_algo = { version = "0.1.0", path = "../crypto/tc_algo", features = [
+    "sha", "md", "blake", "ripemd", "sm3", "gost3411", "dstu7564", "misc-digest", "keccak",
+    "ascon-hash", "skein", "aes", "des", "camellia", "aria", "sm4", "seed", "dstu7624", "blowfish",
+    "twofish", "serpent", "cast", "misc-block-cipher", "rc-cipher", "gost28147", "threefish",
+    "chacha", "rc4-family", "salsa20", "hc", "chacha-aead", "ascon-aead", "grain128-aead",
+    "sparkle-aead", "macs", "iso9797-mac", "gost28147-mac", "kmac", "poly1305", "skein-mac",
+    "key-wrap", "rsa", "elgamal", "naccache-stern", "dsa", "gost3410", "cfrg-curves", "ml-dsa",
+    "slh-dsa", "ml-kem", "ec-key", "fp-custom", "fp-curve", "f2m-custom", "f2m-curve", "ec-signer",
+    "sm2", "ec-agreement", "dh", "kdf", "pbe", "drbg", "ies",
+] }
 tc_encoders = { version = "0.1.0", path = "../util/tc_encoders", features = ["std"] }
 tc_zlib = { version = "0.1.0", path = "../util/tc_zlib" }
