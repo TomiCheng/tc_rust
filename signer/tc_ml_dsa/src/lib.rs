@@ -32,7 +32,6 @@ extern crate alloc;
 mod engine;
 mod error;
 mod key_pair_generator;
-mod keys;
 mod ntt;
 mod params;
 mod poly;
@@ -41,7 +40,6 @@ mod rounding;
 mod signer;
 
 pub use error::MlDsaError;
-pub use key_pair_generator::{MlDsaKeyGenerationParams, MlDsaKeyPairGenerator};
-pub use keys::{MlDsaPrivateKey, MlDsaPublicKey};
-pub use params::MlDsaParameters;
+pub use key_pair_generator::MlDsaKeyPairGenerator;
+pub use params::{MlDsaKeyGenerationParams, MlDsaParameters, MlDsaPrivateKey, MlDsaPublicKey};
 pub use signer::{Deterministic, HashMlDsaSigner, MlDsaSigner};

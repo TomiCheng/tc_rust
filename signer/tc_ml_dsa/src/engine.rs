@@ -11,15 +11,30 @@ use crate::{MlDsaError, MlDsaParameters};
 
 const MAX_ATTEMPTS: usize = 1000;
 
-/// 私鑰的各段編碼。
-pub(crate) struct KeyMaterial {
-    pub(crate) rho: [u8; 32],
-    pub(crate) k: [u8; 32],
-    pub(crate) tr: [u8; 64],
-    pub(crate) s1: Vec<u8>,
-    pub(crate) s2: Vec<u8>,
-    pub(crate) t0: Vec<u8>,
-    pub(crate) t1: Vec<u8>,
+/// 私鑰編碼的各段。長度由呼叫端先確認。
+struct SecretParts<'a> {
+    rho: &'a [u8],
+    k: &'a [u8],
+    s1: &'a [u8],
+    s2: &'a [u8],
+    t0: &'a [u8],
+}
+
+fn split_private<'a>(p: &MlDsaParameters, sk: &'a [u8]) -> SecretParts<'a> {
+    let eta = p.eta_packed_bytes();
+    let (rho, rest) = sk.split_at(32);
+    let (k, rest) = rest.split_at(32);
+    let (_tr, rest) = rest.split_at(64);
+    let (s1, rest) = rest.split_at(p.l() * eta);
+    let (s2, t0) = rest.split_at(p.k() * eta);
+    SecretParts { rho, k, s1, s2, t0 }
+}
+
+/// 私鑰編碼裡的 tr。長度由呼叫端先確認。常數時間。
+pub(crate) fn private_key_hash(sk: &[u8]) -> [u8; 64] {
+    let mut tr = [0u8; 64];
+    tr.copy_from_slice(&sk[64..128]);
+    tr
 }
 
 fn shake256(parts: &[&[u8]], out: &mut [u8]) {
@@ -120,15 +135,15 @@ fn unpack_secret(
 }
 
 /// tr = H(ρ ‖ t1, 64)。常數時間。
-pub(crate) fn public_key_hash(rho: &[u8], t1: &[u8]) -> [u8; 64] {
+pub(crate) fn public_key_hash(pk: &[u8]) -> [u8; 64] {
     let mut tr = [0u8; 64];
-    shake256(&[rho, t1], &mut tr);
+    shake256(&[pk], &mut tr);
     tr
 }
 
-/// BC 的 `GenerateKeyPairInternal`（ML-DSA.KeyGen_internal）。對 seed 是常數時間，除了 s1、s2
-/// 的拒絕取樣次數。
-pub(crate) fn generate_key_pair(p: &MlDsaParameters, seed: &[u8; 32]) -> KeyMaterial {
+/// BC 的 `GenerateKeyPairInternal`（ML-DSA.KeyGen_internal），回傳 (私鑰編碼, 打包的 t1)。對 seed
+/// 是常數時間，除了 s1、s2 的拒絕取樣次數。
+pub(crate) fn generate_key_pair(p: &MlDsaParameters, seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
     let mut expanded = Zeroizing::new([0u8; 128]);
     shake256(&[seed, &[p.k() as u8, p.l() as u8]], &mut expanded[..]);
     let mut rho = [0u8; 32];
@@ -148,7 +163,7 @@ pub(crate) fn generate_key_pair(p: &MlDsaParameters, seed: &[u8; 32]) -> KeyMate
 
     let (t1, t0) = compute_t(p, &rho, &s1, &s2);
     let t1 = pack_t1(p, &t1);
-    let tr = public_key_hash(&rho, &t1);
+    let tr = public_key_hash(&[&rho[..], &t1].concat());
 
     let eta_bytes = p.eta_packed_bytes();
     let mut s1_enc = vec![0u8; p.l() * eta_bytes];
@@ -163,49 +178,43 @@ pub(crate) fn generate_key_pair(p: &MlDsaParameters, seed: &[u8; 32]) -> KeyMate
     for (poly, chunk) in t0.iter().zip(t0_enc.chunks_exact_mut(416)) {
         poly.pack_t0(chunk);
     }
-    KeyMaterial {
-        rho,
-        k,
-        tr,
-        s1: s1_enc,
-        s2: s2_enc,
-        t0: t0_enc,
-        t1,
-    }
+    let encoding = [&rho[..], &k, &tr, &s1_enc, &s2_enc, &t0_enc].concat();
+    k.zeroize();
+    s1_enc.zeroize();
+    s2_enc.zeroize();
+    t0_enc.zeroize();
+    (encoding, t1)
 }
 
-/// BC 的 `DeriveT1`：由私鑰的編碼重算 t1。對 s1、s2 是常數時間。
-pub(crate) fn derive_t1(
-    p: &MlDsaParameters,
-    rho: &[u8],
-    s1: &[u8],
-    s2: &[u8],
-    t0: &[u8],
-) -> Vec<u8> {
-    let [s1, s2, _] = unpack_secret(p, s1, s2, t0);
-    let (t1, _) = compute_t(p, rho, &s1, &s2);
+/// BC 的 `DeriveT1`：由私鑰的編碼重算 t1。長度由呼叫端先確認。對 s1、s2 是常數時間。
+pub(crate) fn derive_t1(p: &MlDsaParameters, sk: &[u8]) -> Vec<u8> {
+    let key = split_private(p, sk);
+    let [s1, s2, _] = unpack_secret(p, key.s1, key.s2, key.t0);
+    let (t1, _) = compute_t(p, key.rho, &s1, &s2);
     pack_t1(p, &t1)
 }
 
 /// BC 的 `MsgRepEndSignInternal`（ML-DSA.Sign_internal）：`digest` 已吸收 tr ‖ M′，算出 μ 並
-/// 簽到 `sig`。拒絕取樣的圈數依秘密而定，FIPS 204 本身如此；每一圈只透露是否被拒絕。
+/// 簽到 `sig`。`sk` 的長度由呼叫端先確認。拒絕取樣的圈數依秘密而定，FIPS 204 本身如此；每一圈
+/// 只透露是否被拒絕。
 pub(crate) fn sign(
     p: &MlDsaParameters,
     mut digest: ShakeDigest,
-    key: &KeyMaterial,
+    sk: &[u8],
     rnd: &[u8; 32],
     sig: &mut [u8],
 ) -> Result<(), MlDsaError> {
     let mut mu = [0u8; 64];
     digest.output_final(&mut mu);
+    let key = split_private(p, sk);
     let mut rho_prime = Zeroizing::new([0u8; 64]);
-    shake256(&[&key.k, rnd, &mu], &mut rho_prime[..]);
+    shake256(&[key.k, rnd, &mu], &mut rho_prime[..]);
 
-    let [mut s1, mut s2, mut t0] = unpack_secret(p, &key.s1, &key.s2, &key.t0);
+    let [mut s1, mut s2, mut t0] = unpack_secret(p, key.s1, key.s2, key.t0);
     for_each(&mut s1, Poly::ntt);
     for_each(&mut s2, Poly::ntt);
     for_each(&mut t0, Poly::ntt);
-    let matrix = expand_matrix(p, &key.rho);
+    let matrix = expand_matrix(p, key.rho);
 
     let (k, l) = (p.k(), p.l());
     let mut y = Zeroizing::new(vector(l));
@@ -346,14 +355,10 @@ fn unpack_signature(p: &MlDsaParameters, sig: &[u8], z: &mut [Poly], h: &mut [Po
     hints[k..p.omega()].iter().all(|&byte| byte == 0)
 }
 
-/// BC 的 `MsgRepEndVerifyInternal`（ML-DSA.Verify_internal）。變動時間：只能用於公開值。
-pub(crate) fn verify(
-    p: &MlDsaParameters,
-    mut digest: ShakeDigest,
-    rho: &[u8],
-    t1: &[u8],
-    sig: &[u8],
-) -> bool {
+/// BC 的 `MsgRepEndVerifyInternal`（ML-DSA.Verify_internal）。`pk` 的長度由呼叫端先確認。
+/// 變動時間：只能用於公開值。
+pub(crate) fn verify(p: &MlDsaParameters, mut digest: ShakeDigest, pk: &[u8], sig: &[u8]) -> bool {
+    let (rho, t1) = pk.split_at(32);
     if sig.len() != p.signature_length() {
         return false;
     }

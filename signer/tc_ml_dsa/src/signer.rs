@@ -54,7 +54,7 @@ impl Key {
 
     fn tr(&self) -> [u8; 64] {
         match self {
-            Self::Private(key) => key.material().tr,
+            Self::Private(key) => engine::private_key_hash(key.encoding()),
             Self::Public(key) => key.hash(),
         }
     }
@@ -91,6 +91,10 @@ impl<R: Randomness> Core<R> {
         if key.params() != self.params {
             return Err(MlDsaError::ParameterMismatch);
         }
+        match &key {
+            Key::Private(key) => key.validate()?,
+            Key::Public(key) => key.validate()?,
+        }
         self.key = Some(key);
         Ok(())
     }
@@ -116,7 +120,7 @@ impl<R: Randomness> Core<R> {
         let output = output.get_mut(..length).ok_or(MlDsaError::OutputTooShort)?;
         let mut rnd = [0u8; 32];
         self.rng.fill(&mut rnd);
-        let result = engine::sign(&self.params, digest, key.material(), &rnd, output);
+        let result = engine::sign(&self.params, digest, key.encoding(), &rnd, output);
         rnd.zeroize();
         result.map(|()| length)
     }
@@ -131,8 +135,7 @@ impl<R: Randomness> Core<R> {
         Ok(engine::verify(
             &self.params,
             digest,
-            key.rho(),
-            key.t1(),
+            key.encoding(),
             signature,
         ))
     }

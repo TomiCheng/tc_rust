@@ -43,14 +43,14 @@ fn keys_and_deterministic_signatures_match_openssl() {
         let (context, message) = (bytes(fields[2]), bytes(fields[3]));
 
         let private_key = MlDsaPrivateKey::from_seed(params, seed);
-        let public_key = private_key.public_key();
+        let public_key = private_key.public_key().unwrap();
         assert_eq!(
-            sha256(&public_key.encoding()),
+            sha256(public_key.encoding()),
             bytes(fields[4]),
             "pk {line}"
         );
         assert_eq!(
-            sha256(&private_key.encoding()),
+            sha256(private_key.encoding()),
             bytes(fields[5]),
             "sk {line}"
         );
@@ -73,10 +73,10 @@ fn keys_and_deterministic_signatures_match_openssl() {
         assert_eq!(verifier.verify_signature(&signature), Ok(true));
 
         // The same key through its encodings
-        let decoded = MlDsaPrivateKey::from_encoding(params, &private_key.encoding()).unwrap();
-        assert_eq!(decoded.public_key(), public_key);
+        let decoded = MlDsaPrivateKey::from_encoding(params, private_key.encoding().to_vec());
+        assert_eq!(decoded.public_key().unwrap(), public_key);
         assert_eq!(
-            MlDsaPublicKey::from_encoding(params, &public_key.encoding()).unwrap(),
+            MlDsaPublicKey::from_encoding(params, public_key.encoding().to_vec()),
             public_key
         );
         count += 1;

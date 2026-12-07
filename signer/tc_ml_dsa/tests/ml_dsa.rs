@@ -1,4 +1,6 @@
-use tc_ml_dsa::{HashMlDsaSigner, MlDsaError, MlDsaParameters, MlDsaPrivateKey, MlDsaSigner};
+use tc_ml_dsa::{
+    HashMlDsaSigner, MlDsaError, MlDsaParameters, MlDsaPrivateKey, MlDsaPublicKey, MlDsaSigner,
+};
 use tc_signer::{Signer, SignerInit};
 
 const MESSAGE: &[u8] = b"attack at dawn";
@@ -36,7 +38,7 @@ fn hedged_signatures_differ_and_all_verify() {
         assert_eq!(first.len(), params.signature_length());
 
         let mut verifier = MlDsaSigner::deterministic(params);
-        verifier.init(&private_key.public_key()).unwrap();
+        verifier.init(&private_key.public_key().unwrap()).unwrap();
         assert!(verify(&mut verifier, MESSAGE, &first));
         assert!(verify(&mut verifier, MESSAGE, &second));
     }
@@ -51,7 +53,7 @@ fn a_changed_message_context_or_signature_does_not_verify() {
     let signature = sign(&mut signer, MESSAGE);
 
     let mut verifier = MlDsaSigner::deterministic(params);
-    verifier.init(&private_key.public_key()).unwrap();
+    verifier.init(&private_key.public_key().unwrap()).unwrap();
     assert!(!verify(&mut verifier, b"attack at dusk", &signature));
 
     let mut tampered = signature.clone();
@@ -65,7 +67,7 @@ fn a_changed_message_context_or_signature_does_not_verify() {
 
     let mut other = MlDsaSigner::deterministic(params);
     other.set_context(b"other").unwrap();
-    other.init(&private_key.public_key()).unwrap();
+    other.init(&private_key.public_key().unwrap()).unwrap();
     assert!(!verify(&mut other, MESSAGE, &signature));
 }
 
@@ -79,12 +81,12 @@ fn hash_ml_dsa_verifies_and_differs_from_pure_ml_dsa() {
     assert_eq!(signer.name(), "ML-DSA-65-WITH-SHA512");
 
     let mut verifier = HashMlDsaSigner::deterministic(params);
-    verifier.init(&private_key.public_key()).unwrap();
+    verifier.init(&private_key.public_key().unwrap()).unwrap();
     assert!(verify(&mut verifier, MESSAGE, &signature));
     assert!(!verify(&mut verifier, b"attack at dusk", &signature));
 
     let mut pure = MlDsaSigner::deterministic(params);
-    pure.init(&private_key.public_key()).unwrap();
+    pure.init(&private_key.public_key().unwrap()).unwrap();
     assert!(!verify(&mut pure, MESSAGE, &signature));
 }
 
@@ -98,7 +100,7 @@ fn the_signer_refuses_the_wrong_key_parameters_or_use() {
         Err(MlDsaError::ParameterMismatch)
     );
 
-    signer.init(&key(params).public_key()).unwrap();
+    signer.init(&key(params).public_key().unwrap()).unwrap();
     let mut signature = vec![0; params.signature_length()];
     assert_eq!(
         signer.generate_signature(&mut signature),
@@ -135,16 +137,20 @@ fn reset_discards_the_message() {
 }
 
 #[test]
-fn key_encodings_of_the_wrong_length_are_refused() {
+fn key_encodings_of_the_wrong_length_are_refused_at_validate_and_init() {
     let params = MlDsaParameters::ML_DSA_44;
-    let encoding = key(params).encoding();
+    let private_key = key(params);
+    let short = MlDsaPrivateKey::from_encoding(params, private_key.encoding()[1..].to_vec());
+    assert_eq!(short.validate(), Err(MlDsaError::InvalidKeyLength));
     assert!(matches!(
-        MlDsaPrivateKey::from_encoding(params, &encoding[1..]),
+        short.public_key(),
         Err(MlDsaError::InvalidKeyLength)
     ));
-    let public = key(params).public_key().encoding();
-    assert!(matches!(
-        tc_ml_dsa::MlDsaPublicKey::from_encoding(params, &public[1..]),
-        Err(MlDsaError::InvalidKeyLength)
-    ));
+    let mut signer = MlDsaSigner::deterministic(params);
+    assert_eq!(signer.init(&short), Err(MlDsaError::InvalidKeyLength));
+
+    let public = private_key.public_key().unwrap();
+    let short = MlDsaPublicKey::from_encoding(params, public.encoding()[1..].to_vec());
+    assert_eq!(short.validate(), Err(MlDsaError::InvalidKeyLength));
+    assert_eq!(signer.init(&short), Err(MlDsaError::InvalidKeyLength));
 }

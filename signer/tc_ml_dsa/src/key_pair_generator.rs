@@ -2,25 +2,7 @@ use rand_core::CryptoRng;
 use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 use tc_zeroize::Zeroize;
 
-use crate::{MlDsaError, MlDsaParameters, MlDsaPrivateKey, MlDsaPublicKey};
-
-/// BC 的 `MLDsaKeyGenerationParameters`，不含亂數來源：亂數來源在產生器建構時給。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MlDsaKeyGenerationParams {
-    params: MlDsaParameters,
-}
-
-impl MlDsaKeyGenerationParams {
-    /// 參數組。常數時間。
-    pub fn new(params: MlDsaParameters) -> Self {
-        Self { params }
-    }
-
-    /// 參數組。常數時間。
-    pub fn params(&self) -> MlDsaParameters {
-        self.params
-    }
-}
+use crate::{MlDsaError, MlDsaKeyGenerationParams, MlDsaPrivateKey, MlDsaPublicKey};
 
 /// BC 的 `MLDsaKeyPairGenerator`：抽 32 位元組的 seed，以 [`MlDsaPrivateKey::from_seed`] 算出
 /// 金鑰對。
@@ -57,8 +39,8 @@ impl<R: CryptoRng> KeyPairGenerator for MlDsaKeyPairGenerator<R> {
         let params = self.params.as_ref().ok_or(MlDsaError::NotInitialized)?;
         let mut seed = [0u8; 32];
         self.rng.fill_bytes(&mut seed);
-        let private_key = MlDsaPrivateKey::from_seed(params.params, seed);
+        let (private_key, public_key) = MlDsaPrivateKey::generate(params.params(), seed);
         seed.zeroize();
-        Ok((private_key.public_key(), private_key))
+        Ok((public_key, private_key))
     }
 }
