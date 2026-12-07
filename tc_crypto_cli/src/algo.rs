@@ -1,4 +1,5 @@
 mod digest;
+mod drbg;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -20,6 +21,8 @@ pub(crate) enum AlgoCommand {
         #[command(subcommand)]
         command: ListOnly,
     },
+    /// Deterministic random bit generators
+    Drbg(Box<drbg::DrbgArgs>),
 }
 
 // 還沒有其他命令的分類二
@@ -50,6 +53,7 @@ pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
         AlgoCommand::Kdf {
             command: ListOnly::List(args),
         } => list(algo.kdf().algorithms().map(|e| e as &dyn EntryBase), &args)?,
+        AlgoCommand::Drbg(args) => return drbg::run(*args),
     }
     Ok(ExitCode::SUCCESS)
 }

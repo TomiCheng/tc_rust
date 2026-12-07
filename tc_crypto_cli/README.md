@@ -131,6 +131,19 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 - `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
 - 命令列的 hash 由 `--hash-format` 指定格式，不從長度猜：寫錯格式時是錯誤（2），不是不符（1）。
 
+## `algo drbg`
+
+```text
+tcli algo drbg list [--aliases | --oids]
+tcli algo drbg [generate] -n HMAC/SHA-256 --length 32
+tcli algo drbg -n CTR/AES-256 --length 32 --output-format raw --output-file key.bin
+```
+
+- 命令：`generate` 可省略；`list` 列出。沒有 `verify`，也沒有 `--input`：種子由 tc_algo 從系統熵源取得。
+- `--length` 是位元組數，必填：DRBG 沒有自然的長度。
+- 共 17 列：SP 800-90A 的 HMAC_DRBG、Hash_DRBG 各 7 個 SHA，CTR_DRBG 只有 AES（不接 TDEA）。
+  都沒有 OID，`list --oids` 輸出空白；`--oids` 仍保留，所有 `list` 用同一組選項。
+
 ## 現有命令
 
 - `tcli util hex [-d] [-u]` — hex 編碼，`-d` 解碼，`-u` 大寫。
@@ -139,6 +152,7 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 - `tcli algo digest [hash|verify|list]` — 見上節。
 - `tcli algo mac list [--aliases | --oids]` — 列出 MAC。
 - `tcli algo kdf list [--aliases | --oids]` — 列出 KDF。
+- `tcli algo drbg [generate|list]` — 見上節。
 
 `util` 的命令還是只讀標準輸入、寫標準輸出，`-d`、`-u` 也還沒照新的縮寫規則調整。
 
@@ -151,6 +165,7 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 
 - **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`、`-i`」；要改成完整名稱，並加上
   `--input-file`、`--output-file`。
+- **DRBG 的 `init` 參數**：nonce、personalization string，與 xof 的參數一起設計。
 - **`-n` 接受 OID**：字串全是數字和點時改用 `get_by_oid`。
 - **`-` 代表 stdin／stdout**：POSIX 慣例，可用在 `--input-file`、`--hash-file`、`--output-file`；
   資料與預期值不能同時取 stdin。先不做。

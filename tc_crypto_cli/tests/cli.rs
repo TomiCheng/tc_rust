@@ -376,6 +376,77 @@ fn mac_and_kdf_list_their_names() {
 }
 
 #[test]
+fn drbg_lists_its_names() {
+    let output = tcli(&["algo", "drbg", "list"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).lines().any(|line| line == "HMAC/SHA-256"));
+}
+
+#[test]
+fn drbg_prints_the_asked_number_of_bytes_in_hex() {
+    let output = tcli(&["algo", "drbg", "-n", "HMAC/SHA-256", "--length", "32"]);
+    assert_eq!(output.status.code(), Some(0));
+    let hex = stdout(&output);
+    assert_eq!(hex.len(), 65);
+    assert!(hex.trim_end().bytes().all(|b| b.is_ascii_hexdigit()));
+}
+
+#[test]
+fn the_generate_command_and_the_default_command_both_generate() {
+    let output = tcli(&[
+        "algo",
+        "drbg",
+        "generate",
+        "-n",
+        "CTR/AES-256",
+        "--length",
+        "16",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output).len(), 33);
+}
+
+#[test]
+fn two_drbg_runs_give_different_bytes() {
+    let first = tcli(&["algo", "drbg", "-n", "HASH/SHA-512", "--length", "32"]);
+    let second = tcli(&["algo", "drbg", "-n", "HASH/SHA-512", "--length", "32"]);
+    assert_ne!(first.stdout, second.stdout);
+}
+
+#[test]
+fn raw_drbg_output_written_to_a_file_has_the_asked_length() {
+    let path = temp_file("drbg.bin");
+    let output = tcli(&[
+        "algo",
+        "drbg",
+        "-n",
+        "HMAC/SHA-512",
+        "--length",
+        "100",
+        "--output-format",
+        "raw",
+        "--output-file",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(fs::read(&path).unwrap().len(), 100);
+}
+
+#[test]
+fn drbg_without_a_length_is_a_usage_error() {
+    let output = tcli(&["algo", "drbg", "-n", "HMAC/SHA-256"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--length"));
+}
+
+#[test]
+fn an_unknown_drbg_name_is_an_error_that_names_it() {
+    let output = tcli(&["algo", "drbg", "-n", "NO-SUCH-DRBG", "--length", "4"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("NO-SUCH-DRBG"));
+}
+
+#[test]
 fn lower_case_v_prints_the_version() {
     let output = tcli(&["-v"]);
     assert_eq!(output.status.code(), Some(0));

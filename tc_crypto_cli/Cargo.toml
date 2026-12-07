@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
-tc_algo = { version = "0.1.0", path = "../crypto/tc_algo", features = ["sha", "md", "blake", "keccak", "macs", "kdf", "pbe", "aes"] }
+rand_core = "0.10"
+tc_algo = { version = "0.1.0", path = "../crypto/tc_algo", features = ["sha", "md", "blake", "keccak", "macs", "kdf", "pbe", "aes", "drbg"] }
 tc_encoders = { version = "0.1.0", path = "../util/tc_encoders", features = ["std"] }
 tc_zlib = { version = "0.1.0", path = "../util/tc_zlib" }
