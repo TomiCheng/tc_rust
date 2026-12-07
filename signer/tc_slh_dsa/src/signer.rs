@@ -88,10 +88,14 @@ impl<R: Randomness> Core<R> {
         if key.params() != self.params {
             return Err(SlhDsaError::ParameterMismatch);
         }
+        if context.is_some_and(|context| context.len() > 255) {
+            return Err(SlhDsaError::ContextTooLong);
+        }
+        match &key {
+            Key::Private(key) => key.validate()?,
+            Key::Public(key) => key.validate()?,
+        }
         if let Some(context) = context {
-            if context.len() > 255 {
-                return Err(SlhDsaError::ContextTooLong);
-            }
             self.context = context.to_vec();
         }
         self.key = Some(key);
@@ -121,7 +125,7 @@ impl<R: Randomness> Core<R> {
         let n = self.params.n();
         let mut opt_rand = [0u8; 32];
         if !self.rng.fill(&mut opt_rand[..n]) {
-            opt_rand[..n].copy_from_slice(&key.public_key().encoding()[..n]);
+            opt_rand[..n].copy_from_slice(key.pk_seed());
         }
         engine::sign(key, &self.buffer, &opt_rand[..n], output);
         opt_rand.zeroize();

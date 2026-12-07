@@ -7,11 +7,10 @@ use crate::{SlhDsaPrivateKey, SlhDsaPublicKey};
 pub(crate) fn sign(key: &SlhDsaPrivateKey, message: &[u8], opt_rand: &[u8], sig: &mut [u8]) {
     let p = key.params();
     let n = p.n();
-    let public = key.public();
-    let hasher = Hasher::new(p, public.seed());
+    let hasher = Hasher::new(p, key.pk_seed());
     let (r, _) = sig.split_at_mut(n);
     hasher.prf_msg(key.sk_prf(), opt_rand, message, r);
-    let indexed = hasher.h_msg(&sig[..n], public.root(), message);
+    let indexed = hasher.h_msg(&sig[..n], key.pk_root(), message);
 
     let mut adrs = Adrs::default();
     adrs.set_type(adrs::FORS_TREE);

@@ -25,11 +25,11 @@ impl fmt::Display for SlhDsaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotInitialized => "the signer is not initialized",
-            Self::NotForSigning => "SlhDsaSigner not initialised for signature generation.",
-            Self::NotForVerification => "SlhDsaSigner not initialised for verification",
-            Self::ParameterMismatch => "Mismatching key parameter set",
-            Self::InvalidKeyLength => "invalid encoding",
-            Self::ContextTooLong => "context too long",
+            Self::NotForSigning => "initialized for verifying, not signing",
+            Self::NotForVerification => "initialized for signing, not verifying",
+            Self::ParameterMismatch => "the key is of another parameter set",
+            Self::InvalidKeyLength => "the key encoding has the wrong length",
+            Self::ContextTooLong => "the context is longer than 255 bytes",
             Self::OutputTooShort => "the signature buffer is too short",
         })
     }

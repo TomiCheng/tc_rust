@@ -47,9 +47,9 @@ fn check(small: bool) -> usize {
         let private_key =
             SlhDsaPrivateKey::from_seeds(params, &seeds[..n], &seeds[n..2 * n], &seeds[2 * n..])
                 .unwrap();
-        let public_key = private_key.public_key();
+        let public_key = private_key.public_key().unwrap();
         assert_eq!(
-            sha256(&public_key.encoding()),
+            sha256(public_key.encoding()),
             bytes(fields[4]),
             "pk {}",
             fields[0]

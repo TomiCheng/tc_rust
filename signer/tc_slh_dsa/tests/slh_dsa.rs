@@ -1,5 +1,8 @@
 use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
-use tc_slh_dsa::{HashSlhDsaSigner, SlhDsaError, SlhDsaParameters, SlhDsaPrivateKey, SlhDsaSigner};
+use tc_slh_dsa::{
+    HashSlhDsaSigner, SlhDsaError, SlhDsaParameters, SlhDsaPrivateKey, SlhDsaPublicKey,
+    SlhDsaSigner,
+};
 
 const MESSAGE: &[u8] = b"attack at dawn";
 
@@ -33,7 +36,7 @@ fn hedged_signatures_differ_and_verify() {
         assert_eq!(first.len(), params.signature_length());
 
         let mut verifier = SlhDsaSigner::deterministic(params);
-        verifier.init(&private_key.public_key()).unwrap();
+        verifier.init(&private_key.public_key().unwrap()).unwrap();
         assert!(verify(&mut verifier, MESSAGE, &first));
         assert!(verify(&mut verifier, MESSAGE, &second));
     }
@@ -48,14 +51,14 @@ fn a_changed_message_context_or_signature_does_not_verify() {
     let signature = sign(&mut signer, MESSAGE);
 
     let mut verifier = SlhDsaSigner::deterministic(params);
-    verifier.init(&private_key.public_key()).unwrap();
+    verifier.init(&private_key.public_key().unwrap()).unwrap();
     assert!(!verify(&mut verifier, b"attack at dusk", &signature));
     let mut tampered = signature.clone();
     tampered[1000] ^= 1;
     assert!(!verify(&mut verifier, MESSAGE, &tampered));
     assert!(!verify(&mut verifier, MESSAGE, &signature[1..]));
 
-    let public_key = private_key.public_key();
+    let public_key = private_key.public_key().unwrap();
     let mut other = SlhDsaSigner::deterministic(params);
     other
         .init(&ParamsWithContextRef::new(&public_key, b"other"))
@@ -84,12 +87,12 @@ fn hash_slh_dsa_verifies_and_differs_from_pure_slh_dsa() {
         let signature = sign(&mut signer, MESSAGE);
 
         let mut verifier = HashSlhDsaSigner::deterministic(params);
-        verifier.init(&private_key.public_key()).unwrap();
+        verifier.init(&private_key.public_key().unwrap()).unwrap();
         assert!(verify(&mut verifier, MESSAGE, &signature));
         assert!(!verify(&mut verifier, b"attack at dusk", &signature));
 
         let mut pure = SlhDsaSigner::deterministic(params);
-        pure.init(&private_key.public_key()).unwrap();
+        pure.init(&private_key.public_key().unwrap()).unwrap();
         assert!(!verify(&mut pure, MESSAGE, &signature));
     }
 }
@@ -104,7 +107,7 @@ fn the_signer_refuses_the_wrong_key_parameters_or_use() {
         Err(SlhDsaError::ParameterMismatch)
     );
 
-    signer.init(&key(params).public_key()).unwrap();
+    signer.init(&key(params).public_key().unwrap()).unwrap();
     let mut signature = vec![0; params.signature_length()];
     assert_eq!(
         signer.generate_signature(&mut signature),
@@ -144,12 +147,25 @@ fn keys_round_trip_through_their_encodings_and_refuse_the_wrong_length() {
     let private_key = key(params);
     let encoding = private_key.encoding();
     assert_eq!(encoding.len(), params.private_key_length());
-    let decoded = SlhDsaPrivateKey::from_encoding(params, &encoding).unwrap();
-    assert_eq!(decoded.public_key(), private_key.public_key());
+    let decoded = SlhDsaPrivateKey::from_encoding(params, encoding.to_vec());
+    assert_eq!(
+        decoded.public_key().unwrap(),
+        private_key.public_key().unwrap()
+    );
+
+    let short = SlhDsaPrivateKey::from_encoding(params, encoding[1..].to_vec());
+    assert_eq!(short.validate(), Err(SlhDsaError::InvalidKeyLength));
     assert!(matches!(
-        SlhDsaPrivateKey::from_encoding(params, &encoding[1..]),
+        short.public_key(),
         Err(SlhDsaError::InvalidKeyLength)
     ));
+    let mut signer = SlhDsaSigner::deterministic(params);
+    assert_eq!(signer.init(&short), Err(SlhDsaError::InvalidKeyLength));
+
+    let public = private_key.public_key().unwrap();
+    let short = SlhDsaPublicKey::from_encoding(params, public.encoding()[1..].to_vec());
+    assert_eq!(short.validate(), Err(SlhDsaError::InvalidKeyLength));
+    assert_eq!(signer.init(&short), Err(SlhDsaError::InvalidKeyLength));
     assert!(matches!(
         SlhDsaPrivateKey::from_seeds(params, &[0; 15], &[0; 16], &[0; 16]),
         Err(SlhDsaError::InvalidKeyLength)
@@ -160,7 +176,7 @@ fn keys_round_trip_through_their_encodings_and_refuse_the_wrong_length() {
 fn a_context_given_at_init_stays_for_a_later_bare_key() {
     let params = SlhDsaParameters::SHAKE_128F;
     let private_key = key(params);
-    let public_key = private_key.public_key();
+    let public_key = private_key.public_key().unwrap();
     let mut signer = HashSlhDsaSigner::deterministic(params);
     signer
         .init(&ParamsWithContextRef::new(&private_key, b"app"))
