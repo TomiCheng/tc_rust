@@ -180,8 +180,8 @@ tc_slh_dsa = { version = "0.1.0", path = "../../signer/tc_slh_dsa", optional = t
 tc_drbg = { version = "0.1.0", optional = true }
 
 # KEM
-tc_kem = { version = "0.1.0", path = "../tc_kem" }
-tc_ml_kem = { version = "0.1.0", path = "../tc_ml_kem", optional = true }
+tc_kem = "0.1.0"
+tc_ml_kem = { version = "0.1.0", optional = true }
 
 # PBE
 tc_pbe = { version = "0.1.0", optional = true }

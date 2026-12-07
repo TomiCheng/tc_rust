@@ -1367,6 +1367,8 @@ dependencies = [
 [[package]]
 name = "tc_kem"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5153134e2aa41e2eefaaf8d9ac00bdd4c264307e6917ca6d4880fde4a4435d98"
 
 [[package]]
 name = "tc_key_wrap"
@@ -1455,15 +1457,15 @@ dependencies = [
 [[package]]
 name = "tc_ml_kem"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6872c0095be3a53517936044b829ef6435011ca2ba4daa6ddba836dad2dbf10"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_constant_time",
  "tc_digest",
  "tc_keccak",
  "tc_kem",
- "tc_sha",
  "tc_zeroize",
 ]
 
