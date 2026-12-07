@@ -917,16 +917,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tc_cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "tc_algo",
- "tc_encoders",
- "tc_zlib",
-]
-
-[[package]]
 name = "tc_cmp"
 version = "0.1.0"
 dependencies = [
@@ -978,6 +968,16 @@ dependencies = [
  "tc_asn1_x509",
  "tc_x509",
  "tc_zeroize",
+]
+
+[[package]]
+name = "tc_crypto_cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "tc_algo",
+ "tc_encoders",
+ "tc_zlib",
 ]
 
 [[package]]

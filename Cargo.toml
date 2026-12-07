@@ -7,7 +7,7 @@ members = [
     "security/*",
     "signer/*",
     "util/*",
-    "tc_openpgp/*", "tc_tls", "tc_cli",
+    "tc_openpgp/*", "tc_tls", "tc_crypto_cli",
 ]
 
 [workspace.package]

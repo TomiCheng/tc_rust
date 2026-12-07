@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
-    name = "tcx",
+    name = "tcli",
     version,
     about = "Command-line front end to the tc_* crates"
 )]
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("tcx: {error}");
+            eprintln!("tcli: {error}");
             ExitCode::FAILURE
         }
     }
