@@ -27,7 +27,7 @@ enum DigestCommand {
     /// Hash the input and compare the result with an expected hash
     Verify(VerifyArgs),
     /// List the digest names
-    List,
+    List(super::ListArgs),
 }
 
 #[derive(Args)]
@@ -69,9 +69,12 @@ pub(crate) fn run(args: DigestArgs) -> io::Result<ExitCode> {
         None => hash(args.hash),
         Some(DigestCommand::Hash(args)) => hash(args),
         Some(DigestCommand::Verify(args)) => verify(args),
-        Some(DigestCommand::List) => {
+        Some(DigestCommand::List(args)) => {
             let algo = DefaultAlgoBuilder::default().build();
-            super::list(algo.digest().algorithms().map(|e| e as &dyn EntryBase))?;
+            super::list(
+                algo.digest().algorithms().map(|e| e as &dyn EntryBase),
+                &args,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -80,7 +83,10 @@ pub(crate) fn run(args: DigestArgs) -> io::Result<ExitCode> {
 fn hash(args: HashArgs) -> io::Result<ExitCode> {
     let name = args.name.unwrap_or_default();
     let value = compute(&name, &args.input)?;
-    data::write_output(args.output_file.as_deref(), &args.output_format.encode(&value))?;
+    data::write_output(
+        args.output_file.as_deref(),
+        &args.output_format.encode(&value),
+    )?;
     Ok(ExitCode::SUCCESS)
 }
 

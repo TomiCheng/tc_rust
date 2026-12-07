@@ -116,7 +116,7 @@ tcli algo digest list
 ## `algo digest`
 
 ```text
-tcli algo digest list
+tcli algo digest list [--aliases | --oids]
 tcli algo digest [hash] -n SHA256 --input-file file
 tcli algo digest -n SHA256 --input-file file --output-format raw --output-file file.bin
 tcli algo digest verify <hash> -n SHA256 --input-file file [--hash-format base64]
@@ -124,7 +124,9 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 ```
 
 - 命令：`hash` 可省略；`verify` 驗證；`list` 列出。
-- `list` 一行一個主要名稱（如 `SHA-512/256`），不列別名；`-n` 仍接受別名。
+- `list` 一行一個主要名稱（如 `SHA-512/256`）；`-n` 也接受別名。
+- `list --aliases`、`list --oids` 一行一組（名稱, 值），如 `SHA-256 SHA256`；有幾個別名或 OID 就幾行，
+  沒有的名稱不出現。每行固定兩欄，grep 第二欄就能反查名稱。兩個旗標互斥。`mac`、`kdf` 的 `list` 相同。
 - `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
 - 命令列的 hash 由 `--hash-format` 指定格式，不從長度猜：寫錯格式時是錯誤（2），不是不符（1）。
 
@@ -134,8 +136,8 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 - `tcli util base64 [-d] [--url] [--no-pad]` — Base64，`--url` 用 RFC 4648 base64url，`--no-pad` 去掉 `=`。
 - `tcli util zlib [-d] [--raw] [--level]` — zlib 壓縮，`--raw` 不加標頭與檢查碼。
 - `tcli algo digest [hash|verify|list]` — 見上節。
-- `tcli algo mac list` — 列出 MAC 的主要名稱。
-- `tcli algo kdf list` — 列出 KDF 的主要名稱。
+- `tcli algo mac list [--aliases | --oids]` — 列出 MAC。
+- `tcli algo kdf list [--aliases | --oids]` — 列出 KDF。
 
 `util` 的命令還是只讀標準輸入、寫標準輸出，`-d`、`-u` 也還沒照新的縮寫規則調整。
 
@@ -148,6 +150,7 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 
 - **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`」；要改成完整名稱，並加上
   `--input-file`、`--output-file`。
+- **`-n` 接受 OID**：字串全是數字和點時改用 `get_by_oid`。
 - **`--hash` 是 arg 還是選項**：目前是 `verify` 後面的 arg；要不要另外接受 `--hash <value>`。
 - **`--output-format` 與 `--hash-format`**：描述的都是雜湊值的編碼，要合併還是維持兩個。
 - **驗證結果的訊息**：目前只有失敗時印一行；要不要成功也印 `OK`。

@@ -51,7 +51,10 @@ pub(crate) struct InputArgs {
 
 impl InputArgs {
     // raw 分段讀，不整個載入；hex、base64 要先解碼，整個讀進來
-    pub(crate) fn read_into(&self, sink: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    pub(crate) fn read_into(
+        &self,
+        sink: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut reader: Box<dyn Read> = match (&self.input, &self.input_file) {
             (Some(text), _) => Box::new(text.as_bytes()),
             (None, Some(path)) => Box::new(File::open(path).map_err(with_path(path))?),

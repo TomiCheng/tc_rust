@@ -3,7 +3,7 @@ mod digest;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use tc_algo::{AlgoBuilder, DefaultAlgoBuilder, EntryBase};
 
 #[derive(Subcommand)]
@@ -26,27 +26,49 @@ pub(crate) enum AlgoCommand {
 #[derive(Subcommand)]
 pub(crate) enum ListOnly {
     /// List the names
-    List,
+    List(ListArgs),
+}
+
+// 一行一組（名稱, 值），每行固定兩欄，grep 第二欄就能反查名稱
+#[derive(Args)]
+pub(crate) struct ListArgs {
+    /// Print one line per alias: the name, then the alias
+    #[arg(long, conflicts_with = "oids")]
+    aliases: bool,
+    /// Print one line per OID: the name, then the OID
+    #[arg(long)]
+    oids: bool,
 }
 
 pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
     let algo = DefaultAlgoBuilder::default().build();
     match command {
         AlgoCommand::Digest(args) => return digest::run(*args),
-        AlgoCommand::Mac { command: ListOnly::List } => {
-            list(algo.mac().algorithms().map(|e| e as &dyn EntryBase))?
-        }
-        AlgoCommand::Kdf { command: ListOnly::List } => {
-            list(algo.kdf().algorithms().map(|e| e as &dyn EntryBase))?
-        }
+        AlgoCommand::Mac {
+            command: ListOnly::List(args),
+        } => list(algo.mac().algorithms().map(|e| e as &dyn EntryBase), &args)?,
+        AlgoCommand::Kdf {
+            command: ListOnly::List(args),
+        } => list(algo.kdf().algorithms().map(|e| e as &dyn EntryBase), &args)?,
     }
     Ok(ExitCode::SUCCESS)
 }
 
-fn list<'a>(entries: impl Iterator<Item = &'a dyn EntryBase>) -> io::Result<()> {
+fn list<'a>(entries: impl Iterator<Item = &'a dyn EntryBase>, args: &ListArgs) -> io::Result<()> {
     let mut out = io::stdout().lock();
     for entry in entries {
-        writeln!(out, "{}", entry.name())?;
+        let name = entry.name();
+        if args.aliases {
+            for alias in entry.aliases() {
+                writeln!(out, "{name} {alias}")?;
+            }
+        } else if args.oids {
+            for oid in entry.oids() {
+                writeln!(out, "{name} {oid}")?;
+            }
+        } else {
+            writeln!(out, "{name}")?;
+        }
     }
     Ok(())
 }
