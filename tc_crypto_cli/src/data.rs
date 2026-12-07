@@ -39,7 +39,7 @@ impl Format {
 #[derive(Args)]
 pub(crate) struct InputArgs {
     /// Input given on the command line, instead of standard input
-    #[arg(long, conflicts_with = "input_file")]
+    #[arg(short, long, conflicts_with = "input_file")]
     input: Option<String>,
     /// File to read the input from, instead of standard input
     #[arg(long)]

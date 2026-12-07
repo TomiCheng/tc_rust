@@ -53,3 +53,13 @@ fn run(cli: Cli) -> io::Result<ExitCode> {
         Group::Util { command } => util::run(command).map(|()| ExitCode::SUCCESS),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_command_definition_passes_the_clap_debug_assertions() {
+        super::Cli::command().debug_assert();
+    }
+}

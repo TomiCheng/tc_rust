@@ -19,14 +19,14 @@ tcli <分類一> <分類二> [命令] [args] [options]
 子命令最多三層：分類一（領域，如 `algo`）、分類二（如 `digest`）、命令（op，如 `verify`）。命令可以
 省略，省略時執行該分類二的預設命令。命令之後不再有子命令，只有 args 與 options：
 
-- args — 位置參數，是命令的對象，如 `verify` 的預期值。
+- args — 位置參數。目前沒有命令用到；資料一律用 options 給。
 - options — 具名選項，如 `-n`、`--input-file`，順序不限。
 
 例如：
 
 ```text
 tcli algo digest -n SHA256 --input-file file          # 預設命令：hash
-tcli algo digest verify <hex> -n SHA256 --input-file file
+tcli algo digest verify -n SHA256 --input-file file --hash <hex>
 tcli algo digest list
 ```
 
@@ -82,11 +82,12 @@ tcli algo digest list
 **規則：每個縮寫有固定的功能。** 縮寫只有一個字母（POSIX 的短選項），任何工具都不會把同一個字母
 用在別的功能上。縮寫要保守地給，字母用掉就收不回來；其餘選項只有完整名稱。
 
-所有工具共用同一套縮寫，目前只有三個：
+所有工具共用同一套縮寫，目前只有四個：
 
 - `-h` — `--help`，說明。
 - `-v` — `--version`，版本。clap 預設是 `-V`，已改成小寫。
 - `-n` — `--name`，演算法名稱，名稱或別名皆可，例如 `-n SHA256`。
+- `-i` — `--input`，從命令列給資料，例如 `-i abc`；`--input-file` 沒有縮寫。
 
 ## 輸入與輸出選項
 
@@ -94,7 +95,7 @@ tcli algo digest list
 
 - `--input <text>`、`--input-file <path>`、`--input-format raw|hex|base64`（預設 `raw`）——
   要處理的資料。`--input`、`--input-file` 都省略時讀標準輸入。
-- `--hash <value>`（arg）、`--hash-file <path>`、`--hash-format hex|base64|raw`（預設 `hex`）——
+- `--hash <value>`、`--hash-file <path>`、`--hash-format hex|base64|raw`（預設 `hex`）——
   `verify` 的預期值，兩種來源擇一。`raw` 只能配 `--hash-file`，命令列放不了二進位。
 - `--output-file <path>`、`--output-format hex|base64|raw`（預設 `hex`）—— 省略 `--output-file`
   時寫標準輸出。`hex`、`base64` 結尾加換行。
@@ -119,7 +120,7 @@ tcli algo digest list
 tcli algo digest list [--aliases | --oids]
 tcli algo digest [hash] -n SHA256 --input-file file
 tcli algo digest -n SHA256 --input-file file --output-format raw --output-file file.bin
-tcli algo digest verify <hash> -n SHA256 --input-file file [--hash-format base64]
+tcli algo digest verify -n SHA256 -i abc --hash <hash> [--hash-format base64]
 tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input-file file
 ```
 
@@ -148,10 +149,11 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 
 ## 待議
 
-- **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`」；要改成完整名稱，並加上
+- **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`、`-i`」；要改成完整名稱，並加上
   `--input-file`、`--output-file`。
 - **`-n` 接受 OID**：字串全是數字和點時改用 `get_by_oid`。
-- **`--hash` 是 arg 還是選項**：目前是 `verify` 後面的 arg；要不要另外接受 `--hash <value>`。
+- **`-` 代表 stdin／stdout**：POSIX 慣例，可用在 `--input-file`、`--hash-file`、`--output-file`；
+  資料與預期值不能同時取 stdin。先不做。
 - **`--output-format` 與 `--hash-format`**：描述的都是雜湊值的編碼，要合併還是維持兩個。
 - **驗證結果的訊息**：目前只有失敗時印一行；要不要成功也印 `OK`。
 - **`util`、`algo` 以外的分類一**：各自要哪些分類二還沒定。

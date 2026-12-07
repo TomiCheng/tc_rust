@@ -50,6 +50,7 @@ struct HashArgs {
 #[command(group = ArgGroup::new("expected").required(true).args(["hash", "hash_file"]))]
 struct VerifyArgs {
     /// Expected hash
+    #[arg(long)]
     hash: Option<String>,
     /// File to read the expected hash from
     #[arg(long)]

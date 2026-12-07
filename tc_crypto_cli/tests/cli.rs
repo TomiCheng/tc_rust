@@ -1,0 +1,386 @@
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+const ABC_SHA256_HEX: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+const ABC_SHA256_BASE64: &str = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=";
+
+fn tcli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tcli"))
+        .args(args)
+        .output()
+        .expect("tcli runs")
+}
+
+fn tcli_with_stdin(args: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tcli"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("tcli runs");
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn temp_file(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("tcli-{name}"))
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn hashing_text_from_the_command_line_prints_lowercase_hex_and_a_newline() {
+    let output = tcli(&["algo", "digest", "-n", "SHA256", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), format!("{ABC_SHA256_HEX}\n"));
+}
+
+#[test]
+fn the_hash_command_and_the_default_command_give_the_same_output() {
+    let default = tcli(&["algo", "digest", "-n", "SHA256", "-i", "abc"]);
+    let explicit = tcli(&["algo", "digest", "hash", "-n", "SHA256", "-i", "abc"]);
+    assert_eq!(explicit.status.code(), Some(0));
+    assert_eq!(explicit.stdout, default.stdout);
+}
+
+#[test]
+fn a_name_and_its_alias_select_the_same_digest() {
+    let name = tcli(&["algo", "digest", "-n", "SHA-256", "-i", "abc"]);
+    let alias = tcli(&["algo", "digest", "-n", "sha256", "-i", "abc"]);
+    assert_eq!(name.stdout, alias.stdout);
+}
+
+#[test]
+fn options_may_come_in_any_order() {
+    let output = tcli(&["algo", "digest", "-i", "abc", "-n", "SHA256"]);
+    assert_eq!(stdout(&output), format!("{ABC_SHA256_HEX}\n"));
+}
+
+#[test]
+fn input_file_and_standard_input_give_the_same_hash_as_the_command_line() {
+    let path = temp_file("input-file.txt");
+    fs::write(&path, b"abc").unwrap();
+    let from_file = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "--input-file",
+        path.to_str().unwrap(),
+    ]);
+    let from_stdin = tcli_with_stdin(&["algo", "digest", "-n", "SHA256"], b"abc");
+    assert_eq!(stdout(&from_file), format!("{ABC_SHA256_HEX}\n"));
+    assert_eq!(stdout(&from_stdin), format!("{ABC_SHA256_HEX}\n"));
+}
+
+#[test]
+fn hex_and_base64_input_are_decoded_before_hashing() {
+    let hex = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "616263",
+        "--input-format",
+        "hex",
+    ]);
+    let base64 = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "YWJj",
+        "--input-format",
+        "base64",
+    ]);
+    assert_eq!(stdout(&hex), format!("{ABC_SHA256_HEX}\n"));
+    assert_eq!(stdout(&base64), format!("{ABC_SHA256_HEX}\n"));
+}
+
+#[test]
+fn base64_output_uses_the_standard_alphabet_with_padding() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--output-format",
+        "base64",
+    ]);
+    assert_eq!(stdout(&output), format!("{ABC_SHA256_BASE64}\n"));
+}
+
+#[test]
+fn raw_output_written_to_a_file_is_the_bare_hash() {
+    let path = temp_file("raw-output.bin");
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--output-format",
+        "raw",
+        "--output-file",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    let written = fs::read(&path).unwrap();
+    assert_eq!(written.len(), 32);
+    assert_eq!(written[..4], [0xba, 0x78, 0x16, 0xbf]);
+}
+
+#[test]
+fn a_matching_hash_exits_with_zero_and_prints_nothing() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash",
+        ABC_SHA256_HEX,
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_matching_base64_hash_verifies_when_its_format_is_given() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash",
+        ABC_SHA256_BASE64,
+        "--hash-format",
+        "base64",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn a_hash_read_from_a_raw_file_verifies() {
+    let path = temp_file("raw-hash.bin");
+    tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--output-format",
+        "raw",
+        "--output-file",
+        path.to_str().unwrap(),
+    ]);
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash-file",
+        path.to_str().unwrap(),
+        "--hash-format",
+        "raw",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn a_mismatching_hash_exits_with_one_and_says_so_on_stderr() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abd",
+        "--hash",
+        ABC_SHA256_HEX,
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(stderr(&output).contains("verification failed"));
+}
+
+#[test]
+fn a_hash_in_the_wrong_format_is_an_error_not_a_mismatch() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash",
+        ABC_SHA256_BASE64,
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn a_raw_hash_on_the_command_line_is_an_error() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash",
+        "00",
+        "--hash-format",
+        "raw",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn verify_needs_exactly_one_of_hash_and_hash_file() {
+    let neither = tcli(&["algo", "digest", "verify", "-n", "SHA256", "-i", "abc"]);
+    let both = tcli(&[
+        "algo",
+        "digest",
+        "verify",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--hash",
+        "00",
+        "--hash-file",
+        "h.bin",
+    ]);
+    assert_eq!(neither.status.code(), Some(2));
+    assert_eq!(both.status.code(), Some(2));
+}
+
+#[test]
+fn an_unknown_digest_name_is_an_error_that_names_it() {
+    let output = tcli(&["algo", "digest", "-n", "NO-SUCH-DIGEST", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("NO-SUCH-DIGEST"));
+}
+
+#[test]
+fn a_missing_input_file_is_an_error_that_names_it() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "--input-file",
+        "no-such-file.txt",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("no-such-file.txt"));
+}
+
+#[test]
+fn hashing_without_a_name_is_a_usage_error() {
+    let output = tcli(&["algo", "digest", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--name"));
+}
+
+#[test]
+fn input_and_input_file_cannot_be_given_together() {
+    let output = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "SHA256",
+        "-i",
+        "abc",
+        "--input-file",
+        "a.txt",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn list_prints_one_name_per_line_without_aliases() {
+    let output = tcli(&["algo", "digest", "list"]);
+    assert_eq!(output.status.code(), Some(0));
+    let names = stdout(&output);
+    assert!(names.lines().any(|line| line == "SHA-256"));
+    assert!(!names.lines().any(|line| line == "SHA256"));
+}
+
+#[test]
+fn list_with_aliases_prints_a_name_and_one_alias_per_line() {
+    let output = tcli(&["algo", "digest", "list", "--aliases"]);
+    let lines = stdout(&output);
+    assert!(lines.lines().any(|line| line == "SHA-256 SHA256"));
+    assert!(lines.lines().all(|line| line.split(' ').count() == 2));
+}
+
+#[test]
+fn list_with_oids_prints_a_name_and_one_oid_per_line() {
+    let output = tcli(&["algo", "digest", "list", "--oids"]);
+    let lines = stdout(&output);
+    assert!(
+        lines
+            .lines()
+            .any(|line| line == "SHA-256 2.16.840.1.101.3.4.2.1")
+    );
+    assert!(
+        lines
+            .lines()
+            .any(|line| line == "SHA-256 1.2.840.113549.2.9")
+    );
+    assert!(lines.lines().all(|line| line.split(' ').count() == 2));
+}
+
+#[test]
+fn aliases_and_oids_cannot_be_listed_together() {
+    let output = tcli(&["algo", "digest", "list", "--aliases", "--oids"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn mac_and_kdf_list_their_names() {
+    let mac = tcli(&["algo", "mac", "list"]);
+    let kdf = tcli(&["algo", "kdf", "list"]);
+    assert!(stdout(&mac).lines().any(|line| line == "HMAC-SHA256"));
+    assert!(!stdout(&kdf).is_empty());
+}
+
+#[test]
+fn lower_case_v_prints_the_version() {
+    let output = tcli(&["-v"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        format!("tcli {}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
