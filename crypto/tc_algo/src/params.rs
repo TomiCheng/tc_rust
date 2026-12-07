@@ -682,6 +682,20 @@ impl Params for MlDsaPublicKey {
     }
 }
 
+#[cfg(feature = "ml-dsa")]
+impl Params for tc_signer::ParamsWithContextOwned<MlDsaPrivateKey> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[cfg(feature = "ml-dsa")]
+impl Params for tc_signer::ParamsWithContextOwned<MlDsaPublicKey> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 #[cfg(feature = "slh-dsa")]
 impl Params for SlhDsaParameters {
     fn as_any(&self) -> &dyn Any {
@@ -698,6 +712,20 @@ impl Params for SlhDsaPrivateKey {
 
 #[cfg(feature = "slh-dsa")]
 impl Params for SlhDsaPublicKey {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[cfg(feature = "slh-dsa")]
+impl Params for tc_signer::ParamsWithContextOwned<SlhDsaPrivateKey> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[cfg(feature = "slh-dsa")]
+impl Params for tc_signer::ParamsWithContextOwned<SlhDsaPublicKey> {
     fn as_any(&self) -> &dyn Any {
         self
     }

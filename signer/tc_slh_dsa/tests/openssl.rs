@@ -3,7 +3,7 @@
 
 use tc_digest::Digest;
 use tc_sha::Sha256Digest;
-use tc_signer::{Signer, SignerInit};
+use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
 use tc_slh_dsa::{SlhDsaParameters, SlhDsaPrivateKey, SlhDsaSigner};
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -56,8 +56,9 @@ fn check(small: bool) -> usize {
         );
 
         let mut signer = SlhDsaSigner::deterministic(params);
-        signer.set_context(&context).unwrap();
-        signer.init(&private_key).unwrap();
+        signer
+            .init(&ParamsWithContextRef::new(&private_key, &context))
+            .unwrap();
         signer.update(&message).unwrap();
         let mut signature = vec![0; signer.max_signature_size()];
         assert_eq!(
@@ -67,8 +68,8 @@ fn check(small: bool) -> usize {
         assert_eq!(sha256(&signature), bytes(fields[5]), "sig {}", fields[0]);
 
         let mut verifier = SlhDsaSigner::deterministic(params);
-        verifier.set_context(&context).unwrap();
-        verifier.init(&public_key).unwrap();
+        let params_with_context = ParamsWithContextOwned::new(public_key.clone(), context.clone());
+        verifier.init(&params_with_context).unwrap();
         verifier.update(&message).unwrap();
         assert_eq!(
             verifier.verify_signature(&signature),

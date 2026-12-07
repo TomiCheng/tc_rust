@@ -1,7 +1,7 @@
 use tc_ml_dsa::{
     HashMlDsaSigner, MlDsaError, MlDsaParameters, MlDsaPrivateKey, MlDsaPublicKey, MlDsaSigner,
 };
-use tc_signer::{Signer, SignerInit};
+use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
 
 const MESSAGE: &[u8] = b"attack at dawn";
 
@@ -65,9 +65,11 @@ fn a_changed_message_context_or_signature_does_not_verify() {
         &signature[..signature.len() - 1]
     ));
 
+    let public_key = private_key.public_key().unwrap();
     let mut other = MlDsaSigner::deterministic(params);
-    other.set_context(b"other").unwrap();
-    other.init(&private_key.public_key().unwrap()).unwrap();
+    other
+        .init(&ParamsWithContextRef::new(&public_key, b"other"))
+        .unwrap();
     assert!(!verify(&mut other, MESSAGE, &signature));
 }
 
@@ -118,9 +120,33 @@ fn the_signer_refuses_the_wrong_key_parameters_or_use() {
         Err(MlDsaError::OutputTooShort)
     );
     assert_eq!(
-        signer.set_context(&[0; 256]),
+        signer.init(&ParamsWithContextRef::new(&key(params), &[0; 256])),
         Err(MlDsaError::ContextTooLong)
     );
+}
+
+#[test]
+fn a_context_given_at_init_stays_for_a_later_bare_key() {
+    let params = MlDsaParameters::ML_DSA_44;
+    let private_key = key(params);
+    let public_key = private_key.public_key().unwrap();
+    let mut signer = HashMlDsaSigner::deterministic(params);
+    signer
+        .init(&ParamsWithContextRef::new(&private_key, b"app"))
+        .unwrap();
+    signer.init(&private_key).unwrap();
+    let signature = sign(&mut signer, MESSAGE);
+
+    let mut verifier = HashMlDsaSigner::deterministic(params);
+    let params_with_context = ParamsWithContextOwned::new(public_key.clone(), b"app".to_vec());
+    verifier.init(&params_with_context).unwrap();
+    assert!(verify(&mut verifier, MESSAGE, &signature));
+    verifier.init(&public_key).unwrap();
+    assert!(verify(&mut verifier, MESSAGE, &signature));
+
+    let mut fresh = HashMlDsaSigner::deterministic(params);
+    fresh.init(&public_key).unwrap();
+    assert!(!verify(&mut fresh, MESSAGE, &signature));
 }
 
 #[test]
@@ -153,4 +179,11 @@ fn key_encodings_of_the_wrong_length_are_refused_at_validate_and_init() {
     let short = MlDsaPublicKey::from_encoding(params, public.encoding()[1..].to_vec());
     assert_eq!(short.validate(), Err(MlDsaError::InvalidKeyLength));
     assert_eq!(signer.init(&short), Err(MlDsaError::InvalidKeyLength));
+}
+
+#[test]
+fn a_private_key_with_a_context_can_be_wiped() {
+    fn wipeable<T: tc_zeroize::Zeroize + tc_zeroize::ZeroizeOnDrop>() {}
+    wipeable::<MlDsaPrivateKey>();
+    wipeable::<ParamsWithContextOwned<MlDsaPrivateKey>>();
 }

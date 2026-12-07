@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use tc_asym_cipher::AsymmetricKeyParams;
-use tc_zeroize::Zeroize;
+use tc_zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::hash::Hasher;
 use crate::tree::Tree;
@@ -155,10 +155,19 @@ impl AsymmetricKeyParams for SlhDsaPrivateKey {
     }
 }
 
-impl Drop for SlhDsaPrivateKey {
+impl Zeroize for SlhDsaPrivateKey {
     /// 清除 SK.seed 與 SK.prf。常數時間。
-    fn drop(&mut self) {
+    fn zeroize(&mut self) {
         self.sk_seed.zeroize();
         self.sk_prf.zeroize();
     }
 }
+
+impl Drop for SlhDsaPrivateKey {
+    /// 清除 SK.seed 與 SK.prf。常數時間。
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SlhDsaPrivateKey {}

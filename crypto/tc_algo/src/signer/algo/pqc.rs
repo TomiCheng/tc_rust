@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand_core::CryptoRng;
+use tc_signer::ParamsWithContextOwned;
 use tc_signer::SignerInit;
 
 use super::row::{Inner, Kind, Row, keyed};
@@ -47,13 +48,15 @@ pub(super) fn pqc(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
             rows.push(row(
                 set.name().to_uppercase(),
                 &[pure],
-                Arc::new(move |params| either::<Keys, _, _>(params, MlDsaSigner::new(set, rand()))),
+                Arc::new(move |params| {
+                    with_context::<Keys, _, _>(params, MlDsaSigner::new(set, rand()))
+                }),
             ));
             rows.push(row(
                 format!("{}-WITH-SHA512", set.name().to_uppercase()),
                 &[hash],
                 Arc::new(move |params| {
-                    either::<Keys, _, _>(params, HashMlDsaSigner::new(set, rand()))
+                    with_context::<Keys, _, _>(params, HashMlDsaSigner::new(set, rand()))
                 }),
             ));
         }
@@ -145,14 +148,14 @@ pub(super) fn pqc(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
                 set.name().to_uppercase(),
                 &[pure],
                 Arc::new(move |params| {
-                    either::<Keys, _, _>(params, SlhDsaSigner::new(set, rand()))
+                    with_context::<Keys, _, _>(params, SlhDsaSigner::new(set, rand()))
                 }),
             ));
             rows.push(row(
                 format!("{}-WITH-{digest}", set.name().to_uppercase()),
                 &[hash],
                 Arc::new(move |params| {
-                    either::<Keys, _, _>(params, HashSlhDsaSigner::new(set, rand()))
+                    with_context::<Keys, _, _>(params, HashSlhDsaSigner::new(set, rand()))
                 }),
             ));
         }
@@ -180,6 +183,28 @@ where
         .downcast_ref::<K::Public>()
         .ok_or(AlgoError::new(ErrorKind::InvalidParams))?;
     keyed(signer, key)
+}
+
+// As either, and also the key K.0 or K.1 with a context string, of ParamsWithContextOwned
+fn with_context<K, S, E>(params: &dyn Params, signer: S) -> Result<Box<dyn Inner>, AlgoError>
+where
+    K: Pair,
+    S: SignerInit<K::Private, Error = E>
+        + SignerInit<K::Public, Error = E>
+        + SignerInit<ParamsWithContextOwned<K::Private>, Error = E>
+        + SignerInit<ParamsWithContextOwned<K::Public>, Error = E>
+        + Inner
+        + 'static,
+    E: core::error::Error + Send + Sync + 'static,
+{
+    let any = params.as_any();
+    if let Some(params) = any.downcast_ref::<ParamsWithContextOwned<K::Private>>() {
+        return keyed(signer, params);
+    }
+    if let Some(params) = any.downcast_ref::<ParamsWithContextOwned<K::Public>>() {
+        return keyed(signer, params);
+    }
+    either::<K, S, E>(params, signer)
 }
 
 trait Pair {
@@ -223,6 +248,9 @@ impl Kind for tc_slh_dsa::SlhDsaError {
 #[cfg(all(test, feature = "ml-dsa", feature = "slh-dsa"))]
 mod tests {
     use crate::generate::KeyPair;
+    use crate::params::signer::{
+        MlDsaPrivateKey, MlDsaPublicKey, ParamsWithContextOwned, SlhDsaPrivateKey, SlhDsaPublicKey,
+    };
     use crate::params::{key::MlDsaParameters, key::SlhDsaParameters};
     use crate::{Algo, AlgoBuilder, DefaultAlgoBuilder, ErrorKind, Params};
 
@@ -266,12 +294,89 @@ mod tests {
     }
 
     #[test]
+    fn ml_dsa_takes_a_context_with_the_key() {
+        let pair = pair("ML-DSA", &MlDsaParameters::ML_DSA_44);
+        let private = pair.private().as_any().downcast_ref::<MlDsaPrivateKey>();
+        let public = pair.public().as_any().downcast_ref::<MlDsaPublicKey>();
+        let (private, public) = (private.unwrap(), public.unwrap());
+        for name in ["ML-DSA-44", "ML-DSA-44-WITH-SHA512"] {
+            let mut signer = algo().signer().get_by_name(name).unwrap();
+            signer
+                .init(&ParamsWithContextOwned::new(
+                    private.clone(),
+                    b"app".to_vec(),
+                ))
+                .unwrap();
+            signer.update(b"attack at dawn").unwrap();
+            let signature = signer.sign().unwrap();
+
+            let mut verifier = algo().signer().get_by_name(name).unwrap();
+            verifier
+                .init(&ParamsWithContextOwned::new(
+                    public.clone(),
+                    b"app".to_vec(),
+                ))
+                .unwrap();
+            verifier.update(b"attack at dawn").unwrap();
+            assert!(verifier.verify_signature(&signature).unwrap(), "{name}");
+
+            let mut verifier = algo().signer().get_by_name(name).unwrap();
+            verifier.init(pair.public()).unwrap();
+            verifier.update(b"attack at dawn").unwrap();
+            assert!(!verifier.verify_signature(&signature).unwrap(), "{name}");
+
+            let long = ParamsWithContextOwned::new(private.clone(), vec![0; 256]);
+            let error = algo()
+                .signer()
+                .get_by_name(name)
+                .unwrap()
+                .init(&long)
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidParams, "{name}");
+        }
+    }
+
+    #[test]
     fn slh_dsa_signs_pure_and_with_its_pre_hash() {
         let pair = pair("SLH-DSA", &SlhDsaParameters::SHAKE_128F);
         round_trip("SLH-DSA-SHAKE-128F", &pair);
         round_trip("SLH-DSA-SHAKE-128F-WITH-SHAKE128", &pair);
         let oid = "2.16.840.1.101.3.4.3.27".parse().unwrap();
         assert!(algo().signer().get_by_oid(&oid).is_ok());
+    }
+
+    #[test]
+    fn slh_dsa_takes_a_context_with_the_key() {
+        let pair = pair("SLH-DSA", &SlhDsaParameters::SHAKE_128F);
+        let private = pair.private().as_any().downcast_ref::<SlhDsaPrivateKey>();
+        let public = pair.public().as_any().downcast_ref::<SlhDsaPublicKey>();
+        let (private, public) = (private.unwrap(), public.unwrap());
+        for name in ["SLH-DSA-SHAKE-128F", "SLH-DSA-SHAKE-128F-WITH-SHAKE128"] {
+            let mut signer = algo().signer().get_by_name(name).unwrap();
+            signer
+                .init(&ParamsWithContextOwned::new(
+                    private.clone(),
+                    b"app".to_vec(),
+                ))
+                .unwrap();
+            signer.update(b"attack at dawn").unwrap();
+            let signature = signer.sign().unwrap();
+
+            let mut verifier = algo().signer().get_by_name(name).unwrap();
+            verifier
+                .init(&ParamsWithContextOwned::new(
+                    public.clone(),
+                    b"app".to_vec(),
+                ))
+                .unwrap();
+            verifier.update(b"attack at dawn").unwrap();
+            assert!(verifier.verify_signature(&signature).unwrap(), "{name}");
+
+            let mut verifier = algo().signer().get_by_name(name).unwrap();
+            verifier.init(pair.public()).unwrap();
+            verifier.update(b"attack at dawn").unwrap();
+            assert!(!verifier.verify_signature(&signature).unwrap(), "{name}");
+        }
     }
 
     #[test]

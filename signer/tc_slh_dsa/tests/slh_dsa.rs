@@ -1,4 +1,4 @@
-use tc_signer::{Signer, SignerInit};
+use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
 use tc_slh_dsa::{HashSlhDsaSigner, SlhDsaError, SlhDsaParameters, SlhDsaPrivateKey, SlhDsaSigner};
 
 const MESSAGE: &[u8] = b"attack at dawn";
@@ -55,9 +55,11 @@ fn a_changed_message_context_or_signature_does_not_verify() {
     assert!(!verify(&mut verifier, MESSAGE, &tampered));
     assert!(!verify(&mut verifier, MESSAGE, &signature[1..]));
 
+    let public_key = private_key.public_key();
     let mut other = SlhDsaSigner::deterministic(params);
-    other.set_context(b"other").unwrap();
-    other.init(&private_key.public_key()).unwrap();
+    other
+        .init(&ParamsWithContextRef::new(&public_key, b"other"))
+        .unwrap();
     assert!(!verify(&mut other, MESSAGE, &signature));
 }
 
@@ -120,7 +122,7 @@ fn the_signer_refuses_the_wrong_key_parameters_or_use() {
         Err(SlhDsaError::OutputTooShort)
     );
     assert_eq!(
-        signer.set_context(&[0; 256]),
+        signer.init(&ParamsWithContextOwned::new(key(params), vec![0; 256])),
         Err(SlhDsaError::ContextTooLong)
     );
 }
@@ -152,4 +154,28 @@ fn keys_round_trip_through_their_encodings_and_refuse_the_wrong_length() {
         SlhDsaPrivateKey::from_seeds(params, &[0; 15], &[0; 16], &[0; 16]),
         Err(SlhDsaError::InvalidKeyLength)
     ));
+}
+
+#[test]
+fn a_context_given_at_init_stays_for_a_later_bare_key() {
+    let params = SlhDsaParameters::SHAKE_128F;
+    let private_key = key(params);
+    let public_key = private_key.public_key();
+    let mut signer = HashSlhDsaSigner::deterministic(params);
+    signer
+        .init(&ParamsWithContextRef::new(&private_key, b"app"))
+        .unwrap();
+    signer.init(&private_key).unwrap();
+    let signature = sign(&mut signer, MESSAGE);
+
+    let mut verifier = HashSlhDsaSigner::deterministic(params);
+    let params_with_context = ParamsWithContextOwned::new(public_key.clone(), b"app".to_vec());
+    verifier.init(&params_with_context).unwrap();
+    assert!(verify(&mut verifier, MESSAGE, &signature));
+    verifier.init(&public_key).unwrap();
+    assert!(verify(&mut verifier, MESSAGE, &signature));
+
+    let mut fresh = HashSlhDsaSigner::deterministic(params);
+    fresh.init(&public_key).unwrap();
+    assert!(!verify(&mut fresh, MESSAGE, &signature));
 }

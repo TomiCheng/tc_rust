@@ -4,7 +4,7 @@ use rand_core::CryptoRng;
 use tc_digest::Digest;
 use tc_keccak::ShakeDigest;
 use tc_sha::Sha512Digest;
-use tc_signer::{Signer, SignerInit};
+use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
 use tc_zeroize::Zeroize;
 
 use crate::engine;
@@ -78,22 +78,21 @@ impl<R: Randomness> Core<R> {
         }
     }
 
-    fn set_context(&mut self, context: &[u8]) -> Result<(), MlDsaError> {
-        if context.len() > 255 {
-            return Err(MlDsaError::ContextTooLong);
-        }
-        self.context = context.to_vec();
-        Ok(())
-    }
-
-    fn init(&mut self, key: Key) -> Result<(), MlDsaError> {
+    // 有 context 時取代目前的；失敗時金鑰清空、context 不變
+    fn init(&mut self, key: Key, context: Option<&[u8]>) -> Result<(), MlDsaError> {
         self.key = None;
         if key.params() != self.params {
             return Err(MlDsaError::ParameterMismatch);
         }
+        if context.is_some_and(|context| context.len() > 255) {
+            return Err(MlDsaError::ContextTooLong);
+        }
         match &key {
             Key::Private(key) => key.validate()?,
             Key::Public(key) => key.validate()?,
+        }
+        if let Some(context) = context {
+            self.context = context.to_vec();
         }
         self.key = Some(key);
         Ok(())
@@ -172,14 +171,15 @@ impl MlDsaSigner<Deterministic> {
 }
 
 impl<R: Randomness> MlDsaSigner<R> {
-    /// 情境字串，最長 255 bytes，BC 的 `ParametersWithContext`；在 `init` 之前設定。常數時間。
-    pub fn set_context(&mut self, context: &[u8]) -> Result<(), MlDsaError> {
-        self.core.set_context(context)
-    }
-
     fn start(&mut self) -> Result<(), MlDsaError> {
         self.digest = Some(self.core.begin(0)?);
         Ok(())
+    }
+
+    fn init_key(&mut self, key: Key, context: Option<&[u8]>) -> Result<(), MlDsaError> {
+        self.digest = None;
+        self.core.init(key, context)?;
+        self.start()
     }
 }
 
@@ -188,10 +188,7 @@ impl<R: Randomness> SignerInit<MlDsaPrivateKey> for MlDsaSigner<R> {
 
     /// 以私鑰準備簽章。參數組不同時是 `ParameterMismatch`。常數時間。
     fn init(&mut self, key: &MlDsaPrivateKey) -> Result<(), MlDsaError> {
-        self.digest = None;
-        self.core
-            .init(Key::Private(alloc::boxed::Box::new(key.clone())))?;
-        self.start()
+        self.init_key(Key::Private(alloc::boxed::Box::new(key.clone())), None)
     }
 }
 
@@ -200,9 +197,7 @@ impl<R: Randomness> SignerInit<MlDsaPublicKey> for MlDsaSigner<R> {
 
     /// 以公鑰準備驗章。參數組不同時是 `ParameterMismatch`。常數時間。
     fn init(&mut self, key: &MlDsaPublicKey) -> Result<(), MlDsaError> {
-        self.digest = None;
-        self.core.init(Key::Public(key.clone()))?;
-        self.start()
+        self.init_key(Key::Public(key.clone()), None)
     }
 }
 
@@ -273,14 +268,14 @@ impl HashMlDsaSigner<Deterministic> {
 }
 
 impl<R: Randomness> HashMlDsaSigner<R> {
-    /// 情境字串，最長 255 bytes；在 `init` 之前設定。常數時間。
-    pub fn set_context(&mut self, context: &[u8]) -> Result<(), MlDsaError> {
-        self.core.set_context(context)
-    }
-
     /// BC 的名稱，例如 "ML-DSA-65-WITH-SHA512"。常數時間。
     pub fn name(&self) -> alloc::string::String {
         alloc::format!("{}-WITH-SHA512", self.core.params.name())
+    }
+
+    fn init_key(&mut self, key: Key, context: Option<&[u8]>) -> Result<(), MlDsaError> {
+        self.pre_hash.reset();
+        self.core.init(key, context)
     }
 
     // tr ‖ 1 ‖ |ctx| ‖ ctx ‖ OID ‖ SHA-512(M)
@@ -299,9 +294,7 @@ impl<R: Randomness> SignerInit<MlDsaPrivateKey> for HashMlDsaSigner<R> {
 
     /// 以私鑰準備簽章。常數時間。
     fn init(&mut self, key: &MlDsaPrivateKey) -> Result<(), MlDsaError> {
-        self.pre_hash.reset();
-        self.core
-            .init(Key::Private(alloc::boxed::Box::new(key.clone())))
+        self.init_key(Key::Private(alloc::boxed::Box::new(key.clone())), None)
     }
 }
 
@@ -310,8 +303,7 @@ impl<R: Randomness> SignerInit<MlDsaPublicKey> for HashMlDsaSigner<R> {
 
     /// 以公鑰準備驗章。常數時間。
     fn init(&mut self, key: &MlDsaPublicKey) -> Result<(), MlDsaError> {
-        self.pre_hash.reset();
-        self.core.init(Key::Public(key.clone()))
+        self.init_key(Key::Public(key.clone()), None)
     }
 }
 
@@ -349,3 +341,64 @@ impl<R: Randomness> Signer for HashMlDsaSigner<R> {
         self.pre_hash.reset();
     }
 }
+
+macro_rules! with_context {
+    ($signer:ident) => {
+        impl<R: Randomness> SignerInit<ParamsWithContextRef<'_, MlDsaPrivateKey>> for $signer<R> {
+            type Error = MlDsaError;
+
+            /// 以私鑰與情境字串準備簽章，BC 的 `ParametersWithContext`；情境字串取代目前的。超過
+            /// 255 bytes 是 `ContextTooLong`。常數時間。
+            fn init(
+                &mut self,
+                params: &ParamsWithContextRef<'_, MlDsaPrivateKey>,
+            ) -> Result<(), MlDsaError> {
+                let key = Key::Private(alloc::boxed::Box::new(params.params().clone()));
+                self.init_key(key, Some(params.context()))
+            }
+        }
+
+        impl<R: Randomness> SignerInit<ParamsWithContextOwned<MlDsaPrivateKey>> for $signer<R> {
+            type Error = MlDsaError;
+
+            /// 以私鑰與情境字串準備簽章，BC 的 `ParametersWithContext`；情境字串取代目前的。超過
+            /// 255 bytes 是 `ContextTooLong`。常數時間。
+            fn init(
+                &mut self,
+                params: &ParamsWithContextOwned<MlDsaPrivateKey>,
+            ) -> Result<(), MlDsaError> {
+                let key = Key::Private(alloc::boxed::Box::new(params.params().clone()));
+                self.init_key(key, Some(params.context()))
+            }
+        }
+
+        impl<R: Randomness> SignerInit<ParamsWithContextRef<'_, MlDsaPublicKey>> for $signer<R> {
+            type Error = MlDsaError;
+
+            /// 以公鑰與情境字串準備驗章，BC 的 `ParametersWithContext`；情境字串取代目前的。超過
+            /// 255 bytes 是 `ContextTooLong`。常數時間。
+            fn init(
+                &mut self,
+                params: &ParamsWithContextRef<'_, MlDsaPublicKey>,
+            ) -> Result<(), MlDsaError> {
+                self.init_key(Key::Public(params.params().clone()), Some(params.context()))
+            }
+        }
+
+        impl<R: Randomness> SignerInit<ParamsWithContextOwned<MlDsaPublicKey>> for $signer<R> {
+            type Error = MlDsaError;
+
+            /// 以公鑰與情境字串準備驗章，BC 的 `ParametersWithContext`；情境字串取代目前的。超過
+            /// 255 bytes 是 `ContextTooLong`。常數時間。
+            fn init(
+                &mut self,
+                params: &ParamsWithContextOwned<MlDsaPublicKey>,
+            ) -> Result<(), MlDsaError> {
+                self.init_key(Key::Public(params.params().clone()), Some(params.context()))
+            }
+        }
+    };
+}
+
+with_context!(MlDsaSigner);
+with_context!(HashMlDsaSigner);

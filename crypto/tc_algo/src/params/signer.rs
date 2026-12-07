@@ -48,6 +48,8 @@ pub use tc_ml_dsa::MlDsaPublicKey;
 pub use tc_rsa::RsaKey;
 #[cfg(feature = "rsa")]
 pub use tc_rsa::RsaKeyParams;
+#[cfg(any(feature = "ml-dsa", feature = "slh-dsa"))]
+pub use tc_signer::ParamsWithContextOwned;
 #[cfg(feature = "slh-dsa")]
 pub use tc_slh_dsa::SlhDsaParameters;
 #[cfg(feature = "slh-dsa")]

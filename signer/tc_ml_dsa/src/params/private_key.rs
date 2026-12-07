@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use tc_asym_cipher::AsymmetricKeyParams;
-use tc_zeroize::Zeroize;
+use tc_zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::engine;
 use crate::{MlDsaError, MlDsaParameters, MlDsaPublicKey};
@@ -84,10 +84,19 @@ impl AsymmetricKeyParams for MlDsaPrivateKey {
     }
 }
 
-impl Drop for MlDsaPrivateKey {
+impl Zeroize for MlDsaPrivateKey {
     /// 清除 seed 與編碼。常數時間。
-    fn drop(&mut self) {
+    fn zeroize(&mut self) {
         self.seed.zeroize();
         self.encoding.zeroize();
     }
 }
+
+impl Drop for MlDsaPrivateKey {
+    /// 清除 seed 與編碼。常數時間。
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for MlDsaPrivateKey {}

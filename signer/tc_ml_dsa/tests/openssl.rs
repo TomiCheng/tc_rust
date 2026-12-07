@@ -4,7 +4,7 @@
 use tc_digest::Digest;
 use tc_ml_dsa::{MlDsaParameters, MlDsaPrivateKey, MlDsaPublicKey, MlDsaSigner};
 use tc_sha::Sha256Digest;
-use tc_signer::{Signer, SignerInit};
+use tc_signer::{ParamsWithContextOwned, ParamsWithContextRef, Signer, SignerInit};
 
 fn bytes(hex: &str) -> Vec<u8> {
     if hex == "-" {
@@ -44,11 +44,7 @@ fn keys_and_deterministic_signatures_match_openssl() {
 
         let private_key = MlDsaPrivateKey::from_seed(params, seed);
         let public_key = private_key.public_key().unwrap();
-        assert_eq!(
-            sha256(public_key.encoding()),
-            bytes(fields[4]),
-            "pk {line}"
-        );
+        assert_eq!(sha256(public_key.encoding()), bytes(fields[4]), "pk {line}");
         assert_eq!(
             sha256(private_key.encoding()),
             bytes(fields[5]),
@@ -56,8 +52,9 @@ fn keys_and_deterministic_signatures_match_openssl() {
         );
 
         let mut signer = MlDsaSigner::deterministic(params);
-        signer.set_context(&context).unwrap();
-        signer.init(&private_key).unwrap();
+        signer
+            .init(&ParamsWithContextRef::new(&private_key, &context))
+            .unwrap();
         signer.update(&message).unwrap();
         let mut signature = vec![0; signer.max_signature_size()];
         assert_eq!(
@@ -67,8 +64,8 @@ fn keys_and_deterministic_signatures_match_openssl() {
         assert_eq!(sha256(&signature), bytes(fields[6]), "sig {line}");
 
         let mut verifier = MlDsaSigner::deterministic(params);
-        verifier.set_context(&context).unwrap();
-        verifier.init(&public_key).unwrap();
+        let params_with_context = ParamsWithContextOwned::new(public_key.clone(), context.clone());
+        verifier.init(&params_with_context).unwrap();
         verifier.update(&message).unwrap();
         assert_eq!(verifier.verify_signature(&signature), Ok(true));
 

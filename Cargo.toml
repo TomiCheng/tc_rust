@@ -22,3 +22,5 @@ rand_core = { version = "0.10.1", default-features = false }
 rand = "0.10.3"
 criterion = "0.8.2"
 
+[patch.crates-io]
+tc_signer = { path = "../tc_signer/tc_signer" }
