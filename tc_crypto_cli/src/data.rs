@@ -76,18 +76,19 @@ impl InputArgs {
     }
 }
 
-// verify 的預期值：--hash 或 --hash-file 擇一，由 clap 保證
-pub(crate) fn read_expected(
-    hash: Option<String>,
-    hash_file: Option<&Path>,
+// --X 或 --X-file 擇一（由 clap 保證）的值，如 verify 的預期值、mac 的金鑰；`what` 是 X
+pub(crate) fn read_value(
+    what: &str,
+    text: Option<String>,
+    file: Option<&Path>,
     format: Format,
 ) -> io::Result<Vec<u8>> {
-    let encoded = match (hash, hash_file) {
+    let encoded = match (text, file) {
         (_, Some(path)) => read_file(path)?,
         (_, None) if matches!(format, Format::Raw) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "a raw hash cannot be given on the command line; use --hash-file",
+                format!("a raw {what} cannot be given on the command line; use --{what}-file"),
             ));
         }
         (text, None) => text.unwrap_or_default().into_bytes(),

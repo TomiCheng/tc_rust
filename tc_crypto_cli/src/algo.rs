@@ -1,5 +1,6 @@
 mod digest;
 mod drbg;
+mod mac;
 mod xof;
 
 use std::io::{self, Write};
@@ -16,10 +17,7 @@ pub(crate) enum AlgoCommand {
     /// Extendable-output functions
     Xof(Box<xof::XofArgs>),
     /// MACs
-    Mac {
-        #[command(subcommand)]
-        command: ListOnly,
-    },
+    Mac(Box<mac::MacArgs>),
     /// Key derivation functions
     Kdf {
         #[command(subcommand)]
@@ -52,9 +50,7 @@ pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
     match command {
         AlgoCommand::Digest(args) => return digest::run(*args),
         AlgoCommand::Xof(args) => return xof::run(*args),
-        AlgoCommand::Mac {
-            command: ListOnly::List(args),
-        } => list(algo.mac().algorithms().map(|e| e as &dyn EntryBase), &args)?,
+        AlgoCommand::Mac(args) => return mac::run(*args),
         AlgoCommand::Kdf {
             command: ListOnly::List(args),
         } => list(algo.kdf().algorithms().map(|e| e as &dyn EntryBase), &args)?,

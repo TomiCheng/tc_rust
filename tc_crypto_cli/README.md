@@ -132,6 +132,24 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 - `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
 - 命令列的 hash 由 `--hash-format` 指定格式，不從長度猜：寫錯格式時是錯誤（2），不是不符（1）。
 
+## `algo mac`
+
+```text
+tcli algo mac list [--aliases | --oids]
+tcli algo mac [compute] -n HMAC-SHA256 --key <hex> -i abc
+tcli algo mac -n HMAC-SHA256 --key-file key.bin --key-format raw --input-file file
+tcli algo mac verify -n HMAC-SHA256 --key-file key.txt -i abc --tag <hex>
+```
+
+- 命令：`compute` 可省略；`verify` 驗證；`list` 列出。`mac mac` 重複，所以預設命令叫 `compute`。
+- 金鑰：`--key`、`--key-file`、`--key-format`（預設 `hex`），兩種來源擇一、必填。命令列上的金鑰在
+  程序列表裡看得到，建議用 `--key-file`。
+- 預期值：`--tag`、`--tag-file`、`--tag-format`（預設 `hex`）。
+- 預設值依資料性質：要處理的 input 預設 `raw`；key、tag、hash 這類值預設 `hex`。`drbg` 預設也輸出
+  hex，所以 `drbg --output-file key.txt` 產生的金鑰可以直接給 `--key-file`。
+- `verify` 用 tc_algo 的 `Mac::verify`，常數時間比對。
+- 要 IV 的 MAC（GMAC 等）等 `-p` 實作後再支援；金鑰長度不對是錯誤（2）。
+
 ## `algo xof`
 
 ```text
@@ -165,7 +183,7 @@ tcli algo drbg -n CTR/AES-256 --length 32 --output-format raw --output-file key.
 - `tcli util base64 [-d] [--url] [--no-pad]` — Base64，`--url` 用 RFC 4648 base64url，`--no-pad` 去掉 `=`。
 - `tcli util zlib [-d] [--raw] [--level]` — zlib 壓縮，`--raw` 不加標頭與檢查碼。
 - `tcli algo digest [hash|verify|list]` — 見上節。
-- `tcli algo mac list [--aliases | --oids]` — 列出 MAC。
+- `tcli algo mac [compute|verify|list]` — 見上節。
 - `tcli algo kdf list [--aliases | --oids]` — 列出 KDF。
 - `tcli algo xof [hash|verify|list]` — 見上節。
 - `tcli algo drbg [generate|list]` — 見上節。

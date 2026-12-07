@@ -93,7 +93,12 @@ fn hash(args: HashArgs) -> io::Result<ExitCode> {
 }
 
 fn verify(args: VerifyArgs) -> io::Result<ExitCode> {
-    let expected = data::read_expected(args.hash, args.hash_file.as_deref(), args.hash_format)?;
+    let expected = data::read_value(
+        "hash",
+        args.hash,
+        args.hash_file.as_deref(),
+        args.hash_format,
+    )?;
     let actual = compute(&args.name, &args.input, Some(expected.len()))?;
     Ok(data::verdict(actual == expected))
 }

@@ -389,6 +389,112 @@ fn aliases_and_oids_cannot_be_listed_together() {
     assert_eq!(output.status.code(), Some(2));
 }
 
+// RFC 4231 test case 2
+const JEFE_HEX: &str = "4a656665";
+const JEFE_MESSAGE: &str = "what do ya want for nothing?";
+const JEFE_HMAC_SHA256: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+
+#[test]
+fn mac_computes_the_tag_with_a_hex_key() {
+    let output = tcli(&[
+        "algo",
+        "mac",
+        "-n",
+        "HMAC-SHA256",
+        "--key",
+        JEFE_HEX,
+        "-i",
+        JEFE_MESSAGE,
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{JEFE_HMAC_SHA256}
+"
+        )
+    );
+}
+
+#[test]
+fn mac_reads_a_raw_key_from_a_file() {
+    let path = temp_file("jefe.bin");
+    fs::write(&path, b"Jefe").unwrap();
+    let output = tcli(&[
+        "algo",
+        "mac",
+        "compute",
+        "-n",
+        "HMAC-SHA256",
+        "--key-file",
+        path.to_str().unwrap(),
+        "--key-format",
+        "raw",
+        "-i",
+        JEFE_MESSAGE,
+    ]);
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{JEFE_HMAC_SHA256}
+"
+        )
+    );
+}
+
+#[test]
+fn mac_verify_exits_with_zero_on_the_right_tag_and_one_on_a_wrong_one() {
+    let mut wrong = JEFE_HMAC_SHA256.to_string();
+    wrong.replace_range(62.., "00");
+    let verify = |tag: &str| {
+        tcli(&[
+            "algo",
+            "mac",
+            "verify",
+            "-n",
+            "HMAC-SHA256",
+            "--key",
+            JEFE_HEX,
+            "-i",
+            JEFE_MESSAGE,
+            "--tag",
+            tag,
+        ])
+    };
+    assert_eq!(verify(JEFE_HMAC_SHA256).status.code(), Some(0));
+    assert_eq!(verify(&wrong).status.code(), Some(1));
+}
+
+#[test]
+fn mac_without_a_key_is_a_usage_error() {
+    let output = tcli(&["algo", "mac", "-n", "HMAC-SHA256", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn a_raw_key_on_the_command_line_is_an_error() {
+    let output = tcli(&[
+        "algo",
+        "mac",
+        "-n",
+        "HMAC-SHA256",
+        "--key",
+        "Jefe",
+        "--key-format",
+        "raw",
+        "-i",
+        "abc",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--key-file"));
+}
+
+#[test]
+fn a_key_the_mac_refuses_is_an_error() {
+    let output = tcli(&["algo", "mac", "-n", "AESCMAC", "--key", "00", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
 #[test]
 fn mac_and_kdf_list_their_names() {
     let mac = tcli(&["algo", "mac", "list"]);
