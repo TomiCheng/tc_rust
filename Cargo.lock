@@ -1442,8 +1442,9 @@ dependencies = [
 [[package]]
 name = "tc_ml_dsa"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5aac1408767d17096044e2abe4868b53309d8d960e03e0b7d3f143eff6af949e"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_constant_time",
@@ -1773,8 +1774,9 @@ dependencies = [
 [[package]]
 name = "tc_slh_dsa"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c96190997dd2d5edfe8617ca7e54bd3040adf6379f9b206c2d647b1f8be8f563"
 dependencies = [
- "rand",
  "rand_core",
  "tc_asym_cipher",
  "tc_digest",
