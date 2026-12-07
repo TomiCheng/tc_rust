@@ -79,7 +79,7 @@ fn the_75_nist_key_generation_vectors_match() {
             "dk of ML-KEM-{set}"
         );
         assert_eq!(
-            sha256(private_key.public_key().encoding()),
+            sha256(private_key.public_key().unwrap().encoding()),
             bytes(ek),
             "ek of ML-KEM-{set}"
         );

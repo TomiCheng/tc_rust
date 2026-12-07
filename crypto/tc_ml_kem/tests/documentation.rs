@@ -71,11 +71,29 @@ fn every_public_method_and_helper_states_constant_or_variable_time() {
         (
             "key_pair_generator.rs",
             include_str!("../src/key_pair_generator.rs"),
+            3,
+        ),
+        ("ntt.rs", include_str!("../src/ntt.rs"), 4),
+        (
+            "params/ml_kem_parameters.rs",
+            include_str!("../src/params/ml_kem_parameters.rs"),
+            9,
+        ),
+        (
+            "params/public_key.rs",
+            include_str!("../src/params/public_key.rs"),
             5,
         ),
-        ("keys.rs", include_str!("../src/keys.rs"), 14),
-        ("ntt.rs", include_str!("../src/ntt.rs"), 4),
-        ("params.rs", include_str!("../src/params.rs"), 9),
+        (
+            "params/private_key.rs",
+            include_str!("../src/params/private_key.rs"),
+            9,
+        ),
+        (
+            "params/key_generation_params.rs",
+            include_str!("../src/params/key_generation_params.rs"),
+            2,
+        ),
         ("poly.rs", include_str!("../src/poly.rs"), 18),
         ("poly_vec.rs", include_str!("../src/poly_vec.rs"), 13),
         ("reduce.rs", include_str!("../src/reduce.rs"), 3),

@@ -42,7 +42,6 @@ mod error;
 mod indcpa;
 mod kem;
 mod key_pair_generator;
-mod keys;
 mod ntt;
 mod params;
 mod poly;
@@ -51,6 +50,5 @@ mod reduce;
 
 pub use error::MlKemError;
 pub use kem::{MlKemDecapsulator, MlKemEncapsulator};
-pub use key_pair_generator::{MlKemKeyGenerationParams, MlKemKeyPairGenerator};
-pub use keys::{MlKemPrivateKey, MlKemPublicKey};
-pub use params::MlKemParameters;
+pub use key_pair_generator::MlKemKeyPairGenerator;
+pub use params::{MlKemKeyGenerationParams, MlKemParameters, MlKemPrivateKey, MlKemPublicKey};

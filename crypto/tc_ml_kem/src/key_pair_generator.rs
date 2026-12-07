@@ -1,25 +1,7 @@
-use crate::{MlKemError, MlKemParameters, MlKemPrivateKey, MlKemPublicKey};
+use crate::{MlKemError, MlKemKeyGenerationParams, MlKemPrivateKey, MlKemPublicKey};
 use rand_core::CryptoRng;
 use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 use tc_zeroize::Zeroize;
-
-/// BC 的 `MLKemKeyGenerationParameters`，不含亂數來源：亂數來源在產生器建構時給。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MlKemKeyGenerationParams {
-    params: MlKemParameters,
-}
-
-impl MlKemKeyGenerationParams {
-    /// 參數組。常數時間。
-    pub fn new(params: MlKemParameters) -> Self {
-        Self { params }
-    }
-
-    /// 參數組。常數時間。
-    pub fn params(&self) -> MlKemParameters {
-        self.params
-    }
-}
 
 /// BC 的 `MLKemKeyPairGenerator`：抽 64 位元組的 seed，以
 /// [`MlKemPrivateKey::from_seed`] 算出金鑰對。
@@ -56,8 +38,8 @@ impl<R: CryptoRng> KeyPairGenerator for MlKemKeyPairGenerator<R> {
         let params = self.params.as_ref().ok_or(MlKemError::NotInitialized)?;
         let mut seed = [0u8; 64];
         self.rng.fill_bytes(&mut seed);
-        let private_key = MlKemPrivateKey::from_seed(params.params, seed);
+        let private_key = MlKemPrivateKey::from_seed(params.params(), seed);
         seed.zeroize();
-        Ok((private_key.public_key(), private_key))
+        Ok((private_key.public_key()?, private_key))
     }
 }

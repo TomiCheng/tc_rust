@@ -75,7 +75,7 @@ fn keys_ciphertexts_and_secrets_match_bouncy_castle_for_every_parameter_set() {
                 &bytes(field(entry, "dk"))[..],
                 "{params} dk"
             );
-            let public_key = private_key.public_key();
+            let public_key = private_key.public_key().unwrap();
             assert_eq!(
                 public_key.encoding(),
                 &bytes(field(entry, "ek"))[..],
@@ -141,7 +141,7 @@ fn random_key_pairs_round_trip_and_a_key_from_its_encoding_works_too() {
 fn keys_that_fail_the_fips_203_checks_are_refused() {
     let params = MlKemParameters::ML_KEM_512;
     let private_key = MlKemPrivateKey::from_seed(params, [7; 64]);
-    let mut ek = private_key.public_key().encoding().to_vec();
+    let mut ek = private_key.public_key().unwrap().encoding().to_vec();
     // 第一個係數設成 0xFFF，不小於 q。
     ek[0] = 0xFF;
     ek[1] |= 0x0F;
@@ -167,7 +167,7 @@ fn keys_that_fail_the_fips_203_checks_are_refused() {
 fn errors_are_reported() {
     let params = MlKemParameters::ML_KEM_768;
     let private_key = MlKemPrivateKey::from_seed(params, [9; 64]);
-    let public_key = private_key.public_key();
+    let public_key = private_key.public_key().unwrap();
 
     let mut sender = MlKemEncapsulator::new(params, rand::rng());
     assert_eq!(
@@ -176,7 +176,7 @@ fn errors_are_reported() {
     );
     let other = MlKemPrivateKey::from_seed(MlKemParameters::ML_KEM_512, [9; 64]);
     assert_eq!(
-        sender.init(&other.public_key()),
+        sender.init(&other.public_key().unwrap()),
         Err(MlKemError::ParameterMismatch)
     );
     sender.init(&public_key).unwrap();
@@ -200,4 +200,18 @@ fn errors_are_reported() {
         receiver.decapsulate(&[0; 1089], &mut [0; 32]),
         Err(MlKemError::InvalidEncapsulationLength)
     );
+}
+
+#[test]
+fn the_public_key_of_a_private_key_with_the_wrong_length_is_an_error_not_a_panic() {
+    let params = MlKemParameters::ML_KEM_768;
+    let length = params.private_key_length();
+    for size in [0, 100, length - 1, length + 1] {
+        assert_eq!(
+            MlKemPrivateKey::from_encoding(params, vec![0; size])
+                .public_key()
+                .err(),
+            Some(MlKemError::InvalidKeyLength)
+        );
+    }
 }
