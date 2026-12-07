@@ -27,11 +27,11 @@ impl fmt::Display for MlDsaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotInitialized => "the signer is not initialized",
-            Self::NotForSigning => "MLDsaSigner not initialised for signature generation.",
-            Self::NotForVerification => "MLDsaSigner not initialised for verification",
-            Self::ParameterMismatch => "Mismatching key parameter set",
-            Self::InvalidKeyLength => "invalid encoding",
-            Self::ContextTooLong => "context too long",
+            Self::NotForSigning => "initialized for verifying, not signing",
+            Self::NotForVerification => "initialized for signing, not verifying",
+            Self::ParameterMismatch => "the key is of another parameter set",
+            Self::InvalidKeyLength => "the key encoding has the wrong length",
+            Self::ContextTooLong => "the context is longer than 255 bytes",
             Self::OutputTooShort => "the signature buffer is too short",
             Self::SigningFailed => "no signature after 1000 attempts",
         })
