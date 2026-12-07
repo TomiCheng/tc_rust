@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use tc_algo::{AlgoBuilder, DefaultAlgoBuilder, EntryBase};
+use tc_algo::{AlgoBuilder, AlgoError, DefaultAlgoBuilder, EntryBase};
+use tc_asn1::Asn1Oid;
 
 #[derive(Subcommand)]
 pub(crate) enum AlgoCommand {
@@ -60,6 +61,24 @@ pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
         AlgoCommand::Drbg(args) => return drbg::run(*args),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+// -n 可以是名稱、別名或 OID：全是數字與點、且解析得出 OID 時用 OID 查，名稱不會長這樣
+fn lookup<T>(
+    name: &str,
+    by_name: impl FnOnce(&str) -> Result<T, AlgoError>,
+    by_oid: impl FnOnce(&Asn1Oid) -> Result<T, AlgoError>,
+) -> io::Result<T> {
+    let oid = name
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.')
+        .then(|| name.parse::<Asn1Oid>().ok())
+        .flatten();
+    let found = match oid {
+        Some(oid) => by_oid(&oid),
+        None => by_name(name),
+    };
+    found.map_err(|error| io::Error::other(format!("{name}: {error}")))
 }
 
 fn list<'a>(entries: impl Iterator<Item = &'a dyn EntryBase>, args: &ListArgs) -> io::Result<()> {

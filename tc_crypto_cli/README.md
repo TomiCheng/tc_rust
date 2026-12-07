@@ -86,7 +86,8 @@ tcli algo digest list
 
 - `-h` — `--help`，說明。
 - `-v` — `--version`，版本。clap 預設是 `-V`，已改成小寫。
-- `-n` — `--name`，演算法名稱，名稱或別名皆可，例如 `-n SHA256`。
+- `-n` — `--name`，演算法名稱，名稱、別名或 OID 皆可，例如 `-n SHA256`、`-n 2.16.840.1.101.3.4.2.1`。
+  全是數字與點、且解析得出 OID 時用 OID 查（`get_by_oid`），否則用名稱查。
 - `-i` — `--input`，從命令列給資料，例如 `-i abc`；`--input-file` 沒有縮寫。
 
 ## 輸入與輸出選項
@@ -125,7 +126,7 @@ tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input
 ```
 
 - 命令：`hash` 可省略；`verify` 驗證；`list` 列出。
-- `list` 一行一個主要名稱（如 `SHA-512/256`）；`-n` 也接受別名。
+- `list` 一行一個主要名稱（如 `SHA-512/256`）；`-n` 也接受別名與 OID。
 - `list --aliases`、`list --oids` 一行一組（名稱, 值），如 `SHA-256 SHA256`；有幾個別名或 OID 就幾行，
   沒有的名稱不出現。每行固定兩欄，grep 第二欄就能反查名稱。兩個旗標互斥。`mac`、`kdf` 的 `list` 相同。
 - `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
@@ -185,7 +186,6 @@ tcli algo drbg -n CTR/AES-256 --length 32 --output-format raw --output-file key.
   出現在命令列。名稱錯或不適用是錯誤（2）。適用 cSHAKE 的 N／S、BLAKE3 的 key、DRBG 的 nonce、
   `mac` 的 key、`keypair` 的長度與曲線等；CLI 要逐一把字串轉成 tc_algo 的參數型別。各參數名稱待定；
   TupleHash 的多段輸入先不支援。
-- **`-n` 接受 OID**：字串全是數字和點時改用 `get_by_oid`。
 - **`-` 代表 stdin／stdout**：POSIX 慣例，可用在 `--input-file`、`--hash-file`、`--output-file`；
   資料與預期值不能同時取 stdin。先不做。
 - **`--output-format` 與 `--hash-format`**：描述的都是雜湊值的編碼，要合併還是維持兩個。

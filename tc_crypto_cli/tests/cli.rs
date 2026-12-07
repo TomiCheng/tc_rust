@@ -60,6 +60,28 @@ fn a_name_and_its_alias_select_the_same_digest() {
 }
 
 #[test]
+fn a_name_and_its_oid_select_the_same_digest() {
+    let name = tcli(&["algo", "digest", "-n", "SHA-256", "-i", "abc"]);
+    let oid = tcli(&[
+        "algo",
+        "digest",
+        "-n",
+        "2.16.840.1.101.3.4.2.1",
+        "-i",
+        "abc",
+    ]);
+    assert_eq!(oid.status.code(), Some(0));
+    assert_eq!(oid.stdout, name.stdout);
+}
+
+#[test]
+fn an_oid_with_no_digest_is_an_error_that_names_it() {
+    let output = tcli(&["algo", "digest", "-n", "1.2.3.4", "-i", "abc"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("1.2.3.4"));
+}
+
+#[test]
 fn options_may_come_in_any_order() {
     let output = tcli(&["algo", "digest", "-i", "abc", "-n", "SHA256"]);
     assert_eq!(stdout(&output), format!("{ABC_SHA256_HEX}\n"));
@@ -438,6 +460,18 @@ fn xof_verify_takes_no_length() {
         "algo", "xof", "verify", "-n", "SHAKE128", "-i", "", "--hash", "7f9c", "--length", "2",
     ]);
     assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn an_xof_is_found_by_its_oid() {
+    let output = tcli(&["algo", "xof", "-n", "2.16.840.1.101.3.4.2.11", "-i", ""]);
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{EMPTY_SHAKE128_32}
+"
+        )
+    );
 }
 
 #[test]

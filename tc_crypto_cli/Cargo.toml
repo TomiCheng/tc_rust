@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 rand_core = "0.10"
+tc_asn1 = "0.3.0"
 # tc_algo 的 feature 全開；tc_algo 新增 feature 時這裡要跟著加
 tc_algo = { version = "0.1.0", path = "../crypto/tc_algo", features = [
     "sha", "md", "blake", "ripemd", "sm3", "gost3411", "dstu7564", "misc-digest", "keccak",

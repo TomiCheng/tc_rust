@@ -32,7 +32,7 @@ enum XofCommand {
 
 #[derive(Args)]
 struct HashArgs {
-    /// XOF name or alias, such as SHAKE256
+    /// XOF name, alias or OID, such as SHAKE256
     // Option 只因為 subcommand_negates_reqs，見 digest
     #[arg(short, long, required = true)]
     name: Option<String>,
@@ -62,7 +62,7 @@ struct VerifyArgs {
     /// Encoding of the expected hash; raw needs --hash-file
     #[arg(long, value_enum, default_value_t = Format::Hex)]
     hash_format: Format,
-    /// XOF name or alias, such as SHAKE256
+    /// XOF name, alias or OID, such as SHAKE256
     #[arg(short, long)]
     name: String,
     #[command(flatten)]
@@ -100,10 +100,12 @@ fn verify(args: VerifyArgs) -> io::Result<ExitCode> {
 
 fn compute(name: &str, input: &InputArgs, length: Option<usize>) -> io::Result<Vec<u8>> {
     let algo = DefaultAlgoBuilder::default().build();
-    let mut xof = algo
-        .xof()
-        .get_by_name(name)
-        .map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+    let provider = algo.xof();
+    let mut xof = super::lookup(
+        name,
+        |n| provider.get_by_name(n),
+        |o| provider.get_by_oid(o),
+    )?;
     input.read_into(&mut |chunk| xof.try_update(chunk).map_err(io::Error::other))?;
     let length = length.unwrap_or_else(|| xof.digest_size());
     xof.finalize_len(length).map_err(io::Error::other)

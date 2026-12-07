@@ -31,7 +31,7 @@ enum DrbgCommand {
 
 #[derive(Args)]
 struct GenerateArgs {
-    /// DRBG name or alias, such as HMAC/SHA-256
+    /// DRBG name, alias or OID, such as HMAC/SHA-256
     // Option 只因為 subcommand_negates_reqs，見 digest
     #[arg(short, long, required = true)]
     name: Option<String>,
@@ -61,10 +61,12 @@ pub(crate) fn run(args: DrbgArgs) -> io::Result<ExitCode> {
 fn generate(args: GenerateArgs) -> io::Result<ExitCode> {
     let name = args.name.unwrap_or_default();
     let algo = DefaultAlgoBuilder::default().build();
-    let mut drbg = algo
-        .drbg()
-        .get_by_name(&name)
-        .map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+    let provider = algo.drbg();
+    let mut drbg = super::lookup(
+        &name,
+        |n| provider.get_by_name(n),
+        |o| provider.get_by_oid(o),
+    )?;
     let mut bytes = vec![0; args.length.unwrap_or_default()];
     drbg.fill_bytes(&mut bytes);
     data::write_output(

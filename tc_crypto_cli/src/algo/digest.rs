@@ -32,7 +32,7 @@ enum DigestCommand {
 
 #[derive(Args)]
 struct HashArgs {
-    /// Digest name or alias, such as SHA256
+    /// Digest name, alias or OID, such as SHA256
     // Option 只因為 subcommand_negates_reqs：有命令時上層這組不填，clap 仍會檢查必填
     #[arg(short, long, required = true)]
     name: Option<String>,
@@ -58,7 +58,7 @@ struct VerifyArgs {
     /// Encoding of the expected hash; raw needs --hash-file
     #[arg(long, value_enum, default_value_t = Format::Hex)]
     hash_format: Format,
-    /// Digest name or alias, such as SHA256
+    /// Digest name, alias or OID, such as SHA256
     #[arg(short, long)]
     name: String,
     #[command(flatten)]
@@ -98,10 +98,12 @@ fn verify(args: VerifyArgs) -> io::Result<ExitCode> {
 
 fn compute(name: &str, input: &InputArgs) -> io::Result<Vec<u8>> {
     let algo = DefaultAlgoBuilder::default().build();
-    let mut digest = algo
-        .digest()
-        .get_by_name(name)
-        .map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+    let provider = algo.digest();
+    let mut digest = super::lookup(
+        name,
+        |n| provider.get_by_name(n),
+        |o| provider.get_by_oid(o),
+    )?;
     input.read_into(&mut |chunk| digest.try_update(chunk).map_err(io::Error::other))?;
     digest.finalize().map_err(io::Error::other)
 }
