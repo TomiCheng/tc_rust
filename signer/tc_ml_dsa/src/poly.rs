@@ -173,7 +173,9 @@ impl Poly {
         buf.zeroize();
     }
 
-    /// BC 的 `Challenge`（SampleInBall）：τ 個 ±1 的係數。依 c̃ 分支；c̃ 是簽章的一部分。
+    /// BC 的 `Challenge`（SampleInBall）：τ 個 ±1 的係數。變動時間：依 c̃ 拒絕位置、決定圈數，
+    /// FIPS 204 與參考實作都如此。驗章時 c̃ 是簽章的一部分；簽章時被拒絕那幾圈的 c̃ 不會公開，
+    /// 時間會透露它的一部分。
     pub(crate) fn challenge(&mut self, seed: &[u8], tau: usize) {
         let mut xof = ShakeDigest::new(256);
         xof.update(seed);

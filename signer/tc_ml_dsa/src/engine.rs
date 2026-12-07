@@ -195,8 +195,9 @@ pub(crate) fn derive_t1(p: &MlDsaParameters, sk: &[u8]) -> Vec<u8> {
 }
 
 /// BC 的 `MsgRepEndSignInternal`（ML-DSA.Sign_internal）：`digest` 已吸收 tr ‖ M′，算出 μ 並
-/// 簽到 `sig`。`sk` 的長度由呼叫端先確認。拒絕取樣的圈數依秘密而定，FIPS 204 本身如此；每一圈
-/// 只透露是否被拒絕。
+/// 簽到 `sig`。`sk` 的長度由呼叫端先確認。變動時間，FIPS 204 與參考實作都如此：拒絕取樣的圈數
+/// 依秘密而定；每一圈透露在哪一項檢查被拒絕、第一個超界的係數，以及 SampleInBall 依 c̃ 的時間
+/// （被拒絕那幾圈的 c̃ 不會公開）。其餘對秘密是常數時間。
 pub(crate) fn sign(
     p: &MlDsaParameters,
     mut digest: ShakeDigest,

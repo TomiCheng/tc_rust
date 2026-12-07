@@ -143,8 +143,9 @@ impl<R: Randomness> Core<R> {
 /// BC 的 `MLDsaSigner`：純 ML-DSA（FIPS 204 的 ML-DSA.Sign 與 ML-DSA.Verify）。私鑰簽章、公鑰
 /// 驗章；`R` 是對沖簽章用的亂數來源，或 [`Deterministic`]。
 ///
-/// 簽章的拒絕取樣圈數依秘密而定，FIPS 204 本身如此；其餘對秘密是常數時間。驗章是變動時間，
-/// 只處理公開值。
+/// 簽章是變動時間，FIPS 204 與參考實作都如此：拒絕取樣的圈數依秘密而定，每一圈透露在哪一項
+/// 檢查被拒絕、第一個超界的係數，以及 SampleInBall 依該圈 c̃ 的時間；被拒絕那幾圈的 c̃ 不會
+/// 公開。其餘對秘密是常數時間。驗章是變動時間，只處理公開值。
 pub struct MlDsaSigner<R> {
     core: Core<R>,
     digest: Option<ShakeDigest>,
