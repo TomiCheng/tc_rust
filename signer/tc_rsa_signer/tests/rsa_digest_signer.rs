@@ -1,6 +1,5 @@
 use num_traits::Num;
-use tc_asn1_pkcs::Pkcs1Algorithm;
-use tc_asn1::{Encode, EncodingOptions};
+use tc_asn1::{Encode, EncodingOptions, NamedOid};
 use tc_asn1_x509::alg::{AlgorithmIdentifier, DigestInfo};
 use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDirection};
 use tc_asym_encoding::Pkcs1Encoding;
@@ -10,6 +9,29 @@ use tc_rsa::{RsaEngine, RsaKey, RsaKeyOwned, RsaPrivateCrtKeyOwned};
 use tc_rsa_signer::{RsaDigestSigner, RsaDigestSignerError};
 use tc_sha::{Sha1Digest, Sha224Digest, Sha256Digest, Sha384Digest, Sha512Digest};
 use tc_signer::{Signer, SignerInit};
+
+// The digest OIDs of OIW and NIST, written out so the tests need no OID table.
+const SHA1: NamedOid = NamedOid::new(&[0x2b, 0x0e, 0x03, 0x02, 0x1a], "1.3.14.3.2.26", "id-sha1");
+const SHA224: NamedOid = NamedOid::new(
+    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04],
+    "2.16.840.1.101.3.4.2.4",
+    "id-sha224",
+);
+const SHA256: NamedOid = NamedOid::new(
+    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01],
+    "2.16.840.1.101.3.4.2.1",
+    "id-sha256",
+);
+const SHA384: NamedOid = NamedOid::new(
+    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02],
+    "2.16.840.1.101.3.4.2.2",
+    "id-sha384",
+);
+const SHA512: NamedOid = NamedOid::new(
+    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03],
+    "2.16.840.1.101.3.4.2.3",
+    "id-sha512",
+);
 
 // The key of BC's RsaDigestSignerTest.
 const N: &str = "8012a1ed8f41bd483fb6d3c82f6eb231cfec5be750c569296e3d8ae16daf0fdd329625b0c328214da3ba97e27c3a5d171224b520783fee989a0e568ef1ca4c8aef43b491e335788da3d3bb9e98b34a59f440c0ea06f71cb8ed53ef016f599f58cfb28cac5c3c3b858f012d8c694f1e0d55abe080f4735c31228d9f6fad5baaad";
@@ -58,7 +80,7 @@ fn private_key() -> RsaKey {
 }
 
 fn sha256() -> AlgorithmIdentifier {
-    AlgorithmIdentifier::with_null(Pkcs1Algorithm::SHA256.oid())
+    AlgorithmIdentifier::with_null(SHA256.oid())
 }
 
 fn sign<H: Digest>(digest: H, algorithm: AlgorithmIdentifier, message: &[u8]) -> Vec<u8> {
@@ -97,18 +119,17 @@ fn each_sha_digest_signs_and_verifies_under_its_own_identifier() {
         assert_eq!(signature.len(), 128);
         assert!(verify(digest(), algorithm.clone(), MESSAGE, &signature));
     }
-    let with_null =
-        |algorithm: tc_asn1::NamedOid| AlgorithmIdentifier::with_null(algorithm.oid());
-    round_trip(Sha1Digest::new, &with_null(Pkcs1Algorithm::SHA1));
-    round_trip(Sha224Digest::new, &with_null(Pkcs1Algorithm::SHA224));
-    round_trip(Sha256Digest::new, &with_null(Pkcs1Algorithm::SHA256));
-    round_trip(Sha384Digest::new, &with_null(Pkcs1Algorithm::SHA384));
-    round_trip(Sha512Digest::new, &with_null(Pkcs1Algorithm::SHA512));
+    let with_null = |algorithm: NamedOid| AlgorithmIdentifier::with_null(algorithm.oid());
+    round_trip(Sha1Digest::new, &with_null(SHA1));
+    round_trip(Sha224Digest::new, &with_null(SHA224));
+    round_trip(Sha256Digest::new, &with_null(SHA256));
+    round_trip(Sha384Digest::new, &with_null(SHA384));
+    round_trip(Sha512Digest::new, &with_null(SHA512));
 }
 
 #[test]
 fn absent_and_null_parameters_verify_each_other_as_in_bc() {
-    let absent = AlgorithmIdentifier::new(Pkcs1Algorithm::SHA256.oid());
+    let absent = AlgorithmIdentifier::new(SHA256.oid());
     let signature = sign(Sha256Digest::new(), absent.clone(), MESSAGE);
     assert_ne!(signature, bytes(SHA256_SIGNATURE));
     assert!(verify(Sha256Digest::new(), sha256(), MESSAGE, &signature));
@@ -124,12 +145,9 @@ fn a_loose_digestinfo_over_a_tampered_hash_does_not_verify() {
     digest.do_final(&mut hash);
     hash[31] ^= 0x01;
     hash[30] ^= 0x80;
-    let loose = DigestInfo::new(
-        AlgorithmIdentifier::new(Pkcs1Algorithm::SHA256.oid()),
-        &hash,
-    )
-    .encode_to_vec(&EncodingOptions::DER)
-    .unwrap();
+    let loose = DigestInfo::new(AlgorithmIdentifier::new(SHA256.oid()), &hash)
+        .encode_to_vec(&EncodingOptions::DER)
+        .unwrap();
     let mut encoding = Pkcs1Encoding::<RsaEngine, _>::new(rand::rng());
     encoding
         .init(CipherDirection::Encrypt, &private_key())

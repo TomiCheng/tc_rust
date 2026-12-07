@@ -3,7 +3,6 @@
 //! Alice signs a message with her private key, and anyone with her public key can check it:
 //!
 //! ```
-//! use tc_asn1_pkcs::Pkcs1Algorithm;
 //! use tc_asn1_x509::alg::AlgorithmIdentifier;
 //! use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
 //! use tc_rsa::{RsaEngine, RsaKeyGenerationParams, RsaKeyGenerator};
@@ -16,8 +15,8 @@
 //! generator.init(&RsaKeyGenerationParams::new())?;
 //! let (public_key, private_key) = generator.generate_key_pair()?;
 //!
-//! // The signer hashes with SHA-256, and names it in the DigestInfo it signs.
-//! let sha256 = AlgorithmIdentifier::with_null(Pkcs1Algorithm::SHA256.oid());
+//! // The signer hashes with SHA-256, and names it by id-sha256 in the DigestInfo it signs.
+//! let sha256 = AlgorithmIdentifier::with_null("2.16.840.1.101.3.4.2.1".parse()?);
 //! let mut signer = RsaDigestSigner::new(RsaEngine::new(), Sha256Digest::new(), sha256);
 //!
 //! // She signs with her private key...
