@@ -1,18 +1,23 @@
 mod algo;
+mod data;
 mod util;
 
 use std::io;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
     name = "tcli",
     version,
+    disable_version_flag = true,
     about = "Command-line front end to the tc_* crates"
 )]
 struct Cli {
+    /// Print version
+    #[arg(short = 'v', long, action = ArgAction::Version)]
+    version: Option<bool>,
     #[command(subcommand)]
     group: Group,
 }
@@ -31,19 +36,20 @@ enum Group {
     },
 }
 
+// 0 成功、1 驗證失敗、2 錯誤；clap 的用法錯誤本來就回 2
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("tcli: {error}");
-            ExitCode::FAILURE
+            ExitCode::from(2)
         }
     }
 }
 
-fn run(cli: Cli) -> io::Result<()> {
+fn run(cli: Cli) -> io::Result<ExitCode> {
     match cli.group {
         Group::Algo { command } => algo::run(command),
-        Group::Util { command } => util::run(command),
+        Group::Util { command } => util::run(command).map(|()| ExitCode::SUCCESS),
     }
 }

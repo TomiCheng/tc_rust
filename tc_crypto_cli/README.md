@@ -1,0 +1,155 @@
+# tc_crypto_cli
+
+`tcli`：tc 家族所有 crate 的命令列工具，類似 `openssl`。同時是 tc_algo 等函式庫的應用層消費者，
+用來驗證它們的 API 好不好用。
+
+## 名稱
+
+- crate：`tc_crypto_cli`。`tc_cli`（＝`tc-cli`）、`tcli`、`tcx` 在 crates.io 都已被佔用。
+- 執行檔：`tcli`，由 `[[bin]] name` 指定。crates.io 不檢查執行檔名稱；只有使用者也裝了別人的
+  `tcli` crate 時，`cargo install` 會拒絕覆蓋，要加 `--force`。
+- 避開的名稱：`tc`（Linux traffic control）、`tcc`（Tiny C Compiler）。
+
+## 結構
+
+```text
+tcli <分類一> <分類二> [命令] [args] [options]
+```
+
+子命令最多三層：分類一（領域，如 `algo`）、分類二（如 `digest`）、命令（op，如 `verify`）。命令可以
+省略，省略時執行該分類二的預設命令。命令之後不再有子命令，只有 args 與 options：
+
+- args — 位置參數，是命令的對象，如 `verify` 的預期值。
+- options — 具名選項，如 `-n`、`--input-file`，順序不限。
+
+例如：
+
+```text
+tcli algo digest -n SHA256 --input-file file          # 預設命令：hash
+tcli algo digest verify <hex> -n SHA256 --input-file file
+tcli algo digest list
+```
+
+只有一個命令的分類二（如 `keypair`、`params`）沒有第三層。
+
+### 分類一
+
+每個分類一對應一個領域或 crate，看命令就知道來源：
+
+- `tcli util` — 編碼、壓縮與其他工具（tc_encoders、tc_zlib、tc_bzip2、tc_pem）。已有。
+- `tcli algo` — 以名稱呼叫 tc_algo 的演算法：digest、mac、kdf…。已有。
+- `tcli x509` — 憑證與 CRL（tc_x509）。
+- `tcli pkix` — 憑證路徑驗證（tc_pkix）。
+- `tcli pkcs` — PKCS#8、PKCS#10、PKCS#12（tc_pkcs）。
+- `tcli cms` — CMS 簽章、加密與其他內容類型（tc_cms）。
+- `tcli tsp` — RFC 3161 時間戳記（tc_tsp）。
+- `tcli ocsp` — OCSP 請求與回應（tc_ocsp）。
+- `tcli cmp` — 憑證管理協定（tc_cmp）。
+- `tcli crmf` — 憑證請求訊息（tc_crmf）。
+- `tcli pgp` — OpenPGP（tc_openpgp）。
+- `tcli tls` — TLS 用戶端與伺服器（tc_tls），最終目標。
+
+除了 `util`、`algo`，其餘分類一底下的分類二都還沒定。
+
+`algo` 底下的分類二（digest、mac、kdf…）不提到第一層：第一層已有 12 個分類一，再攤平會太多。
+
+### `algo` 的分類二
+
+一個 tc_algo 的 provider 一個子命令，共 14 個：
+
+- `tcli algo digest` — 訊息摘要（`digest()`）。程式已有列出。
+- `tcli algo xof` — 可延伸輸出函式，如 SHAKE（`xof()`）。
+- `tcli algo mac` — MAC（`mac()`）。程式已有列出。
+- `tcli algo cipher` — 串流、區塊、AEAD、IES、非對稱加密（`cipher()`）。
+- `tcli algo wrap` — 金鑰包裝（`wrap()`）。
+- `tcli algo keygen` — 對稱金鑰產生（`key_generator()`）。
+- `tcli algo keypair` — 金鑰對產生（`key_pair_generator()`）。
+- `tcli algo params` — 參數產生，如 DH 群組（`params_generator()`）。
+- `tcli algo agree` — 金鑰協商（`agreement()`）。
+- `tcli algo sign` — 簽章與驗章（`signer()`）。
+- `tcli algo kdf` — 金鑰推導（`kdf()`）。程式已有列出。
+- `tcli algo pbe` — 以密碼為基礎的加密與推導（`pbe()`）。
+- `tcli algo kem` — 金鑰封裝（`kem()`）。
+- `tcli algo drbg` — 確定性亂數產生器（`drbg()`）。
+
+子命令名稱取短：多數沿用 provider 方法名稱，`keygen`、`keypair`、`params`、`agree`、`sign` 是縮短的。
+每個都有 `list` 命令，其餘命令與選項待議。
+
+程式也照這個分：每個分類一一個模組（`util.rs` + `util/`），每個分類二一個檔（`util/hex.rs`），不用 `mod.rs`。
+
+## 參數縮寫
+
+**規則：每個縮寫有固定的功能。** 縮寫只有一個字母（POSIX 的短選項），任何工具都不會把同一個字母
+用在別的功能上。縮寫要保守地給，字母用掉就收不回來；其餘選項只有完整名稱。
+
+所有工具共用同一套縮寫，目前只有三個：
+
+- `-h` — `--help`，說明。
+- `-v` — `--version`，版本。clap 預設是 `-V`，已改成小寫。
+- `-n` — `--name`，演算法名稱，名稱或別名皆可，例如 `-n SHA256`。
+
+## 輸入與輸出選項
+
+每種資料都用同一組形式：`--X` 從命令列給、`--X-file` 從檔案讀寫、`--X-format` 編碼。
+
+- `--input <text>`、`--input-file <path>`、`--input-format raw|hex|base64`（預設 `raw`）——
+  要處理的資料。`--input`、`--input-file` 都省略時讀標準輸入。
+- `--hash <value>`（arg）、`--hash-file <path>`、`--hash-format hex|base64|raw`（預設 `hex`）——
+  `verify` 的預期值，兩種來源擇一。`raw` 只能配 `--hash-file`，命令列放不了二進位。
+- `--output-file <path>`、`--output-format hex|base64|raw`（預設 `hex`）—— 省略 `--output-file`
+  時寫標準輸出。`hex`、`base64` 結尾加換行。
+
+`--input-file`、`--output-file` 是為了 Windows：PowerShell 5.1 的 `>` 會把二進位輸出轉成 UTF-16，
+而 PowerShell 沒有 `<`，二進位資料只靠重導不可靠。
+
+## 退出碼
+
+所有工具共用：
+
+- `0` — 成功；驗證類命令表示驗證通過。
+- `1` — 驗證失敗，例如雜湊值不符。只有驗證類命令會回傳。
+- `2` — 錯誤：未知的演算法名稱、讀寫檔失敗、參數格式不對等，無法得出結果。
+
+照 `diff`、`grep`、`cmp` 的慣例：1 是「結果為否」，2 是「無法判斷」。腳本可以只看是否為 0，
+也可以區分不符與出錯。
+
+## `algo digest`
+
+```text
+tcli algo digest list
+tcli algo digest [hash] -n SHA256 --input-file file
+tcli algo digest -n SHA256 --input-file file --output-format raw --output-file file.bin
+tcli algo digest verify <hash> -n SHA256 --input-file file [--hash-format base64]
+tcli algo digest verify --hash-file file.bin --hash-format raw -n SHA256 --input-file file
+```
+
+- 命令：`hash` 可省略；`verify` 驗證；`list` 列出。
+- `list` 一行一個主要名稱（如 `SHA-512/256`），不列別名；`-n` 仍接受別名。
+- `verify` 相符時不印東西、退出碼 0；不符時在 stderr 印 `tcli: verification failed`、退出碼 1。
+- 命令列的 hash 由 `--hash-format` 指定格式，不從長度猜：寫錯格式時是錯誤（2），不是不符（1）。
+
+## 現有命令
+
+- `tcli util hex [-d] [-u]` — hex 編碼，`-d` 解碼，`-u` 大寫。
+- `tcli util base64 [-d] [--url] [--no-pad]` — Base64，`--url` 用 RFC 4648 base64url，`--no-pad` 去掉 `=`。
+- `tcli util zlib [-d] [--raw] [--level]` — zlib 壓縮，`--raw` 不加標頭與檢查碼。
+- `tcli algo digest [hash|verify|list]` — 見上節。
+- `tcli algo mac list` — 列出 MAC 的主要名稱。
+- `tcli algo kdf list` — 列出 KDF 的主要名稱。
+
+`util` 的命令還是只讀標準輸入、寫標準輸出，`-d`、`-u` 也還沒照新的縮寫規則調整。
+
+## 依賴
+
+這是執行檔，不是函式庫，可以依賴第三方 crate（目前是 clap 4.6 derive，守 1.85），不受函式庫
+「只依賴 tc_*」的規則限制。tc_algo 目前只開常用的 feature，完整度之後再定。
+
+## 待議
+
+- **`util` 的選項**：`-d`、`-u` 違反「縮寫只有 `-h`、`-v`、`-n`」；要改成完整名稱，並加上
+  `--input-file`、`--output-file`。
+- **`--hash` 是 arg 還是選項**：目前是 `verify` 後面的 arg；要不要另外接受 `--hash <value>`。
+- **`--output-format` 與 `--hash-format`**：描述的都是雜湊值的編碼，要合併還是維持兩個。
+- **驗證結果的訊息**：目前只有失敗時印一行；要不要成功也印 `OK`。
+- **`util`、`algo` 以外的分類一**：各自要哪些分類二還沒定。
+- **發行前**：`Cargo.toml` 的 description 還寫「front end to tc_algo」，要改成涵蓋所有分類一。
