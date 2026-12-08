@@ -975,7 +975,9 @@ name = "tc_crypto_cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "rand_core",
  "tc_algo",
+ "tc_asn1 0.3.0",
  "tc_encoders",
  "tc_zlib",
 ]
