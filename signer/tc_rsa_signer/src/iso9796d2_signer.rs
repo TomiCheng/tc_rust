@@ -152,15 +152,14 @@ impl<E: AsymmetricBlockCipher, D: Digest> Iso9796d2Signer<E, D> {
             .position(|byte| byte & 0x0F == 0x0A)
             .unwrap_or(length)
             + 1;
-        let end = length as isize - delta as isize - self.digest.digest_size() as isize;
-        if end - start as isize <= 0 {
+        let Some(end) = (length - delta).checked_sub(self.digest.digest_size()) else {
+            return Ok(None);
+        };
+        let full = block[0] & 0x20 == 0;
+        if start > end || (start == end && !full) {
             return Ok(None);
         }
-        Ok(Some(Recoverable {
-            start,
-            end: end as usize,
-            full: block[0] & 0x20 == 0,
-        }))
+        Ok(Some(Recoverable { start, end, full }))
     }
 
     /// BC 的 `IsSameAs`：輸入的訊息前段與還原的訊息是否相同；比較不會提早結束。變動時間：

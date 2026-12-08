@@ -347,9 +347,6 @@ where
     /// 結束。
     fn verify_signature(&mut self, signature: &[u8]) -> Result<bool, Self::Error> {
         let state = self.verifying()?;
-        let digest_size = self.digest.digest_size();
-        let mut m2_hash = vec![0u8; digest_size];
-        self.digest.do_final(&mut m2_hash);
         match &self.pre {
             None => {
                 if self.recover(state, signature).is_err() {
@@ -362,6 +359,9 @@ where
             }
             Some(_) => {}
         }
+        let digest_size = self.digest.digest_size();
+        let mut m2_hash = vec![0u8; digest_size];
+        self.digest.do_final(&mut m2_hash);
         let Pre {
             block,
             start,

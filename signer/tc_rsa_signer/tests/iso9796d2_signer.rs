@@ -294,6 +294,48 @@ fn a_short_partial_and_a_full_message_recover_as_in_bouncy_castle() {
 }
 
 #[test]
+fn scheme_1_signs_verifies_and_recovers_an_empty_message() {
+    let (public, private) = keys(MOD13, "010001", PRI13);
+    for mut signer in [
+        Iso9796d2Signer::new(RsaEngine::new(), Sha256Digest::default()),
+        Iso9796d2Signer::implicit(RsaEngine::new(), Sha256Digest::default()),
+    ] {
+        let signature = sign(&mut signer, &private, &[]);
+        assert!(verify(&mut signer, &public, &[], &signature));
+        assert!(signer.has_full_message());
+        assert_eq!(signer.recovered_message(), Some(&[][..]));
+        assert!(!verify(&mut signer, &public, b"nonempty", &signature));
+
+        signer.init(&public).unwrap();
+        signer.update_with_recovered_message(&signature).unwrap();
+        assert!(signer.verify_signature(&signature).unwrap());
+        assert_eq!(signer.recovered_message(), Some(&[][..]));
+    }
+}
+
+#[test]
+fn scheme_2_preserves_the_unrecovered_message_when_given_a_different_signature() {
+    let (public, private) = keys(MOD13, "010001", PRI13);
+    let message = [0x5a; 200];
+    let mut signer =
+        Iso9796d2PssSigner::new(RsaEngine::new(), Sha256Digest::default(), 20, rand::rng());
+    let signature = sign(&mut signer, &private, &message);
+    let different = sign(&mut signer, &private, b"a different message");
+
+    signer.init(&public).unwrap();
+    signer.update_with_recovered_message(&signature).unwrap();
+    assert!(!signer.has_full_message());
+    let recovered_length = signer.recovered_message().unwrap().len();
+    assert!(recovered_length < message.len());
+    signer.update(&message[recovered_length..]).unwrap();
+    assert_eq!(
+        signer.verify_signature(&different),
+        Err(Iso9796d2Error::DifferentSignature)
+    );
+    assert!(signer.verify_signature(&signature).unwrap());
+}
+
+#[test]
 fn malformed_signatures_are_rejected() {
     let (public, _) = keys(MOD3, PUB3, PRI3);
     let length = MOD3.len() / 2;
