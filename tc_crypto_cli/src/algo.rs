@@ -1,6 +1,7 @@
 mod digest;
 mod drbg;
 mod mac;
+mod param;
 mod xof;
 
 use std::io::{self, Write};
@@ -34,15 +35,22 @@ pub(crate) enum ListOnly {
     List(ListArgs),
 }
 
-// 一行一組（名稱, 值），每行固定兩欄，grep 第二欄就能反查名稱
+// 一行一組（名稱, 值）：第一個空白之前是名稱，之後全部是值；grep 值就能反查名稱
 #[derive(Args)]
+#[command(group = clap::ArgGroup::new("detail").args(["aliases", "oids", "params"]))]
 pub(crate) struct ListArgs {
+    /// List only this algorithm, by name, alias or OID
+    #[arg(short, long)]
+    name: Option<String>,
     /// Print one line per alias: the name, then the alias
-    #[arg(long, conflicts_with = "oids")]
+    #[arg(long)]
     aliases: bool,
     /// Print one line per OID: the name, then the OID
     #[arg(long)]
     oids: bool,
+    /// Print one line per param that -p takes: the name, then the param
+    #[arg(long)]
+    params: bool,
 }
 
 pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
@@ -53,7 +61,11 @@ pub(crate) fn run(command: AlgoCommand) -> io::Result<ExitCode> {
         AlgoCommand::Mac(args) => return mac::run(*args),
         AlgoCommand::Kdf {
             command: ListOnly::List(args),
-        } => list(algo.kdf().algorithms().map(|e| e as &dyn EntryBase), &args)?,
+        } => list(
+            algo.kdf().algorithms().map(|e| e as &dyn EntryBase),
+            &args,
+            &[],
+        )?,
         AlgoCommand::Drbg(args) => return drbg::run(*args),
     }
     Ok(ExitCode::SUCCESS)
@@ -65,23 +77,59 @@ fn lookup<T>(
     by_name: impl FnOnce(&str) -> Result<T, AlgoError>,
     by_oid: impl FnOnce(&Asn1Oid) -> Result<T, AlgoError>,
 ) -> io::Result<T> {
-    let oid = name
-        .bytes()
-        .all(|b| b.is_ascii_digit() || b == b'.')
-        .then(|| name.parse::<Asn1Oid>().ok())
-        .flatten();
-    let found = match oid {
+    let found = match parse_oid(name) {
         Some(oid) => by_oid(&oid),
         None => by_name(name),
     };
     found.map_err(|error| io::Error::other(format!("{name}: {error}")))
 }
 
-fn list<'a>(entries: impl Iterator<Item = &'a dyn EntryBase>, args: &ListArgs) -> io::Result<()> {
+fn parse_oid(name: &str) -> Option<Asn1Oid> {
+    name.bytes()
+        .all(|b| b.is_ascii_digit() || b == b'.')
+        .then(|| name.parse().ok())
+        .flatten()
+}
+
+// -n 對到的列，比對方式同 lookup
+fn matches(entry: &dyn EntryBase, name: &str) -> bool {
+    match parse_oid(name) {
+        Some(oid) => entry.oids().contains(&oid),
+        None => entry.matches_name(name),
+    }
+}
+
+// 列的正式名稱，給 -p 查表
+fn canonical_name<'a>(
+    mut entries: impl Iterator<Item = &'a dyn EntryBase>,
+    name: &str,
+) -> io::Result<&'a str> {
+    entries
+        .find(|entry| matches(*entry, name))
+        .map(|entry| entry.name())
+        .ok_or_else(|| io::Error::other(format!("{name}: unknown algorithm")))
+}
+
+fn list<'a>(
+    entries: impl Iterator<Item = &'a dyn EntryBase>,
+    args: &ListArgs,
+    params: &[param::AlgoParams],
+) -> io::Result<()> {
+    let entries: Vec<_> = match &args.name {
+        Some(name) => entries.filter(|entry| matches(*entry, name)).collect(),
+        None => entries.collect(),
+    };
+    if let (Some(name), true) = (&args.name, entries.is_empty()) {
+        return Err(io::Error::other(format!("{name}: unknown algorithm")));
+    }
     let mut out = io::stdout().lock();
     for entry in entries {
         let name = entry.name();
-        if args.aliases {
+        if args.params {
+            for spec in param::find(params, name).map_or(&[][..], |entry| entry.params) {
+                writeln!(out, "{name} {spec}")?;
+            }
+        } else if args.aliases {
             for alias in entry.aliases() {
                 writeln!(out, "{name} {alias}")?;
             }

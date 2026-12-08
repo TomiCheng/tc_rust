@@ -92,7 +92,11 @@ pub(crate) fn run(args: MacArgs) -> io::Result<ExitCode> {
         Some(MacCommand::Verify(args)) => verify(args),
         Some(MacCommand::List(args)) => {
             let algo = DefaultAlgoBuilder::default().build();
-            super::list(algo.mac().algorithms().map(|e| e as &dyn EntryBase), &args)?;
+            super::list(
+                algo.mac().algorithms().map(|e| e as &dyn EntryBase),
+                &args,
+                &[],
+            )?;
             Ok(ExitCode::SUCCESS)
         }
     }

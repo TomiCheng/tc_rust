@@ -52,7 +52,11 @@ pub(crate) fn run(args: DrbgArgs) -> io::Result<ExitCode> {
         Some(DrbgCommand::Generate(args)) => generate(args),
         Some(DrbgCommand::List(args)) => {
             let algo = DefaultAlgoBuilder::default().build();
-            super::list(algo.drbg().algorithms().map(|e| e as &dyn EntryBase), &args)?;
+            super::list(
+                algo.drbg().algorithms().map(|e| e as &dyn EntryBase),
+                &args,
+                &[],
+            )?;
             Ok(ExitCode::SUCCESS)
         }
     }

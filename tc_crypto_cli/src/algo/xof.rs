@@ -41,6 +41,9 @@ struct HashArgs {
     /// Number of bytes to output; the XOF's digest size when left out
     #[arg(long)]
     length: Option<usize>,
+    /// A param as NAME=VALUE, repeatable; list --params shows what each XOF takes
+    #[arg(short, long, value_name = "NAME=VALUE")]
+    param: Vec<String>,
     /// File to write the hash to, instead of standard output
     #[arg(long)]
     output_file: Option<PathBuf>,
@@ -67,6 +70,9 @@ struct VerifyArgs {
     name: String,
     #[command(flatten)]
     input: InputArgs,
+    /// A param as NAME=VALUE, repeatable; list --params shows what each XOF takes
+    #[arg(short, long, value_name = "NAME=VALUE")]
+    param: Vec<String>,
 }
 
 pub(crate) fn run(args: XofArgs) -> io::Result<ExitCode> {
@@ -76,7 +82,11 @@ pub(crate) fn run(args: XofArgs) -> io::Result<ExitCode> {
         Some(XofCommand::Verify(args)) => verify(args),
         Some(XofCommand::List(args)) => {
             let algo = DefaultAlgoBuilder::default().build();
-            super::list(algo.xof().algorithms().map(|e| e as &dyn EntryBase), &args)?;
+            super::list(
+                algo.xof().algorithms().map(|e| e as &dyn EntryBase),
+                &args,
+                super::param::XOF,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -84,7 +94,7 @@ pub(crate) fn run(args: XofArgs) -> io::Result<ExitCode> {
 
 fn hash(args: HashArgs) -> io::Result<ExitCode> {
     let name = args.name.unwrap_or_default();
-    let value = compute(&name, &args.input, args.length)?;
+    let value = compute(&name, &args.input, &args.param, args.length)?;
     data::write_output(
         args.output_file.as_deref(),
         &args.output_format.encode(&value),
@@ -99,11 +109,16 @@ fn verify(args: VerifyArgs) -> io::Result<ExitCode> {
         args.hash_file.as_deref(),
         args.hash_format,
     )?;
-    let actual = compute(&args.name, &args.input, Some(expected.len()))?;
+    let actual = compute(&args.name, &args.input, &args.param, Some(expected.len()))?;
     Ok(data::verdict(actual == expected))
 }
 
-fn compute(name: &str, input: &InputArgs, length: Option<usize>) -> io::Result<Vec<u8>> {
+fn compute(
+    name: &str,
+    input: &InputArgs,
+    params: &[String],
+    length: Option<usize>,
+) -> io::Result<Vec<u8>> {
     let algo = DefaultAlgoBuilder::default().build();
     let provider = algo.xof();
     let mut xof = super::lookup(
@@ -111,6 +126,14 @@ fn compute(name: &str, input: &InputArgs, length: Option<usize>) -> io::Result<V
         |n| provider.get_by_name(n),
         |o| provider.get_by_oid(o),
     )?;
+    // 沒有 -p 就不 init，用列的預設
+    if !params.is_empty() {
+        let canonical =
+            super::canonical_name(provider.algorithms().map(|e| e as &dyn EntryBase), name)?;
+        let params = super::param::build(super::param::XOF, canonical, params)?;
+        xof.init(params.as_ref())
+            .map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+    }
     input.read_into(&mut |chunk| xof.try_update(chunk).map_err(io::Error::other))?;
     let length = length.unwrap_or_else(|| xof.digest_size());
     xof.finalize_len(length).map_err(io::Error::other)

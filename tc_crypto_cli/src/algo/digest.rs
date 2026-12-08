@@ -75,6 +75,7 @@ pub(crate) fn run(args: DigestArgs) -> io::Result<ExitCode> {
             super::list(
                 algo.digest().algorithms().map(|e| e as &dyn EntryBase),
                 &args,
+                &[],
             )?;
             Ok(ExitCode::SUCCESS)
         }
