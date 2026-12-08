@@ -2,8 +2,8 @@ use tc_asn1::Asn1Oid;
 
 use crate::DhKekParams;
 
-/// Borrowed [`DhKekParams`]. The caller owns the bytes and wipes them; nothing is checked here,
-/// [`DhKek`](crate::DhKek) accepts any parameters in `init`, as BC does.
+/// Borrowed [`DhKekParams`]. The caller owns the bytes and wipes them.
+/// [`DhKek`](crate::DhKek) validates ZZ and partyAInfo during `init`.
 #[derive(Clone, Copy)]
 pub struct DhKekParamsRef<'a> {
     algorithm: &'a Asn1Oid,

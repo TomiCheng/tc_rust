@@ -10,7 +10,8 @@ pub trait DhKekParams {
     /// length asked of `generate_bytes`; nothing checks that.
     fn key_size(&self) -> u32;
 
-    /// The shared secret ZZ, BC's `Z`. Secret material: avoid logging it or keeping copies.
+    /// The nonempty shared secret ZZ, BC's `Z`. Preserve the leading zeros of the
+    /// modulus-width representation. Secret material: avoid logging it or keeping copies.
     fn z(&self) -> &[u8];
 
     /// Party A's user keying material, BC's `ExtraInfo`, written into `partyAInfo`. Empty when

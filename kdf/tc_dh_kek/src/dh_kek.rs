@@ -1,14 +1,13 @@
-use core::convert::Infallible;
 use std::vec;
 use std::vec::Vec;
 
 use tc_asn1::{Asn1OctetString, Asn1Oid, Encode, EncodingOptions};
 use tc_asn1_x9::kdf::{KeySpecificInfo, OtherInfo};
 use tc_digest::Digest;
-use tc_kdf::{Kdf, KdfError, KdfInit};
-use tc_zeroize::Zeroize;
+use tc_kdf::{Kdf, KdfInit};
+use tc_zeroize::{Zeroize, Zeroizing};
 
-use crate::DhKekParams;
+use crate::{DhKekError, DhKekParams};
 
 /// The RFC 2631 Diffie-Hellman KEK derivation, BC's `DHKekGenerator`: block `i` is
 /// `Hash(ZZ || DER(OtherInfo))`, with `i` as the `KeySpecificInfo` counter, starting at 1.
@@ -49,37 +48,51 @@ impl<D, P> KdfInit<P> for DhKek<D>
 where
     P: DhKekParams + ?Sized,
 {
-    type Error = Infallible;
+    type Error = DhKekError;
 
-    /// Copies the parameters. Any parameters are accepted, as in BC. Constant time with respect
-    /// to ZZ.
-    fn init(&mut self, params: &P) -> Result<(), Infallible> {
+    /// Copies a nonempty ZZ and optional 64-byte partyAInfo. A failed initialization preserves
+    /// the previous parameters. Constant time with respect to the bytes of ZZ.
+    fn init(&mut self, params: &P) -> Result<(), DhKekError> {
+        let z = params.z();
+        if z.is_empty() {
+            return Err(DhKekError::EmptySharedSecret);
+        }
+        let extra_info = params.extra_info();
+        if !extra_info.is_empty() && extra_info.len() != 64 {
+            return Err(DhKekError::InvalidPartyAInfoLength);
+        }
         self.parameters = Some(Parameters {
             algorithm: params.algorithm().clone(),
             key_size: params.key_size(),
-            z: params.z().to_vec(),
-            extra_info: params.extra_info().to_vec(),
+            z: z.to_vec(),
+            extra_info: extra_info.to_vec(),
         });
         Ok(())
     }
 }
 
 impl<D: Digest> Kdf for DhKek<D> {
-    type Error = KdfError;
+    type Error = DhKekError;
 
-    /// Fills `output` from the first block on. Fails before `init`, or when `output` is longer
-    /// than `(2^32 - 1) * digest size` bytes. Constant time with respect to ZZ when the digest
-    /// is; the output length and the public parameters decide the work.
-    fn generate_bytes(&mut self, output: &mut [u8]) -> Result<usize, KdfError> {
-        let parameters = self.parameters.as_ref().ok_or(KdfError::NotInitialised)?;
-        let digest_size = self.digest.digest_size();
-        if output.len() as u64 > u64::from(u32::MAX) * digest_size as u64 {
-            return Err(KdfError::OutputTooLong);
+    /// Fills `output` from the first block on. Fails before `init`, when a nonempty output is
+    /// requested with a digest that does not have a fixed, nonzero size, or when more than
+    /// `(2^32 - 1) * digest size` bytes are requested. Constant time with respect to ZZ when the digest is.
+    fn generate_bytes(&mut self, output: &mut [u8]) -> Result<usize, DhKekError> {
+        let parameters = self.parameters.as_ref().ok_or(DhKekError::NotInitialised)?;
+        if output.is_empty() {
+            return Ok(0);
         }
         self.digest.reset();
+        let digest_size = self.digest.digest_size();
+        if digest_size == 0 {
+            return Err(DhKekError::InvalidDigestSize);
+        }
+        if output.len().div_ceil(digest_size) > u32::MAX as usize {
+            return Err(DhKekError::OutputTooLong);
+        }
 
         let supp_pub_info = Asn1OctetString::new(&parameters.key_size.to_be_bytes());
-        let mut last = Vec::new();
+        let mut digest_output = Zeroizing::new(vec![0; digest_size]);
         for (index, block) in output.chunks_mut(digest_size).enumerate() {
             // 上面的長度上限保證 index + 1 放得進 u32。
             let counter = index as u32 + 1;
@@ -95,15 +108,15 @@ impl<D: Digest> Kdf for DhKek<D> {
 
             self.digest.update(&parameters.z);
             self.digest.update(&other_info);
-            if block.len() == digest_size {
-                self.digest.do_final(block);
-            } else {
-                last = vec![0; digest_size];
-                self.digest.do_final(&mut last);
-                block.copy_from_slice(&last[..block.len()]);
+            if self.digest.digest_size() != digest_size {
+                self.digest.reset();
+                return Err(DhKekError::InvalidDigestSize);
             }
+            if self.digest.do_final(&mut digest_output) != digest_size {
+                return Err(DhKekError::InvalidDigestSize);
+            }
+            block.copy_from_slice(&digest_output[..block.len()]);
         }
-        last.zeroize();
         Ok(output.len())
     }
 }

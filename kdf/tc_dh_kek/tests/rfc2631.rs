@@ -2,8 +2,9 @@
 //! around them.
 
 use tc_asn1::Asn1Oid;
-use tc_dh_kek::{DhKek, DhKekParamsRef};
-use tc_kdf::{Kdf, KdfError, KdfInit};
+use tc_dh_kek::{DhKek, DhKekError, DhKekParamsRef};
+use tc_digest::{Digest, util::NullDigest};
+use tc_kdf::{Kdf, KdfInit};
 use tc_sha::Sha1Digest;
 
 fn hex(text: &str) -> Vec<u8> {
@@ -79,7 +80,10 @@ fn every_call_starts_over_so_shorter_outputs_are_prefixes_of_longer_ones() {
 fn generating_before_init_fails_and_a_new_init_replaces_the_parameters() {
     let mut kek = DhKek::new(Sha1Digest::new());
     let mut out = [0u8; 16];
-    assert_eq!(kek.generate_bytes(&mut out), Err(KdfError::NotInitialised));
+    assert_eq!(
+        kek.generate_bytes(&mut out),
+        Err(DhKekError::NotInitialised)
+    );
 
     let zz = hex(ZZ);
     let des = oid(CMS3DES_WRAP);
@@ -106,4 +110,61 @@ fn an_empty_output_succeeds_without_hashing() {
     kek.init(&DhKekParamsRef::new(&algorithm, 192, &zz))
         .unwrap();
     assert_eq!(kek.generate_bytes(&mut []), Ok(0));
+}
+
+#[test]
+fn empty_shared_secrets_are_rejected() {
+    let algorithm = oid(CMS3DES_WRAP);
+    let mut kek = DhKek::new(Sha1Digest::new());
+    assert_eq!(
+        kek.init(&DhKekParamsRef::new(&algorithm, 192, &[])),
+        Err(DhKekError::EmptySharedSecret)
+    );
+    assert_eq!(
+        kek.generate_bytes(&mut [0; 24]),
+        Err(DhKekError::NotInitialised)
+    );
+}
+
+#[test]
+fn an_invalid_party_a_info_length_does_not_replace_the_previous_parameters() {
+    let algorithm = oid(CMS3DES_WRAP);
+    let zz = hex(ZZ);
+    let params = DhKekParamsRef::new(&algorithm, 192, &zz);
+    let mut kek = DhKek::new(Sha1Digest::new());
+    kek.init(&params).unwrap();
+    for length in [1, 63, 65] {
+        let party_a_info = vec![0; length];
+        assert_eq!(
+            kek.init(&DhKekParamsRef::with_extra_info(
+                &algorithm,
+                192,
+                &zz,
+                &party_a_info
+            )),
+            Err(DhKekError::InvalidPartyAInfoLength)
+        );
+    }
+    let mut output = [0; 24];
+    assert_eq!(kek.generate_bytes(&mut output), Ok(24));
+    assert_eq!(output.as_slice(), derive(&params, 24));
+}
+
+#[test]
+fn a_pass_through_digest_is_rejected_even_with_buffered_input() {
+    let algorithm = oid(CMS3DES_WRAP);
+    let zz = hex(ZZ);
+    let mut digest = NullDigest::new();
+    digest.update(&[0; 128]);
+    let mut kek = DhKek::new(digest);
+    kek.init(&DhKekParamsRef::new(&algorithm, 192, &zz))
+        .unwrap();
+
+    assert_eq!(kek.generate_bytes(&mut []), Ok(0));
+    let mut output = [0xa5; 24];
+    assert_eq!(
+        kek.generate_bytes(&mut output),
+        Err(DhKekError::InvalidDigestSize)
+    );
+    assert_eq!(output, [0xa5; 24]);
 }

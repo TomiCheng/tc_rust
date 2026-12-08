@@ -24,7 +24,9 @@
 //! ```
 
 mod dh_kek;
+mod error;
 mod params;
 
 pub use dh_kek::DhKek;
+pub use error::DhKekError;
 pub use params::{DhKekParams, DhKekParamsRef};

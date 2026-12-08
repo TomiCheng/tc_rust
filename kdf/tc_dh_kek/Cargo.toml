@@ -17,4 +17,5 @@ tc_kdf = "0.1.0"
 tc_zeroize = { version = "0.1.0", features = ["alloc"] }
 
 [dev-dependencies]
+tc_digest = { version = "0.1.0", features = ["alloc"] }
 tc_sha = "0.1.1"
