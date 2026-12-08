@@ -135,10 +135,11 @@ impl<E, D: Digest + Clone + Display, R> Iso9796d2PssSigner<E, D, R> {
 
 impl<E, D, R> Iso9796d2PssSigner<E, D, R> {
     /// BC 以 `ParametersWithSalt` 給的固定 salt：簽章時用它，不再抽取；salt 長度隨之改變。
-    /// 驗證一律用區塊裡的 salt。常數時間。
+    /// 驗證一律用區塊裡的 salt。需重新 `init`。常數時間。
     pub fn with_salt(mut self, salt: Vec<u8>) -> Self {
         self.salt_length = salt.len();
         self.salt = Some(salt);
+        self.state = None;
         self
     }
 }

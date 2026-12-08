@@ -117,18 +117,20 @@ impl<E, D, M, R, C> PssSigner<E, D, M, R, C> {
         }
     }
 
-    /// 改用 `salt_length` 位元組的隨機 salt；金鑰放不下時 `init` 回傳 `KeyTooSmall`。
+    /// 改用 `salt_length` 位元組的隨機 salt。需重新 `init`，金鑰放不下時回傳 `KeyTooSmall`。
     /// 常數時間。
     pub fn with_salt_length(mut self, salt_length: usize) -> Self {
         self.salt_length = salt_length;
         self.salt = None;
+        self.state = None;
         self
     }
 
-    /// 改用固定的 salt，不再抽取；驗證時也以它重算 M'。常數時間。
+    /// 改用固定的 salt，驗證時也要求解出的 salt 相同。需重新 `init`。常數時間。
     pub fn with_salt(mut self, salt: Vec<u8>) -> Self {
         self.salt_length = salt.len();
         self.salt = Some(salt);
+        self.state = None;
         self
     }
 
@@ -294,10 +296,15 @@ where
         if block[..separator].iter().any(|&byte| byte != 0) || block[separator] != 0x01 {
             return Ok(false);
         }
-        match &self.salt {
-            Some(salt) => m_dash[8 + h_len..].copy_from_slice(salt),
-            None => m_dash[8 + h_len..].copy_from_slice(&block[db_len - s_len..db_len]),
+        let salt = &block[db_len - s_len..db_len];
+        if self
+            .salt
+            .as_ref()
+            .is_some_and(|fixed| !fixed_time_eq(fixed, salt))
+        {
+            return Ok(false);
         }
+        m_dash[8 + h_len..].copy_from_slice(salt);
         let mut h = vec![0u8; h_len];
         self.digest.update(&m_dash);
         self.digest.do_final(&mut h);

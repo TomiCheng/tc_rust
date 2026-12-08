@@ -185,6 +185,24 @@ fn scheme_2_and_3_match_bouncy_castle_tests_6_to_9() {
 }
 
 #[test]
+fn changing_the_fixed_salt_requires_initialization_in_iso9796d2_pss() {
+    let (_, private) = keys(MOD6, PUB6, PRI6);
+    let mut signer =
+        Iso9796d2PssSigner::implicit(RsaEngine::new(), Sha1Digest::default(), 20, rand::rng());
+    signer.init(&private).unwrap();
+
+    let mut signer = signer.with_salt(vec![0; 128]);
+    assert!(matches!(
+        signer.generate_signature(&mut [0; 128]),
+        Err(Iso9796d2Error::NotInitialized)
+    ));
+    assert!(matches!(
+        signer.init(&private),
+        Err(Iso9796d2Error::KeyTooSmall)
+    ));
+}
+
+#[test]
 fn messages_one_byte_longer_or_shorter_do_not_verify_in_either_scheme() {
     let (public, private) = keys(MOD10, "10001", PRI10);
     let m1 = [1, 2, 3, 4, 5, 6, 7, 8, 9];

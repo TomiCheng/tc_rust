@@ -7,7 +7,7 @@ use tc_bigint::PaddedBigUint;
 use tc_digest::Digest;
 use tc_keccak::ShakeDigest;
 use tc_rsa::{RsaEngine, RsaKey, RsaKeyOwned, RsaPrivateCrtKeyOwned};
-use tc_rsa_signer::{Mgf1, PssSigner, PssSignerError, XofMgf};
+use tc_rsa_signer::{MaskGenerator, Mgf1, PssSigner, PssSignerError, XofMgf};
 use tc_sha::{Sha1Digest, Sha256Digest};
 use tc_signer::{Signer, SignerInit};
 
@@ -253,6 +253,63 @@ fn a_fixed_salt_verifies_only_with_the_same_salt() {
         &message,
         &signature
     ));
+}
+
+#[test]
+fn fixed_salt_verification_rejects_an_inconsistent_encoded_salt() {
+    struct ChangeSalt(Mgf1<Sha1Digest>);
+
+    impl MaskGenerator for ChangeSalt {
+        fn generate(&mut self, seed: &[u8], mask: &mut [u8]) {
+            self.0.generate(seed, mask);
+            *mask.last_mut().unwrap() ^= 1;
+        }
+    }
+
+    let message = b"fixed salt";
+    let salt = vec![0x5a; 20];
+    let signature = sign(
+        sha1_signer()
+            .with_salt(salt.clone())
+            .with_mask(ChangeSalt(Mgf1::new(Sha1Digest::default()))),
+        &private_key(&KEY1),
+        message,
+    );
+    assert!(!verify(
+        sha1_signer().with_salt(salt),
+        &public_key(&KEY1),
+        message,
+        &signature,
+    ));
+}
+
+#[test]
+fn changing_the_salt_requires_initialization_for_signing_and_verification() {
+    let private = private_key(&KEY1);
+    let public = public_key(&KEY1);
+
+    let mut signer = sha1_signer();
+    signer.init(&private).unwrap();
+    let mut signer = signer.with_salt_length(110);
+    assert_eq!(
+        signer.generate_signature(&mut [0; 128]),
+        Err(PssSignerError::NotInitialized)
+    );
+    assert_eq!(signer.init(&private), Err(PssSignerError::KeyTooSmall));
+
+    let mut verifier = sha1_signer();
+    verifier.init(&public).unwrap();
+    let mut verifier = verifier.with_salt(vec![0x5a; 20]);
+    assert_eq!(
+        verifier.verify_signature(&[0; 128]),
+        Err(PssSignerError::NotInitialized)
+    );
+    let signature = sign(
+        sha1_signer().with_salt(vec![0x5a; 20]),
+        &private,
+        b"fixed salt",
+    );
+    assert!(verify(verifier, &public, b"fixed salt", &signature));
 }
 
 #[test]
