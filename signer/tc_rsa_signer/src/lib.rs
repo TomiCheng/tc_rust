@@ -63,6 +63,8 @@
 //! ```
 
 mod error;
+mod generic_error;
+mod generic_signer;
 mod iso9796d2_error;
 mod iso9796d2_pss_signer;
 mod iso9796d2_signer;
@@ -75,6 +77,8 @@ mod x931_error;
 mod x931_signer;
 
 pub use error::RsaDigestSignerError;
+pub use generic_error::GenericSignerError;
+pub use generic_signer::GenericSigner;
 pub use iso9796d2_error::Iso9796d2Error;
 pub use iso9796d2_pss_signer::Iso9796d2PssSigner;
 pub use iso9796d2_signer::Iso9796d2Signer;

@@ -1,4 +1,4 @@
-const METHODS: [&str; 22] = [
+const METHODS: [&str; 24] = [
     "fmt",
     "init",
     "max_signature_size",
@@ -21,6 +21,8 @@ const METHODS: [&str; 22] = [
     "recovered_message",
     "update_with_recovered_message",
     "trailer_length",
+    "finish_hash",
+    "left_padded",
 ];
 
 fn checked(line: &str) -> bool {
@@ -65,10 +67,16 @@ fn missing_timing_docs(source: &str) -> (usize, Vec<String>) {
     (count, missing)
 }
 
-/// 只掃描 PSS、X9.31 與 ISO 9796-2 的檔案；`RsaDigestSigner` 早於這個慣例，doc 是英文。
+/// 只掃描 GenericSigner、PSS、X9.31 與 ISO 9796-2 的檔案；`RsaDigestSigner` 早於這個慣例，doc 是英文。
 #[test]
 fn every_public_method_and_helper_states_constant_or_variable_time() {
     for (name, source, minimum) in [
+        (
+            "generic_signer.rs",
+            include_str!("../src/generic_signer.rs"),
+            9,
+        ),
+        ("generic_error.rs", include_str!("../src/generic_error.rs"), 1),
         ("pss_signer.rs", include_str!("../src/pss_signer.rs"), 12),
         (
             "mask_generator.rs",
