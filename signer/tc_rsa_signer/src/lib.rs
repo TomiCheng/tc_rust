@@ -31,6 +31,36 @@
 //! assert!(signer.verify_signature(&signature[..len])?);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! An ISO/IEC 9796-2 signature carries the message itself, as much of it as fits, so a short
+//! message needs to travel only as its signature:
+//!
+//! ```
+//! use tc_asym_cipher::{KeyPairGenerator, KeyPairGeneratorInit};
+//! use tc_rsa::{RsaEngine, RsaKeyGenerationParams, RsaKeyGenerator};
+//! use tc_rsa_signer::Iso9796d2Signer;
+//! use tc_sha::Sha256Digest;
+//! use tc_signer::{Signer, SignerInit, SignerWithRecovery};
+//!
+//! let mut generator = RsaKeyGenerator::new(rand::rng());
+//! generator.init(&RsaKeyGenerationParams::new())?;
+//! let (public_key, private_key) = generator.generate_key_pair()?;
+//! let mut signer = Iso9796d2Signer::new(RsaEngine::new(), Sha256Digest::new());
+//!
+//! // Alice signs, and sends Bob the signature alone.
+//! signer.init(&private_key)?;
+//! signer.update(b"pay Bob 10 coins")?;
+//! let mut signature = vec![0; signer.max_signature_size()];
+//! let len = signer.generate_signature(&mut signature)?;
+//! signature.truncate(len);
+//!
+//! // Bob checks the signature, and reads the message out of it.
+//! signer.init(&public_key)?;
+//! assert!(signer.verify_signature(&signature)?);
+//! assert!(signer.has_full_message());
+//! assert_eq!(signer.recovered_message(), Some(&b"pay Bob 10 coins"[..]));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 mod error;
 mod iso9796d2_error;
