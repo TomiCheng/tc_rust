@@ -46,6 +46,7 @@ pub struct GenericSigner<E, D> {
     engine: E,
     digest: D,
     signing: Option<bool>,
+    exact_verification: bool,
 }
 
 impl<E, D> GenericSigner<E, D> {
@@ -55,7 +56,15 @@ impl<E, D> GenericSigner<E, D> {
             engine,
             digest,
             signing: None,
+            exact_verification: false,
         }
+    }
+
+    /// 驗章時逐位元組比對解出的區塊與雜湊，包含前導零。適用於保留完整輸入的編碼，
+    /// 例如 PKCS#1 v1.5。常數時間。
+    pub fn with_exact_verification(mut self) -> Self {
+        self.exact_verification = true;
+        self
     }
 }
 
@@ -98,11 +107,14 @@ where
 impl<E: AsymmetricBlockCipher, D: Digest> Signer for GenericSigner<E, D> {
     type Error = GenericSignerError<E::Error>;
 
-    /// BC 的 `GetMaxSignatureSize`：引擎的輸出區塊長度。`init` 之前 panic，如 `Signer`
+    /// 簽章時取引擎的輸出區塊長度，驗章時取輸入區塊長度。`init` 之前 panic，如 `Signer`
     /// 所允許。常數時間。
     fn max_signature_size(&self) -> usize {
-        self.signing.expect("the signer is initialized");
-        self.engine.output_block_size()
+        if self.signing.expect("the signer is initialized") {
+            self.engine.output_block_size()
+        } else {
+            self.engine.input_block_size()
+        }
     }
 
     /// 把 `input` 加進雜湊；`init` 之前回傳 `NotInitialized`。常數時間程度同雜湊。
@@ -113,12 +125,16 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for GenericSigner<E, D> {
     }
 
     /// BC 的 `GenerateSignature`：把雜湊交給引擎，寫進 `output`。以公鑰初始化時回傳
-    /// `NotForSigning`，引擎拒絕時回傳它的錯誤。常數時間；引擎另計。
+    /// `NotForSigning`，引擎拒絕時回傳它的錯誤。輸出空間不足時保留訊息供重試。
+    /// 常數時間；引擎另計。
     fn generate_signature(&mut self, output: &mut [u8]) -> Result<usize, Self::Error> {
         match self.signing {
             None => return Err(GenericSignerError::NotInitialized),
             Some(false) => return Err(GenericSignerError::NotForSigning),
             Some(true) => {}
+        }
+        if output.len() < self.engine.output_block_size() {
+            return Err(GenericSignerError::OutputTooShort);
         }
         let hash = self.finish_hash();
         self.engine
@@ -127,7 +143,7 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for GenericSigner<E, D> {
     }
 
     /// BC 的 `VerifySignature`：以引擎解開簽章，與雜湊補成同寬後以 `fixed_time_eq` 比對。
-    /// BC 的引擎解密時去掉前導零，只有比雜湊短的情形；tc 的 RSA 引擎保留前導零，輸出
+    /// 啟用逐位元組比對時，解出的區塊與雜湊直接比對。BC 的引擎解密時去掉前導零，只有比雜湊短的情形；tc 的 RSA 引擎保留前導零，輸出
     /// 比雜湊長，所以兩邊都補。引擎拒絕的簽章回傳 `false`。雜湊先收尾，引擎失敗也不會把這則訊息留給下一次。
     /// 以私鑰初始化時回傳 `NotForVerifying`。變動時間：只能用於公開值，簽章與訊息是
     /// 公開的。
@@ -138,13 +154,17 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for GenericSigner<E, D> {
             Some(false) => {}
         }
         let hash = self.finish_hash();
-        let mut block = vec![0; self.engine.output_block_size()];
+        let mut block = Zeroizing::new(vec![0; self.engine.output_block_size()]);
         let Ok(length) = self.engine.process_block(signature, &mut block) else {
             return Ok(false);
         };
+        let decoded = &block[..length];
+        if self.exact_verification {
+            return Ok(fixed_time_eq(decoded, &hash));
+        }
         Ok(fixed_time_eq(
-            &left_padded(&block[..length], hash.len()),
-            &left_padded(&hash, length),
+            &left_padded(decoded, hash.len()),
+            &left_padded(&hash, decoded.len()),
         ))
     }
 

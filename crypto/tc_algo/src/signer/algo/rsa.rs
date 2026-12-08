@@ -2,21 +2,15 @@ use std::sync::Arc;
 
 use rand_core::CryptoRng;
 use tc_asn1_x509::alg::AlgorithmIdentifier;
-use tc_asym_cipher::{
-    AsymmetricBlockCipher, AsymmetricBlockCipherInit, AsymmetricKeyParams, CipherDirection,
-};
 use tc_asym_encoding::Pkcs1Encoding;
-use tc_constant_time::fixed_time_eq;
+use tc_digest::util::NullDigest;
 use tc_rsa::{RsaBlindedEngine, RsaEngine, RsaKey};
 use tc_rsa_signer::{
-    Iso9796d2Error, Iso9796d2Signer, PssSigner, PssSignerError, RsaDigestSigner,
-    RsaDigestSignerError, X931Signer, X931SignerError,
+    GenericSigner, GenericSignerError, Iso9796d2Error, Iso9796d2Signer, PssSigner, PssSignerError,
+    RsaDigestSigner, RsaDigestSignerError, X931Signer, X931SignerError,
 };
-use tc_zeroize::Zeroize;
 
-use super::row::{
-    Inner, Kind, Make, Row, digest_names, digests, invalid_params, keyed, signer_digest_name,
-};
+use super::row::{Kind, Make, Row, digest_names, digests, keyed, signer_digest_name};
 use crate::digest::{DigestEntry, RowDigest};
 use crate::signer::SignerEntry;
 use crate::{AlgoError, DefaultAlgoContext, ErrorKind, Params};
@@ -114,7 +108,12 @@ pub(super) fn rsa(context: &DefaultAlgoContext) -> Vec<Box<dyn SignerEntry>> {
         "NONEwithRSA".to_string(),
         ["RSA", "RSAWITHNONE", "RAWRSA"].map(String::from).to_vec(),
         &[],
-        Arc::new(move |params| RawRsa::boxed(rsa_key(params)?, rand)),
+        Arc::new(move |params| {
+            let key = rsa_key(params)?;
+            let encoding = Pkcs1Encoding::from_parts(engine(rand), rand());
+            let signer = GenericSigner::new(encoding, NullDigest::new()).with_exact_verification();
+            keyed(signer, key)
+        }),
     )];
     for digest in digests(context) {
         let base = signer_digest_name(&*digest);
@@ -241,77 +240,14 @@ fn rsa_key(params: &dyn Params) -> Result<&RsaKey, AlgoError> {
         .ok_or(AlgoError::new(ErrorKind::InvalidParams))
 }
 
-// PKCS#1 v1.5 of a message that is the hash itself, Bouncy Castle's GenericSigner over
-// Pkcs1Encoding and NullDigest: the private key encrypts the message as a block of type 1, and the
-// public key decrypts the signature and compares it with the message in constant time
-struct RawRsa {
-    encoding: Pkcs1Encoding<Engine, Box<dyn CryptoRng>>,
-    private: bool,
-    message: Vec<u8>,
-}
-
-impl RawRsa {
-    fn boxed(key: &RsaKey, rand: Rand) -> Result<Box<dyn Inner>, AlgoError> {
-        let private = key.is_private_key();
-        let direction = if private {
-            CipherDirection::Encrypt
-        } else {
-            CipherDirection::Decrypt
-        };
-        let mut encoding = Pkcs1Encoding::from_parts(engine(rand), rand());
-        encoding.init(direction, key).map_err(invalid_params)?;
-        Ok(Box::new(Self {
-            encoding,
-            private,
-            message: Vec::new(),
-        }))
-    }
-}
-
-impl Inner for RawRsa {
-    fn max_signature_size(&self) -> usize {
-        if self.private {
-            self.encoding.output_block_size()
-        } else {
-            self.encoding.input_block_size()
+impl<E> Kind for GenericSignerError<E> {
+    fn kind(&self) -> ErrorKind {
+        match self {
+            Self::NotInitialized | Self::NotForSigning | Self::NotForVerifying => {
+                ErrorKind::NotInitialized
+            }
+            Self::OutputTooShort | Self::Cipher(_) => ErrorKind::DataLength,
         }
-    }
-
-    fn update(&mut self, input: &[u8]) -> Result<(), AlgoError> {
-        self.message.extend_from_slice(input);
-        Ok(())
-    }
-
-    fn generate_signature(&mut self, output: &mut [u8]) -> Result<usize, AlgoError> {
-        if !self.private {
-            return Err(AlgoError::new(ErrorKind::NotInitialized));
-        }
-        if output.len() < self.encoding.output_block_size() {
-            return Err(AlgoError::new(ErrorKind::DataLength));
-        }
-        let result = self.encoding.process_block(&self.message, output);
-        self.reset();
-        result.map_err(|error| AlgoError::with_source(ErrorKind::DataLength, error))
-    }
-
-    fn verify_signature(&mut self, signature: &[u8]) -> Result<bool, AlgoError> {
-        if self.private {
-            return Err(AlgoError::new(ErrorKind::NotInitialized));
-        }
-        let mut block = vec![0; self.encoding.output_block_size()];
-        // A signature that does not decrypt to a block of type 1 is a wrong one
-        let verified = match self.encoding.process_block(signature, &mut block) {
-            Ok(written) => fixed_time_eq(&block[..written], &self.message),
-            Err(_) => false,
-        };
-        block.zeroize();
-        self.reset();
-        Ok(verified)
-    }
-
-    fn reset(&mut self) {
-        self.message.zeroize();
-        self.message.clear();
     }
 }
 
@@ -678,6 +614,25 @@ mod family_tests {
             assert_eq!(entry.name(), canonical);
             assert!(signers.get_by_oid(&oid).is_ok());
         }
+    }
+
+    #[test]
+    fn none_with_rsa_preserves_message_bytes_and_allows_a_short_buffer_retry() {
+        let algo = algo();
+        let mut signer = algo.signer().get_by_name("NONEwithRSA").unwrap();
+        signer.init(&keys().1).unwrap();
+        signer.update(b"\x00message").unwrap();
+        let error = signer.generate_signature(&mut []).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::DataLength);
+        let signature = signer.sign().unwrap();
+
+        let mut verifier = algo.signer().get_by_name("NONEwithRSA").unwrap();
+        verifier.init(&keys().0).unwrap();
+        assert_eq!(verifier.max_signature_size(), signature.len());
+        verifier.update(b"message").unwrap();
+        assert!(!verifier.verify_signature(&signature).unwrap());
+        verifier.update(b"\x00message").unwrap();
+        assert!(verifier.verify_signature(&signature).unwrap());
     }
 
     #[test]

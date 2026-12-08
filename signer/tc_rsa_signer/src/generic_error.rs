@@ -9,6 +9,8 @@ pub enum GenericSignerError<E> {
     NotForSigning,
     /// 以私鑰初始化，卻要求驗證。
     NotForVerifying,
+    /// 簽章的輸出空間不足。
+    OutputTooShort,
     /// 非對稱區塊加密失敗，例如雜湊放不進區塊。
     Cipher(E),
 }
@@ -20,6 +22,7 @@ impl<E: fmt::Display> fmt::Display for GenericSignerError<E> {
             Self::NotInitialized => f.write_str("the signer is not initialized"),
             Self::NotForSigning => f.write_str("signing requires a private key"),
             Self::NotForVerifying => f.write_str("verification requires a public key"),
+            Self::OutputTooShort => f.write_str("the signature output buffer is too short"),
             Self::Cipher(error) => error.fmt(f),
         }
     }
