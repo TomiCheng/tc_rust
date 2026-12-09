@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "asn1/*",
     "crypto/tc_*",
-    "kdf/*",
     "security/*",
     "util/*",
     "tc_openpgp/*", "tc_tls", "tc_crypto_cli",

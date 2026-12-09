@@ -1021,18 +1021,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tc_dh_kek"
-version = "0.1.0"
-dependencies = [
- "tc_asn1 0.3.0",
- "tc_asn1_x9",
- "tc_digest",
- "tc_kdf",
- "tc_sha",
- "tc_zeroize",
-]
-
-[[package]]
 name = "tc_dh_key"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
