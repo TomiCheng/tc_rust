@@ -2,7 +2,7 @@ use core::convert::Infallible;
 use std::{vec, vec::Vec};
 
 use rand_core::{TryCryptoRng, TryRng};
-use tc_asn1::{Asn1Object, Encode, EncodingOptions};
+use tc_asn1::{Asn1Object, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_x509::alg::{AlgorithmIdentifier, DigestInfo};
 use tc_asym_cipher::{
     AsymmetricBlockCipher, AsymmetricBlockCipherInit, AsymmetricKeyParams, CipherDirection,
@@ -20,10 +20,13 @@ use crate::RsaDigestSignerError;
 ///
 /// Verification also takes the `DigestInfo` with the parameters of the algorithm absent where
 /// they are NULL, and NULL where they are absent, as BC does.
+///
+/// [`without_digest_info`](RsaDigestSigner::without_digest_info) signs what the digest gives
+/// as the `DigestInfo` itself, as BC does with a null algorithm.
 pub struct RsaDigestSigner<E, D> {
     engine: Pkcs1Encoding<E, NoDraws>,
     digest: D,
-    digest_algorithm: AlgorithmIdentifier,
+    digest_algorithm: Option<AlgorithmIdentifier>,
     mode: Option<Mode>,
 }
 
@@ -40,7 +43,20 @@ impl<E, D> RsaDigestSigner<E, D> {
         Self {
             engine: Pkcs1Encoding::from_parts(engine, NoDraws),
             digest,
-            digest_algorithm,
+            digest_algorithm: Some(digest_algorithm),
+            mode: None,
+        }
+    }
+
+    /// BC's `RsaDigestSigner` with a null algorithm: the output of `digest`, usually a
+    /// `NullDigest` fed with an encoded `DigestInfo`, is signed as it is, once it decodes as a
+    /// `DigestInfo` with nothing after it; signing and verifying fail with `Encoding`
+    /// otherwise. Constant time.
+    pub fn without_digest_info(engine: E, digest: D) -> Self {
+        Self {
+            engine: Pkcs1Encoding::from_parts(engine, NoDraws),
+            digest,
+            digest_algorithm: None,
             mode: None,
         }
     }
@@ -109,7 +125,7 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
             Some(Mode::Signing) => {}
         }
         let hash = self.finish_hash();
-        let block = der(&self.digest_algorithm, &hash)
+        let block = encoded(self.digest_algorithm.as_ref(), hash)
             .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
         self.engine
             .process_block(&block, output)
@@ -132,12 +148,12 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
             return Ok(false);
         };
         let block = &block[..len];
-        let expected = der(&self.digest_algorithm, &hash)
+        let expected = encoded(self.digest_algorithm.as_ref(), hash.clone())
             .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
         if fixed_time_eq(block, &expected) {
             return Ok(true);
         }
-        match alternative(&self.digest_algorithm) {
+        match self.digest_algorithm.as_ref().and_then(alternative) {
             Some(algorithm) => {
                 let expected = der(&algorithm, &hash)
                     .map_err(|error| RsaDigestSignerError::Encoding(error.kind()))?;
@@ -151,6 +167,19 @@ impl<E: AsymmetricBlockCipher, D: Digest> Signer for RsaDigestSigner<E, D> {
     fn reset(&mut self) {
         self.digest.reset();
     }
+}
+
+// The block to pad: `hash` in a `DigestInfo` naming `algorithm`, or, with no algorithm,
+// `hash` itself once it decodes as a `DigestInfo`, as BC's `CheckDerEncoded`.
+fn encoded(algorithm: Option<&AlgorithmIdentifier>, hash: Vec<u8>) -> std::io::Result<Vec<u8>> {
+    let Some(algorithm) = algorithm else {
+        let (used, _) = DigestInfo::decode(&hash, &DecodingOptions::default())?;
+        if used != hash.len() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        return Ok(hash);
+    };
+    der(algorithm, &hash)
 }
 
 fn der(algorithm: &AlgorithmIdentifier, hash: &[u8]) -> std::io::Result<Vec<u8>> {

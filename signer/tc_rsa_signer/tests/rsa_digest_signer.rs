@@ -5,6 +5,7 @@ use tc_asym_cipher::{AsymmetricBlockCipher, AsymmetricBlockCipherInit, CipherDir
 use tc_asym_encoding::Pkcs1Encoding;
 use tc_bigint::PaddedBigUint;
 use tc_digest::Digest;
+use tc_digest::util::NullDigest;
 use tc_rsa::{RsaEngine, RsaKey, RsaKeyOwned, RsaPrivateCrtKeyOwned};
 use tc_rsa_signer::{RsaDigestSigner, RsaDigestSignerError};
 use tc_sha::{Sha1Digest, Sha224Digest, Sha256Digest, Sha384Digest, Sha512Digest};
@@ -222,6 +223,16 @@ fn each_signature_and_reset_start_a_new_message() {
 }
 
 #[test]
+fn a_signature_the_engine_turns_down_leaves_nothing_for_the_next_message() {
+    let mut verifier = RsaDigestSigner::new(RsaEngine::new(), Sha256Digest::new(), sha256());
+    verifier.init(&public_key()).unwrap();
+    verifier.update(MESSAGE).unwrap();
+    assert!(!verifier.verify_signature(&[0xff; 129]).unwrap());
+    verifier.update(MESSAGE).unwrap();
+    assert!(verifier.verify_signature(&bytes(SHA256_SIGNATURE)).unwrap());
+}
+
+#[test]
 fn a_short_output_is_turned_down_by_the_encoding() {
     let mut signer = RsaDigestSigner::new(RsaEngine::new(), Sha256Digest::new(), sha256());
     signer.init(&private_key()).unwrap();
@@ -230,4 +241,48 @@ fn a_short_output_is_turned_down_by_the_encoding() {
         signer.generate_signature(&mut [0; 127]),
         Err(RsaDigestSignerError::Cipher(_))
     ));
+}
+
+fn sha256_digest_info() -> Vec<u8> {
+    let mut hash = [0; 32];
+    let mut digest = Sha256Digest::new();
+    digest.update(MESSAGE);
+    digest.do_final(&mut hash);
+    DigestInfo::new(sha256(), &hash)
+        .encode_to_vec(&EncodingOptions::DER)
+        .unwrap()
+}
+
+#[test]
+fn without_digest_info_signs_a_given_digestinfo_as_the_digest_would() {
+    let mut signer = RsaDigestSigner::without_digest_info(RsaEngine::new(), NullDigest::new());
+    signer.init(&private_key()).unwrap();
+    signer.update(&sha256_digest_info()).unwrap();
+    let mut signature = [0; 128];
+    signer.generate_signature(&mut signature).unwrap();
+    assert_eq!(signature.as_slice(), bytes(SHA256_SIGNATURE));
+
+    signer.init(&public_key()).unwrap();
+    signer.update(&sha256_digest_info()).unwrap();
+    assert!(signer.verify_signature(&signature).unwrap());
+    signer.update(b"not a digestinfo").unwrap();
+    assert!(matches!(
+        signer.verify_signature(&signature),
+        Err(RsaDigestSignerError::Encoding(_))
+    ));
+}
+
+#[test]
+fn without_digest_info_turns_down_anything_but_a_whole_digestinfo() {
+    let mut signer = RsaDigestSigner::without_digest_info(RsaEngine::new(), NullDigest::new());
+    signer.init(&private_key()).unwrap();
+    let mut trailing = sha256_digest_info();
+    trailing.push(0);
+    for input in [&b"not a digestinfo"[..], &trailing] {
+        signer.update(input).unwrap();
+        assert!(matches!(
+            signer.generate_signature(&mut [0; 128]),
+            Err(RsaDigestSignerError::Encoding(_))
+        ));
+    }
 }
