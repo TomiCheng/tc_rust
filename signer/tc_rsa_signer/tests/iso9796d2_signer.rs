@@ -294,22 +294,15 @@ fn a_short_partial_and_a_full_message_recover_as_in_bouncy_castle() {
 }
 
 #[test]
-fn scheme_1_signs_verifies_and_recovers_an_empty_message() {
+fn scheme_1_rejects_an_empty_message_at_verification_as_bc_does() {
     let (public, private) = keys(MOD13, "010001", PRI13);
     for mut signer in [
         Iso9796d2Signer::new(RsaEngine::new(), Sha256Digest::default()),
         Iso9796d2Signer::implicit(RsaEngine::new(), Sha256Digest::default()),
     ] {
         let signature = sign(&mut signer, &private, &[]);
-        assert!(verify(&mut signer, &public, &[], &signature));
-        assert!(signer.has_full_message());
-        assert_eq!(signer.recovered_message(), Some(&[][..]));
-        assert!(!verify(&mut signer, &public, b"nonempty", &signature));
-
-        signer.init(&public).unwrap();
-        signer.update_with_recovered_message(&signature).unwrap();
-        assert!(signer.verify_signature(&signature).unwrap());
-        assert_eq!(signer.recovered_message(), Some(&[][..]));
+        assert!(!verify(&mut signer, &public, &[], &signature));
+        assert_eq!(signer.recovered_message(), None);
     }
 }
 
