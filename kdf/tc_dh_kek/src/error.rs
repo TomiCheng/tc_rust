@@ -1,7 +1,8 @@
 use core::fmt;
 
-/// Errors from initializing or generating bytes with KEY.
+/// Errors from initializing [`DhKek`](crate::DhKek) or generating bytes with it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum DhKekError {
     /// No parameters have been initialized.
     NotInitialised,
@@ -16,6 +17,7 @@ pub enum DhKekError {
 }
 
 impl fmt::Display for DhKekError {
+    /// Writes a description of the error. Constant time: no variant holds secret data.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::NotInitialised => "DH KEK not initialised",

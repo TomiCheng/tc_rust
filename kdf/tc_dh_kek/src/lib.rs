@@ -29,4 +29,4 @@ mod params;
 
 pub use dh_kek::DhKek;
 pub use error::DhKekError;
-pub use params::{DhKekParams, DhKekParamsRef};
+pub use params::{DhKekParams, DhKekParamsOwned, DhKekParamsRef};

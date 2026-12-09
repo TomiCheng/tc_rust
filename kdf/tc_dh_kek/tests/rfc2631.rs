@@ -2,7 +2,7 @@
 //! around them.
 
 use tc_asn1::Asn1Oid;
-use tc_dh_kek::{DhKek, DhKekError, DhKekParamsRef};
+use tc_dh_kek::{DhKek, DhKekError, DhKekParamsOwned, DhKekParamsRef};
 use tc_digest::{Digest, util::NullDigest};
 use tc_kdf::{Kdf, KdfInit};
 use tc_sha::Sha1Digest;
@@ -167,4 +167,33 @@ fn a_pass_through_digest_is_rejected_even_with_buffered_input() {
         Err(DhKekError::InvalidDigestSize)
     );
     assert_eq!(output, [0xa5; 24]);
+}
+
+#[test]
+fn owned_parameters_derive_the_rfc_examples_as_borrowed_ones_do() {
+    let party_a_info = hex(concat!(
+        "0123456789abcdeffedcba98765432010123456789abcdeffedcba9876543201",
+        "0123456789abcdeffedcba98765432010123456789abcdeffedcba9876543201",
+    ));
+    let mut kek = DhKek::new(Sha1Digest::new());
+
+    kek.init(&DhKekParamsOwned::new(oid(CMS3DES_WRAP), 192, hex(ZZ)))
+        .unwrap();
+    let mut out = [0u8; 24];
+    kek.generate_bytes(&mut out).unwrap();
+    assert_eq!(
+        out.to_vec(),
+        hex("a09661392376f7044d9052a397883246b67f5f1ef63eb5fb")
+    );
+
+    kek.init(&DhKekParamsOwned::with_extra_info(
+        oid(CMS_RC2_WRAP),
+        128,
+        hex(ZZ),
+        party_a_info,
+    ))
+    .unwrap();
+    let mut out = [0u8; 16];
+    kek.generate_bytes(&mut out).unwrap();
+    assert_eq!(out.to_vec(), hex("48950c46e0530075403cce72889604e0"));
 }

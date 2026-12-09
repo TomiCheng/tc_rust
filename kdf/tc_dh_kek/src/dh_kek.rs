@@ -28,6 +28,7 @@ struct Parameters {
 }
 
 impl Drop for Parameters {
+    /// Wipes ZZ and partyAInfo. Constant time with respect to them.
     fn drop(&mut self) {
         self.z.zeroize();
         self.extra_info.zeroize();
