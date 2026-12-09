@@ -246,7 +246,7 @@ impl<E> Kind for GenericSignerError<E> {
             Self::NotInitialized | Self::NotForSigning | Self::NotForVerifying => {
                 ErrorKind::NotInitialized
             }
-            Self::OutputTooShort | Self::Cipher(_) => ErrorKind::DataLength,
+            _ => ErrorKind::DataLength,
         }
     }
 }

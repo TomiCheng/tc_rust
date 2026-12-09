@@ -5,7 +5,6 @@ members = [
     "crypto/tc_*",
     "kdf/*",
     "security/*",
-    "signer/*",
     "util/*",
     "tc_openpgp/*", "tc_tls", "tc_crypto_cli",
 ]
