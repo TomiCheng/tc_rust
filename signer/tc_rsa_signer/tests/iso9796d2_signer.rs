@@ -388,3 +388,39 @@ fn errors_are_reported() {
         Err(Iso9796d2Error::DifferentSignature)
     );
 }
+
+#[test]
+fn a_fixed_salt_verifier_turns_down_another_salt_in_iso9796d2_pss_as_bc_does() {
+    let (public, private) = keys(MOD13, "010001", PRI13);
+    let fixed = || {
+        Iso9796d2PssSigner::new(RsaEngine::new(), Sha256Digest::default(), 20, rand::rng())
+            .with_salt(vec![0x5a; 20])
+    };
+    let mut random =
+        Iso9796d2PssSigner::new(RsaEngine::new(), Sha256Digest::default(), 20, rand::rng());
+    let random_salt = sign(&mut random, &private, b"hello");
+    let fixed_salt = sign(&mut fixed(), &private, b"hello");
+    assert!(!verify(&mut fixed(), &public, b"hello", &random_salt));
+    assert!(verify(&mut fixed(), &public, b"hello", &fixed_salt));
+}
+
+#[test]
+fn a_trailer_of_another_digest_leaves_nothing_for_the_next_message_in_scheme_1() {
+    let (public, private) = keys(MOD13, "010001", PRI13);
+    let sha1 = sign(
+        &mut Iso9796d2Signer::new(RsaEngine::new(), Sha1Digest::default()),
+        &private,
+        b"hello",
+    );
+    let mut signer = Iso9796d2Signer::implicit(RsaEngine::new(), Sha256Digest::default());
+    let sha256 = sign(&mut signer, &private, b"hello");
+
+    signer.init(&public).unwrap();
+    signer.update(b"hello").unwrap();
+    assert!(matches!(
+        signer.verify_signature(&sha1),
+        Err(Iso9796d2Error::TrailerMismatch(_))
+    ));
+    signer.update(b"hello").unwrap();
+    assert!(signer.verify_signature(&sha256).unwrap());
+}

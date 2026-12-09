@@ -166,7 +166,8 @@ where
     }
 
     /// BC 的 `GenerateSignature`：以私鑰運算 EB 得到 t，簽章是 min(t, n − t)，寫成模數
-    /// 的位元組數。以公鑰初始化時回傳錯誤。常數時間程度同引擎；取較小值只處理公開的簽章。
+    /// 的位元組數。以公鑰初始化時、`output` 比模數短時回傳錯誤，後者保留訊息。常數時間
+    /// 程度同引擎；取較小值只處理公開的簽章。
     fn generate_signature(&mut self, output: &mut [u8]) -> Result<usize, Self::Error> {
         let (signing, length) = match &self.state {
             Some(state) => (state.signing, state.length),
@@ -174,6 +175,9 @@ where
         };
         if !signing {
             return Err(X931SignerError::NotForSigning);
+        }
+        if output.len() < length {
+            return Err(X931SignerError::OutputTooShort);
         }
         let trailer = self.trailer.expect("init checked the trailer");
         let block = self.signature_block(length, trailer);
@@ -190,8 +194,9 @@ where
     }
 
     /// BC 的 `VerifySignature`：以公鑰還原 t，t 或 n − t 的低 4 位元要是 12，再與重算的
-    /// EB 比較；引擎拒絕的簽章視為不符。以私鑰初始化時回傳錯誤。變動時間：只能用於
-    /// 公開值，簽章與訊息都是公開的；EB 的比較不會提早結束。
+    /// EB 比較；引擎拒絕的簽章視為不符。先把訊息雜湊收尾，失敗時也不留到下一則訊息。以
+    /// 私鑰初始化時回傳錯誤。變動時間：只能用於公開值，簽章與訊息都是公開的；EB 的比較
+    /// 不會提早結束。
     fn verify_signature(&mut self, signature: &[u8]) -> Result<bool, Self::Error> {
         let (signing, length) = match &self.state {
             Some(state) => (state.signing, state.length),
@@ -201,6 +206,7 @@ where
             return Err(X931SignerError::NotForVerifying);
         }
         let trailer = self.trailer.expect("init checked the trailer");
+        let expected = self.signature_block(length, trailer);
         let mut raw = vec![0u8; self.engine.output_block_size()];
         let Ok(written) = self.engine.process_block(signature, &mut raw) else {
             return Ok(false);
@@ -221,7 +227,6 @@ where
             }
             complement
         };
-        let expected = self.signature_block(length, trailer);
         let mut actual = vec![0u8; length];
         write_be(&f, length, &mut actual);
         Ok(fixed_time_eq(&expected, &actual))

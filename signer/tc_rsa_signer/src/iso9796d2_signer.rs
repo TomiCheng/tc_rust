@@ -315,8 +315,8 @@ where
 
     /// BC 的 `VerifySignature`：以公鑰還原區塊（或用 `update_with_recovered_message` 解出
     /// 的），檢查標頭、結尾與雜湊，再比對輸入的訊息前段；引擎拒絕或格式不對的簽章視為
-    /// 不符。結尾標明另一種雜湊時回傳錯誤，同 BC。變動時間：只能用於公開值，簽章與訊息都是
-    /// 公開的；雜湊的比較不會提早結束。
+    /// 不符。結尾標明另一種雜湊時回傳錯誤，同 BC，但先結束這則訊息。變動時間：只能用於
+    /// 公開值，簽章與訊息都是公開的；雜湊的比較不會提早結束。
     fn verify_signature(&mut self, signature: &[u8]) -> Result<bool, Self::Error> {
         self.verifying()?;
         if self
@@ -337,7 +337,8 @@ where
                 raw
             }
         };
-        let Some(Recoverable { start, end, full }) = self.parse(&block)? else {
+        let parsed = self.parse(&block).inspect_err(|_| self.end_message());
+        let Some(Recoverable { start, end, full }) = parsed? else {
             return Ok(self.fail());
         };
         self.full_message = full;

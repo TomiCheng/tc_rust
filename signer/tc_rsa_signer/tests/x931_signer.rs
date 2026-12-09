@@ -187,3 +187,37 @@ fn errors_are_reported() {
     verifier.init(&public_key(N, E)).unwrap();
     assert!(!verifier.verify_signature(&[0xff; 128]).unwrap());
 }
+
+#[test]
+fn a_signature_the_engine_turns_down_leaves_nothing_for_the_next_message() {
+    let signature = sign(
+        X931Signer::new(RsaEngine::new(), Sha1Digest::default()),
+        &crt_key(),
+        MESSAGE,
+    );
+    let mut verifier = X931Signer::new(RsaEngine::new(), Sha1Digest::default());
+    verifier.init(&public_key(N, E)).unwrap();
+    verifier.update(MESSAGE).unwrap();
+    assert!(!verifier.verify_signature(&[0xff; 129]).unwrap());
+    verifier.update(MESSAGE).unwrap();
+    assert!(verifier.verify_signature(&signature).unwrap());
+}
+
+#[test]
+fn a_short_output_is_turned_down_and_keeps_the_message() {
+    let mut signer = X931Signer::new(RsaEngine::new(), Sha1Digest::default());
+    signer.init(&crt_key()).unwrap();
+    signer.update(MESSAGE).unwrap();
+    assert_eq!(
+        signer.generate_signature(&mut [0; 127]),
+        Err(X931SignerError::OutputTooShort)
+    );
+    let mut signature = [0; 128];
+    signer.generate_signature(&mut signature).unwrap();
+    assert!(verify(
+        X931Signer::new(RsaEngine::new(), Sha1Digest::default()),
+        &public_key(N, E),
+        MESSAGE,
+        &signature
+    ));
+}

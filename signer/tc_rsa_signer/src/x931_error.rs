@@ -13,6 +13,8 @@ pub enum X931SignerError<E> {
     NoTrailer,
     /// 金鑰太短，放不下雜湊與結尾。
     KeyTooSmall,
+    /// 簽章的輸出緩衝區比模數短；訊息保留，可換較大的緩衝區再簽。
+    OutputTooShort,
     /// RSA 引擎失敗，例如模數的位元數不是 8 的倍數，使簽章區塊大於模數。
     Cipher(E),
 }
@@ -26,6 +28,7 @@ impl<E: fmt::Display> fmt::Display for X931SignerError<E> {
             Self::NotForVerifying => f.write_str("verification requires a public key"),
             Self::NoTrailer => f.write_str("no valid trailer"),
             Self::KeyTooSmall => f.write_str("key too small for the digest"),
+            Self::OutputTooShort => f.write_str("the signature output buffer is too short"),
             Self::Cipher(error) => error.fmt(f),
         }
     }

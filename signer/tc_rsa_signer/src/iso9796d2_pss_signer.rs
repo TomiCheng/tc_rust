@@ -135,7 +135,7 @@ impl<E, D: Digest + Clone + Display, R> Iso9796d2PssSigner<E, D, R> {
 
 impl<E, D, R> Iso9796d2PssSigner<E, D, R> {
     /// BC 以 `ParametersWithSalt` 給的固定 salt：簽章時用它，不再抽取；salt 長度隨之改變。
-    /// 驗證一律用區塊裡的 salt。需重新 `init`。常數時間。
+    /// 驗證時以它重算 H，同 BC，所以別的 salt 簽的不會通過。需重新 `init`。常數時間。
     pub fn with_salt(mut self, salt: Vec<u8>) -> Self {
         self.salt_length = salt.len();
         self.salt = Some(salt);
@@ -341,10 +341,10 @@ where
     }
 
     /// BC 的 `VerifySignature`：取得 Hash(M2)，以公鑰解出區塊（或用
-    /// `update_with_recovered_message` 解出的），以還原的 M1 與區塊裡的 salt 重算 H 比較，
-    /// 再比對輸入的 M1；引擎拒絕或格式不對的簽章視為不符。結尾標明另一種雜湊時同樣視為
-    /// 不符，同 BC。變動時間：只能用於公開值，簽章與訊息都是公開的；H 與 M1 的比較不會提早
-    /// 結束。
+    /// `update_with_recovered_message` 解出的），以還原的 M1 與 salt（固定的，或區塊裡的）
+    /// 重算 H 比較，再比對輸入的 M1；引擎拒絕或格式不對的簽章視為不符。結尾標明另一種雜湊
+    /// 時同樣視為不符，同 BC。變動時間：只能用於公開值，簽章與訊息都是公開的；H 與 M1 的
+    /// 比較不會提早結束。
     fn verify_signature(&mut self, signature: &[u8]) -> Result<bool, Self::Error> {
         let state = self.verifying()?;
         match &self.pre {
@@ -374,8 +374,11 @@ where
         self.digest.update(&recovered);
         self.digest.update(&m2_hash);
         let salt_start = start + recovered.len();
-        self.digest
-            .update(&block[salt_start..salt_start + self.salt_length]);
+        let salt = match &self.salt {
+            Some(fixed) => fixed.as_slice(),
+            None => &block[salt_start..salt_start + self.salt_length],
+        };
+        self.digest.update(salt);
         let mut hash = vec![0u8; digest_size];
         self.digest.do_final(&mut hash);
         let hash_start = block.len() - trailer_length - digest_size;
