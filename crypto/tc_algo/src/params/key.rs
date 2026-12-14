@@ -1,3 +1,22 @@
+#![cfg_attr(feature = "aes", doc = include_str!("../../docs/Key/KeyOwned.md"))]
+#![cfg_attr(feature = "gost28147", doc = include_str!("../../docs/Key/Gost28147ParamsOwned.md"))]
+#![cfg_attr(feature = "rc-cipher", doc = include_str!("../../docs/Key/Rc2ParamsOwned.md"))]
+#![cfg_attr(feature = "rc-cipher", doc = include_str!("../../docs/Key/Rc5ParamsOwned.md"))]
+#![cfg_attr(feature = "threefish", doc = include_str!("../../docs/Key/ThreefishParamsOwned.md"))]
+#![cfg_attr(feature = "rsa", doc = include_str!("../../docs/KeyPair/RsaKey.md"))]
+#![cfg_attr(feature = "dh", doc = include_str!("../../docs/KeyPair/DhPublicKey.md"))]
+#![cfg_attr(feature = "dsa", doc = include_str!("../../docs/KeyPair/DsaPublicKey.md"))]
+#![cfg_attr(feature = "fp-custom", doc = include_str!("../../docs/KeyPair/EcPublicKey.md"))]
+#![cfg_attr(feature = "sm2", doc = include_str!("../../docs/KeyPair/Sm2PublicKey.md"))]
+#![cfg_attr(feature = "cfrg-curves", doc = include_str!("../../docs/KeyPair/Ed25519PublicKey.md"))]
+#![cfg_attr(feature = "cfrg-curves", doc = include_str!("../../docs/KeyPair/X25519PublicKey.md"))]
+#![cfg_attr(feature = "elgamal", doc = include_str!("../../docs/KeyPair/ElGamalPublicKey.md"))]
+#![cfg_attr(feature = "gost3410", doc = include_str!("../../docs/KeyPair/Gost3410PublicKey.md"))]
+#![cfg_attr(feature = "ml-dsa", doc = include_str!("../../docs/KeyPair/MlDsaPublicKey.md"))]
+#![cfg_attr(feature = "ml-kem", doc = include_str!("../../docs/KeyPair/MlKemPublicKey.md"))]
+#![cfg_attr(feature = "naccache-stern", doc = include_str!("../../docs/KeyPair/NaccacheSternPublicKey.md"))]
+#![cfg_attr(feature = "slh-dsa", doc = include_str!("../../docs/KeyPair/SlhDsaPublicKey.md"))]
+
 #[cfg(any(
     feature = "fp-custom",
     feature = "fp-curve",

@@ -1,4 +1,10 @@
 #![cfg_attr(feature = "keccak", doc = include_str!("../docs/Xof.md"))]
+#![cfg_attr(feature = "ascon-hash", doc = include_str!("../docs/Xof/AsconCXof.md"))]
+#![cfg_attr(feature = "blake", doc = include_str!("../docs/Xof/Blake2xs.md"))]
+#![cfg_attr(feature = "blake", doc = include_str!("../docs/Xof/Blake3.md"))]
+#![cfg_attr(feature = "keccak", doc = include_str!("../docs/Xof/CShake.md"))]
+#![cfg_attr(feature = "keccak", doc = include_str!("../docs/Xof/ParallelHash.md"))]
+#![cfg_attr(feature = "keccak", doc = include_str!("../docs/Xof/TupleHash.md"))]
 
 mod algo;
 mod default_xof_provider;

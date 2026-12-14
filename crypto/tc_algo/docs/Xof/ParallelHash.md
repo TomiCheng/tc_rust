@@ -10,7 +10,7 @@ as files.
 
 ## Hashing a file
 
-```rust
+```rust,no_run
 use std::fs::File;
 use std::io::Read;
 

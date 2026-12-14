@@ -10,6 +10,7 @@
 #![cfg_attr(feature = "ml-dsa", doc = include_str!("../docs/MlDsa.md"))]
 #![cfg_attr(feature = "slh-dsa", doc = include_str!("../docs/SlhDsa.md"))]
 #![cfg_attr(all(feature = "ec-signer", feature = "fp-custom", feature = "sha"), doc = include_str!("../docs/Ec.md"))]
+#![cfg_attr(feature = "dh", doc = include_str!("../docs/ParamsGeneration.md"))]
 
 mod algo;
 mod default_key_generator_provider;

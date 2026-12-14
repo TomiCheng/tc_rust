@@ -1,19 +1,4 @@
-//! Digests, which hash a message of any length to a fixed size.
-//!
-//! An [`Algo`](crate::Algo) finds them by name or OID:
-//!
-//! ```
-//! # #[cfg(feature = "sha")] {
-//! use tc_algo::{AlgoBuilder, DefaultAlgoBuilder};
-//!
-//! let algo = DefaultAlgoBuilder::default().build();
-//!
-//! let mut digest = algo.digest().get_by_name("SHA-256").unwrap();
-//! digest.try_update(b"abc").unwrap();
-//! let hash = digest.finalize().unwrap();
-//! assert_eq!(hash.len(), 32);
-//! # }
-//! ```
+#![cfg_attr(feature = "sha", doc = include_str!("../docs/Digest.md"))]
 
 mod algo;
 mod default_digest_provider;

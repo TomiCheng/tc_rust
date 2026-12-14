@@ -5,18 +5,21 @@ at a fixed size, MD2, MD4 and MD5, BLAKE2 and BLAKE3, RIPEMD, SM3, GOST R 34.11,
 Tiger, Whirlpool, Ascon, Skein, Haraka, PHOTON-Beetle, ESCH, Xoodyak, and `NONE`.
 
 ```rust
-use tc_algo::{AlgoBuilder, DefaultAlgoBuilder};
+use tc_algo::{AlgoBuilder, AlgoError, DefaultAlgoBuilder};
 
-let algo = DefaultAlgoBuilder::default().build();
+fn main() -> Result<(), AlgoError> {
+    let algo = DefaultAlgoBuilder::default().build();
 
-// At once
-let hash = algo.digest().calculate_by_name("SHA-256", b"abc")?;
+    // At once
+    let hash = algo.digest().calculate_by_name("SHA-256", b"abc")?;
 
-// In parts
-let mut digest = algo.digest().get_by_name("SHA-256")?;
-digest.try_update(b"a")?;
-digest.try_update(b"bc")?;
-assert_eq!(digest.finalize()?, hash);
+    // In parts
+    let mut digest = algo.digest().get_by_name("SHA-256")?;
+    digest.try_update(b"a")?;
+    digest.try_update(b"bc")?;
+    assert_eq!(digest.finalize()?, hash);
+    Ok(())
+}
 ```
 
 ## Algorithms

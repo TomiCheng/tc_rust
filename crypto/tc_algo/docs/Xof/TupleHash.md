@@ -53,7 +53,7 @@ SP 800-185 defines two functions, and the length asked for is part of the first:
 Both sides must use the same one: the first `try_output` call chooses TupleHashXOF for the rest of
 the message, and anything else chooses TupleHash.
 
-```rust
+```rust,ignore
 // TupleHashXOF: 100 bytes, read in two pieces
 tuple_hash.try_update(b"alice")?;
 tuple_hash.try_update(b"key-7")?;

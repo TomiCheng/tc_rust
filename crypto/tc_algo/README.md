@@ -38,6 +38,8 @@ as HMAC over SHA-256 or ECDSA on P-256, is there when each feature is on: `macs`
 - **[Key pair generation](docs/KeyPairGeneration.md)**: a new public key and private key, the public
   one to share and the private one to keep. Mainstream: RSA of 2048 bits or more, EC on P-256 and
   P-384, Ed25519, X25519, ML-KEM and ML-DSA.
+- **[Params generation](docs/ParamsGeneration.md)**: new params for another factory, such as the
+  group of a Diffie-Hellman or ElGamal key pair. A standard group is better where one will do.
 - **Cipher**: keeps data secret, so that only the holder of the key reads it.
   - **[Block cipher](docs/BlockCipher.md)**: encrypts in blocks, in a mode such as CBC or CTR.
     Mainstream: AES; the others are for formats that name them.

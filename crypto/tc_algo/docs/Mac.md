@@ -95,7 +95,7 @@ such as Ascon and PHOTON-Beetle, have none.
 ### Block cipher MACs
 
 MACs built on a block cipher; the key is the cipher's. Each needs the feature of its MAC and of its
-cipher, as `cbc-mac` and `des`.
+cipher, as `macs` and `des`.
 
 | Name | Aliases | OIDs | Features | Params | Tag bytes |
 |---|---|---|---|---|---|

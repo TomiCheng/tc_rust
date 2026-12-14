@@ -9,7 +9,7 @@ An `ElGamalParameters` is both the input of the generator and part of each key, 
 
 ## Generate a key pair
 
-```rust
+```rust,no_run
 use tc_algo::params::generate::ElGamalParameters;
 use tc_algo::params::key::{ElGamalPrivateKey, ElGamalPublicKey};
 use tc_algo::{AlgoBuilder, AlgoError, DefaultAlgoBuilder};

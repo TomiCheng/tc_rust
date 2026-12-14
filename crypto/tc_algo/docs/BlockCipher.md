@@ -222,7 +222,7 @@ alone in ECB and with the IV in a `ParamsWithIvOwned`, of the params themselves 
   in CFB its first block. Nothing checks this, and `init` takes an IV it has seen before.
 - ECB has no IV. A generated key goes straight into it:
 
-  ```rust
+  ```rust,ignore
   let ciphertext = algo
       .cipher()
       .encrypt_by_name("AES/ECB/PKCS7PADDING", key.as_ref(), message)?;
@@ -237,7 +237,7 @@ alone in ECB and with the IV in a `ParamsWithIvOwned`, of the params themselves 
 - To encrypt many messages under one key, turn the `Box` into an `Arc<dyn Params>` with `into()`,
   and give each message a `ParamsWithIvOwned` of a clone of the `Arc` and a new IV:
 
-  ```rust
+  ```rust,ignore
   let key: Arc<dyn Params> = algo.key_generator().generate_by_name("AES256")?.into();
   let first = ParamsWithIvOwned::new(key.clone(), first_iv);
   let second = ParamsWithIvOwned::new(key.clone(), second_iv);
