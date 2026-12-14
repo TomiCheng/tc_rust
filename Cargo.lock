@@ -418,6 +418,8 @@ checksum = "1a235ecc11d3600edf2d7466a4023ea76a587e32d2084820ad434fb53a266d55"
 [[package]]
 name = "tc_algo"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e182cedf271556f08e60b4eb876c17478e349e54626328d03ba4a1b7b770237"
 dependencies = [
  "rand",
  "rand_core",
@@ -447,14 +449,12 @@ dependencies = [
  "tc_constant_time",
  "tc_cts_modes",
  "tc_des",
- "tc_des_wrap",
  "tc_dh",
  "tc_dh_key",
  "tc_digest",
  "tc_drbg",
  "tc_dsa",
  "tc_dsa_signer",
- "tc_dstu4145",
  "tc_dstu7564",
  "tc_dstu7624",
  "tc_ec_agreement",
@@ -488,7 +488,6 @@ dependencies = [
  "tc_naccache_stern",
  "tc_pbe",
  "tc_poly1305",
- "tc_rc2_wrap",
  "tc_rc4_family",
  "tc_rc_cipher",
  "tc_ripemd",
@@ -1008,22 +1007,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tc_des_wrap"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f412ffacd61318e821509dd157b761f093978b0b15219e74090c8c05dcbfa048"
-dependencies = [
- "rand_core",
- "tc_block_cipher",
- "tc_constant_time",
- "tc_des",
- "tc_digest",
- "tc_key_wrap",
- "tc_sha",
- "tc_zeroize",
-]
-
-[[package]]
 name = "tc_dh"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1105,23 +1088,6 @@ dependencies = [
  "tc_modular",
  "tc_prime",
  "tc_sha",
- "tc_zeroize",
-]
-
-[[package]]
-name = "tc_dstu4145"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34557c4a14aad8ab802aee29ccd4b9ae480f26139d8853e56e6f70921d14bb25"
-dependencies = [
- "rand_core",
- "tc_asym_cipher",
- "tc_bigint",
- "tc_dsa",
- "tc_ec_core",
- "tc_ec_key",
- "tc_f2m_curve",
- "tc_modular",
  "tc_zeroize",
 ]
 
@@ -1648,22 +1614,6 @@ dependencies = [
  "tc_constant_time",
  "tc_digest",
  "tc_pbe",
- "tc_sha",
- "tc_zeroize",
-]
-
-[[package]]
-name = "tc_rc2_wrap"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69256a6179c1ffa1f6d330f1dc55fa62d6147474ff409f8538f9ebddcc61ba3a"
-dependencies = [
- "rand_core",
- "tc_block_cipher",
- "tc_constant_time",
- "tc_digest",
- "tc_key_wrap",
- "tc_rc_cipher",
  "tc_sha",
  "tc_zeroize",
 ]

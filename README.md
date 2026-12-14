@@ -140,6 +140,10 @@ and the crates that remain here depend on the published version.
 - [`tc_buffered_cipher`](https://crates.io/crates/tc_buffered_cipher) — one
   buffered interface over block modes, stream ciphers, AEADs and asymmetric
   block ciphers, after Bouncy Castle's `IBufferedCipher`
+- [`tc_algo`](https://crates.io/crates/tc_algo) — name- and OID-based
+  factories after Bouncy Castle's `Org.BouncyCastle.Security`: digests,
+  ciphers, MACs, key wrap, key and key pair generation, agreements, KDFs, PBE,
+  KEMs, signers and DRBGs, wired to the published crates above
 
 ### [tc_asym_cipher](https://github.com/TomiCheng/tc_asym_cipher)
 
@@ -154,10 +158,6 @@ and the crates that remain here depend on the published version.
 
 ## Incubating in this workspace
 
-- [`crypto/tc_algo`](crypto/tc_algo) — name- and OID-based factories after
-  Bouncy Castle's `Org.BouncyCastle.Security`: digests, ciphers, MACs, key
-  wrap, key and key pair generation, agreements, KDFs, PBE, KEMs and signers,
-  wired to the published crates above
 - [`crypto/agreement`](crypto/agreement) and [`signer`](signer) — key
   agreement (ECDH) and signers (RSA, DSA, ECDSA) over the published EC keys
 - [`asn1`](asn1) — PKCS, X.509, X9 and CMS structures over the published

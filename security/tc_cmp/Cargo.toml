@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-tc_algo = { version = "0.1.0", path = "../../crypto/tc_algo" }
+tc_algo = { version = "0.1.0" }
 tc_asn1 = { version = "0.3.0" }
 tc_asn1_cmp = { version = "0.1.0", path = "../../asn1/tc_asn1_cmp" }
 tc_asn1_x500 = { version = "0.3.0" }

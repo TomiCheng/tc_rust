@@ -16,5 +16,5 @@ tc_asn1 = { version = "0.3.0" }
 tc_asn1_x509 = { version = "0.3.0" }
 tc_asn1_x500 = { version = "0.3.0" }
 tc_x509 = { version = "0.1.0", path = "../tc_x509" }
-tc_algo = { version = "0.1.0", path = "../../crypto/tc_algo", features = ["sha", "macs"] }
+tc_algo = { version = "0.1.0", features = ["sha", "macs"] }
 tc_zeroize = "0.1.0"
