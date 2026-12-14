@@ -61,6 +61,8 @@ skein-mac = ["dep:tc_skein_mac", "dep:tc_block_modes"]
 
 # Key wrap
 key-wrap = ["tc_key_wrap/rfc3394", "tc_key_wrap/rfc5649", "tc_key_wrap/rfc3211", "dep:tc_block_modes"]
+des-wrap = ["dep:tc_des_wrap", "dep:tc_block_modes"]
+rc2-wrap = ["dep:tc_rc2_wrap", "dep:tc_block_modes"]
 
 # Asymmetric cipher, key pair and signer
 rsa = ["dep:tc_asym_encoding", "dep:tc_asym_iso9796", "dep:tc_md", "dep:tc_rsa", "dep:tc_rsa_signer", "dep:tc_sha"]
@@ -80,6 +82,7 @@ fp-curve = ["ec-key", "dep:tc_fp_curve"]
 f2m-custom = ["ec-key", "dep:tc_f2m_custom"]
 f2m-curve = ["ec-key", "dep:tc_f2m_curve"]
 ec-signer = ["ec-key", "dep:tc_dsa", "dep:tc_ec_signer", "dep:tc_gost3411"]
+dstu4145 = ["ec-key", "dep:tc_dsa", "dep:tc_dstu4145", "dep:tc_gost3411"]
 sm2 = ["fp-custom", "dep:tc_sm2", "dep:tc_dsa"]
 ec-agreement = ["ec-key", "dep:tc_ec_agreement", "dep:tc_ecdh_kek"]
 
@@ -157,6 +160,8 @@ tc_skein_mac = { version = "0.1.0", optional = true }
 
 # Key wrap
 tc_key_wrap = "0.1.0"
+tc_des_wrap = { version = "0.1.0", optional = true }
+tc_rc2_wrap = { version = "0.1.0", optional = true }
 
 # Key pair
 tc_asym_cipher = "0.2.0"
@@ -168,6 +173,7 @@ tc_rsa_signer = { version = "0.1.0", optional = true }
 tc_signer = { version = "0.1.1", features = ["alloc"] }
 tc_dsa = { version = "0.1.0", optional = true }
 tc_ec_signer = { version = "0.1.0", optional = true }
+tc_dstu4145 = { version = "0.1.0", optional = true }
 tc_dsa_signer = { version = "0.1.0", optional = true }
 tc_gost3410 = { version = "0.1.0", optional = true }
 tc_cfrg_curves = { version = "0.1.0", optional = true }

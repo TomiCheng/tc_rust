@@ -13,6 +13,8 @@
 mod digest_dsa;
 #[cfg(feature = "dsa")]
 mod dsa;
+#[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+mod dstu4145;
 #[cfg(all(
     feature = "ec-signer",
     any(
@@ -42,6 +44,7 @@ mod pqc;
         )
     ),
     feature = "gost3410",
+    all(feature = "dstu4145", feature = "f2m-curve"),
     feature = "sm2",
     feature = "cfrg-curves",
     feature = "ml-dsa",
@@ -75,6 +78,8 @@ pub(crate) const BUILT_IN: &[CreateRows] = &[
     ec::ec,
     #[cfg(feature = "gost3410")]
     gost3410::gost3410,
+    #[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+    dstu4145::dstu4145,
     #[cfg(feature = "sm2")]
     sm2::sm2,
     #[cfg(feature = "cfrg-curves")]

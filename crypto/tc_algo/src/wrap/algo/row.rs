@@ -1,3 +1,8 @@
+#![allow(
+    dead_code,
+    reason = "each wrap feature uses only the params types of its own rows"
+)]
+
 use core::error::Error;
 use core::marker::PhantomData;
 
@@ -39,7 +44,15 @@ impl FromParams for WrapKeyWithIv {
 
 impl WrapKey {
     fn new(params: &dyn Params, iv_required: bool) -> Result<Self, AlgoError> {
-        let params = params.as_any();
+        let key = Self::new_from_any(params.as_any())?;
+        if iv_required && key.iv.is_none() {
+            return Err(AlgoError::new(ErrorKind::InvalidParams));
+        }
+        Ok(key)
+    }
+
+    // A KeyOwned, or a KeyWithIvOwned with its IV
+    fn new_from_any(params: &dyn core::any::Any) -> Result<Self, AlgoError> {
         let key = if let Some(params) = params.downcast_ref::<KeyOwned>() {
             WrapKey {
                 key: params.key().to_vec(),
@@ -53,10 +66,39 @@ impl WrapKey {
         } else {
             return Err(AlgoError::new(ErrorKind::InvalidParams));
         };
-        if iv_required && key.iv.is_none() {
-            return Err(AlgoError::new(ErrorKind::InvalidParams));
-        }
         Ok(key)
+    }
+}
+
+// The KEK of RC2WRAP: a KeyOwned or KeyWithIvOwned at the key's full length as the effective size,
+// as Rc2ParamsOwned::new takes it, or an Rc2ParamsOwned, alone or with an IV, at its own
+#[cfg(all(feature = "rc2-wrap", feature = "rc-cipher"))]
+impl FromParams for tc_rc2_wrap::Rc2WrapParamsOwned {
+    fn from_params(params: &dyn Params) -> Result<Self, AlgoError> {
+        use tc_block_modes::ParamsWithIvOwned;
+        use tc_rc_cipher::{Rc2Params, Rc2ParamsOwned};
+        use tc_rc2_wrap::Rc2WrapParamsOwned;
+
+        let params = params.as_any();
+        let rc2 = |own: &Rc2ParamsOwned, iv: Option<&[u8]>| {
+            Rc2WrapParamsOwned::with_effective_key_bits(
+                own.key().to_vec(),
+                own.effective_key_bits(),
+                iv.map(<[u8]>::to_vec),
+            )
+        };
+        if let Some(params) = params.downcast_ref::<Rc2ParamsOwned>() {
+            return Ok(rc2(params, None));
+        }
+        if let Some(params) = params.downcast_ref::<ParamsWithIvOwned<Rc2ParamsOwned>>() {
+            return Ok(rc2(params.params(), Some(params.iv())));
+        }
+        // Moved out rather than copied, so the only copy is the one that wipes itself
+        let mut key = WrapKey::new_from_any(params)?;
+        Ok(Rc2WrapParamsOwned::new(
+            core::mem::take(&mut key.key),
+            key.iv.take(),
+        ))
     }
 }
 

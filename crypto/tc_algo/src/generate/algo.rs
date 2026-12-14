@@ -27,6 +27,8 @@ mod block;
 mod dh;
 #[cfg(feature = "dh")]
 mod dh_group;
+#[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+mod dstu4145;
 #[cfg(any(
     feature = "fp-custom",
     feature = "fp-curve",
@@ -183,6 +185,8 @@ pub(crate) const BUILT_IN_KEY_PAIR_GENERATORS: &[CreateKeyPairGeneratorRows] = &
         feature = "f2m-curve"
     ))]
     ec::ec,
+    #[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+    dstu4145::dstu4145,
     #[cfg(any(
         feature = "dsa",
         feature = "gost3410",

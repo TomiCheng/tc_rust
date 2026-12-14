@@ -73,6 +73,8 @@ lengths, `x..y` for a range, and `..` for any length.
 | `CAMELLIARFC3211WRAP` |  |  | `key-wrap` and `camellia` | `KeyWithIvOwned` | `..255` | to two blocks or more |
 | `DESRFC3211WRAP` |  |  | `key-wrap` and `des` | `KeyWithIvOwned` | `..255` | to two blocks or more |
 | `DESEDERFC3211WRAP` |  |  | `key-wrap` and `des` | `KeyWithIvOwned` | `..255` | to two blocks or more |
+| `DESEDEWRAP` | `TDEAWRAP`, `DESEDERFC3217WRAP` | `1.2.840.113549.1.9.16.3.6` | `des-wrap` and `des` | `KeyOwned`, `KeyWithIvOwned` | `8..`, in multiples of 8 | 16 |
+| `RC2WRAP` |  | `1.2.840.113549.1.9.16.3.7` | `rc2-wrap` and `rc-cipher` | `KeyOwned`, `KeyWithIvOwned`, [`Rc2ParamsOwned`](Key/Rc2ParamsOwned.md), `ParamsWithIvOwned<Rc2ParamsOwned>` | `..255` | `17..24` |
 
 The `WRAP` rows are RFC 3394, which SEED's RFC 4010 and Camellia's RFC 3657 follow, and the
 `WRAPPAD` rows RFC 5649, which pads a key of any length. Each OID says a length of KEK, but its row
@@ -80,8 +82,12 @@ takes any key of the cipher under any of them. The `RFC3211WRAP` rows are the wr
 password-based recipients, RFC 3211: a length byte, a check and random padding, encrypted twice in
 CBC, so the same key wraps to a new output each time.
 
-Bouncy Castle's `DESEDEWRAP` and `RC2WRAP`, RFC 3217, are not here yet, nor its fallback to any
-cipher name.
+`DESEDEWRAP` and `RC2WRAP` are the wraps of CMS for Triple DES and RC2, RFC 3217: a SHA-1 check
+and a random IV, encrypted twice in CBC, so the same key wraps to a new output each time. RC2WRAP
+also writes the length of the key and pads it to a block with random bytes. They are for old data;
+AESWRAP is the one for new.
+
+Bouncy Castle's fallback to any cipher name is not here.
 
 ## Params
 
@@ -91,6 +97,11 @@ Any other type of params is `InvalidParams`, and so is a KEK of a length the cip
   IV of their own: 8 bytes for RFC 3394, and the 4-byte prefix for RFC 5649.
 - RFC 3211 takes a `KeyWithIvOwned` with an IV of a block, for unwrapping as for wrapping. CMS
   carries it in the algorithm identifier, so the IV is not secret, but it must be new for each wrap.
+- RFC 3217 draws the IV of each `init` from the source of `DefaultAlgoBuilder::set_rand`, or takes
+  the 8 bytes of a `KeyWithIvOwned` for wrapping; unwrapping takes no IV, and one is
+  `InvalidParams`. DESEDEWRAP takes a Triple DES key of 16 or 24 bytes.
+- RC2WRAP takes the effective key size of an `Rc2ParamsOwned`, as Bouncy Castle's takes that of
+  an `RC2Parameters`; with a `KeyOwned` it is the full length of the key, as RC2 has it.
 
 A key from a key generator goes straight in as a `KeyOwned`, and a key from elsewhere with
 `KeyOwned::new(bytes)`. Every params type wipes the key when dropped.

@@ -6,6 +6,7 @@
 #![cfg_attr(feature = "sm2", doc = include_str!("../docs/Sm2.md"))]
 #![cfg_attr(all(feature = "dsa", feature = "sha"), doc = include_str!("../docs/Dsa.md"))]
 #![cfg_attr(feature = "gost3410", doc = include_str!("../docs/Gost3410.md"))]
+#![cfg_attr(all(feature = "dstu4145", feature = "f2m-curve"), doc = include_str!("../docs/Dstu4145.md"))]
 #![cfg_attr(feature = "cfrg-curves", doc = include_str!("../docs/EdDSA.md"))]
 #![cfg_attr(feature = "ml-dsa", doc = include_str!("../docs/MlDsa.md"))]
 #![cfg_attr(feature = "slh-dsa", doc = include_str!("../docs/SlhDsa.md"))]

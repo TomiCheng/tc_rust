@@ -233,7 +233,8 @@ pub(super) fn oids_of<'a>(table: &[(&str, &'a [&'a str])], name: &str) -> &'a [&
             feature = "f2m-curve"
         )
     ),
-    feature = "gost3410"
+    feature = "gost3410",
+    all(feature = "dstu4145", feature = "f2m-curve")
 ))]
 impl<E> Kind for tc_dsa::DsaDigestSignerError<E> {
     fn kind(&self) -> ErrorKind {

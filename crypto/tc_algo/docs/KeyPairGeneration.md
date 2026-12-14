@@ -47,9 +47,11 @@ fn main() -> Result<(), AlgoError> {
 | [`SLH-DSA`](SlhDsa.md) |  |  | `slh-dsa` | `SlhDsaParameters` | `SlhDsaPublicKey` | `SlhDsaPrivateKey` |
 | [`DSA`](Dsa.md) |  |  | `dsa` | `DsaKeyGenParams`, `DsaParameters` | `DsaPublicKey` | `DsaPrivateKey` |
 | [`GOST3410`](Gost3410.md) | `GOST-3410`, `GOST-3410-94` |  | `gost3410` | `Gost3410KeyGenParams`, `Gost3410Parameters` | `Gost3410PublicKey` | `Gost3410PrivateKey` |
+| [`DSTU4145`](Dstu4145.md) | `DSTU-4145`, `DSTU-4145-2002` | `1.2.804.2.1.1.1.1.3.1.1`, `1.2.804.2.1.1.1.1.3.1.1.1.1` | `dstu4145` and `f2m-curve` | `EcKeyGenParams` | `EcPublicKey<C>` | `EcPrivateKey<C>` |
 
 The names, aliases and OIDs are those of Bouncy Castle's `GeneratorUtilities`, but those of
-Naccache-Stern and SM2, which it has no names for. The case of a name does not matter.
+Naccache-Stern, SM2 and DSTU 4145, which it has no names for; DSTU 4145 takes those of Bouncy
+Castle in Java. The case of a name does not matter.
 
 ## Params
 

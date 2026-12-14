@@ -798,6 +798,25 @@ fn dstu4145_431() -> F2mCtPoint<'static> {
     named.ct_generator(CURVE.get_or_init(|| named.ct_curve()))
 }
 
+#[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+type BasePoint = fn() -> F2mCtPoint<'static>;
+
+// The curves of DSTU 4145 by OID, with their base points, for its own key pair generator, as its
+// public key is −d·G
+#[cfg(all(feature = "dstu4145", feature = "f2m-curve"))]
+pub(crate) const DSTU4145_CURVES: &[(&str, BasePoint)] = &[
+    ("1.2.804.2.1.1.1.1.3.1.1.2.0", dstu4145_163),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.1", dstu4145_167),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.2", dstu4145_173),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.3", dstu4145_179),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.4", dstu4145_191),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.5", dstu4145_233),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.6", dstu4145_257),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.7", dstu4145_307),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.8", dstu4145_367),
+    ("1.2.804.2.1.1.1.1.3.1.1.2.9", dstu4145_431),
+];
+
 pub(crate) const CURVES: &[NamedCurve] = &[
     #[cfg(feature = "fp-curve")]
     NamedCurve {

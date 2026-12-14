@@ -52,8 +52,9 @@ the scheme and of the digest, as `ec-signer` and `sha`.
 - **[DSA](Dsa.md#signing)**, with the `dsa` feature, **[GOST R 34.10-94](Gost3410.md#signing)**, with
   the `gost3410` feature, and GOST R 34.10-2001 and -2012 over EC keys, with the `ec-signer`
   feature: for old data and the formats that name them.
-
-DSTU 4145 is not here: Bouncy Castle's `SignerUtilities` does not name it.
+- **[DSTU 4145](Dstu4145.md#signing)**, the Ukrainian signature over binary curves, with the
+  `dstu4145` and `f2m-curve` features. Bouncy Castle's `SignerUtilities` does not name it; its
+  names are those of Bouncy Castle in Java.
 
 ## Params
 
