@@ -22,8 +22,8 @@ tc_algo = { version = "0.1.0", features = [
     "twofish", "serpent", "cast", "misc-block-cipher", "rc-cipher", "gost28147", "threefish",
     "chacha", "rc4-family", "salsa20", "hc", "chacha-aead", "ascon-aead", "grain128-aead",
     "sparkle-aead", "macs", "iso9797-mac", "gost28147-mac", "kmac", "poly1305", "skein-mac",
-    "key-wrap", "rsa", "elgamal", "naccache-stern", "dsa", "gost3410", "cfrg-curves", "ml-dsa",
-    "slh-dsa", "ml-kem", "ec-key", "fp-custom", "fp-curve", "f2m-custom", "f2m-curve", "ec-signer",
+    "key-wrap", "des-wrap", "rc2-wrap", "rsa", "elgamal", "naccache-stern", "dsa", "gost3410", "cfrg-curves", "ml-dsa",
+    "slh-dsa", "ml-kem", "ec-key", "fp-custom", "fp-curve", "f2m-custom", "f2m-curve", "ec-signer", "dstu4145",
     "sm2", "ec-agreement", "dh", "kdf", "pbe", "drbg", "ies",
 ] }
 tc_encoders = { version = "0.1.0", path = "../util/tc_encoders", features = ["std"] }
