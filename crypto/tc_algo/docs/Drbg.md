@@ -5,12 +5,12 @@ wanted. It is seeded from a true random source, and from then on its output foll
 so a whole program can draw from one generator without asking the operating system each time. NIST
 SP 800-90A defines three kinds, over HMAC, over a hash, and over a block cipher in CTR mode.
 
-A DRBG here is a random source in its own right: it implements `rand_core`'s `CryptoRng`, so it can
-be given wherever one is wanted. The `drbg` and `sha` features of `tc_algo` have the row of
+A DRBG here is a random source in its own right: it implements `rand_core`'s `TryCryptoRng`, with
+`AlgoError` for its errors, and `UnwrapErr` makes it a `CryptoRng` wherever one is wanted. The `drbg` and `sha` features of `tc_algo` have the row of
 the example.
 
 ```rust
-use rand_core::Rng;
+use rand_core::{Rng, TryRng, UnwrapErr};
 use tc_algo::params::drbg::DrbgParams;
 use tc_algo::{AlgoBuilder, AlgoError, DefaultAlgoBuilder};
 
@@ -19,9 +19,9 @@ fn main() -> Result<(), AlgoError> {
 
     // Seeded when it is created, so it works at once
     let mut drbg = algo.drbg().get_by_name("HMAC/SHA-256")?;
-    let number = drbg.next_u64();
+    let number = drbg.try_next_u64()?;
     let mut key = [0; 32];
-    drbg.fill_bytes(&mut key);
+    drbg.try_fill_bytes(&mut key)?;
 
     // Seeded again, with a personalization string of its own
     drbg.init(&DrbgParams::new().with_personalization(b"my app v1".to_vec()))?;
@@ -29,7 +29,11 @@ fn main() -> Result<(), AlgoError> {
     // New entropy, mixed with some input of the caller's
     drbg.reseed(b"additional input")?;
 
-    let _ = (number, key);
+    // Where a CryptoRng is wanted: an error panics instead
+    let mut rng = UnwrapErr(drbg);
+    let other = rng.next_u64();
+
+    let _ = (number, key, other);
     Ok(())
 }
 ```
@@ -85,9 +89,12 @@ about what it gives after.
   a test should want.
 - **Each `get_by_name` gives a new generator** with new entropy. Keep one and draw from it, rather
   than asking for one for each number.
-- **It never fails while drawing.** `next_u64` and `fill_bytes` cannot report an error, so the row
-  asks SP 800-90A for a long output in pieces of at most 32 KB, and reseeds by itself when the
-  generator has given as much as it may between seeds, as Bouncy Castle's `SP800SecureRandom` does.
+- **It reseeds by itself.** The row asks SP 800-90A for a long output in pieces of at most 32 KB,
+  and reseeds when the generator has given as much as it may between seeds, as Bouncy Castle's
+  `SP800SecureRandom` does. Should the generator fail, `try_next_u64` and `try_fill_bytes` give the
+  `AlgoError`; under `UnwrapErr` it panics.
+- **The random source cannot report an error.** `set_rand` takes a `CryptoRng`, and the default,
+  the operating system's, panics if the system cannot give random bytes.
 - **For prediction resistance, reseed before you draw.** `reseed` mixes new entropy into the state,
   so an attacker who once learned the state cannot follow it afterwards. `init` does more: it starts
   over.

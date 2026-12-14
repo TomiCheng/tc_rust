@@ -1,6 +1,4 @@
-use std::convert::Infallible;
-
-use rand_core::{Rng, TryCryptoRng, TryRng};
+use rand_core::{TryCryptoRng, TryRng};
 use tc_algo::drbg::{Drbg, DrbgEntry};
 use tc_algo::{
     AlgoBuilder, AlgoError, DefaultAlgoBuilder, DefaultAlgoContext, EntryBase, ErrorKind, Params,
@@ -10,18 +8,18 @@ use tc_algo::{
 struct Counter(u64);
 
 impl TryRng for Counter {
-    type Error = Infallible;
+    type Error = AlgoError;
 
-    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+    fn try_next_u32(&mut self) -> Result<u32, AlgoError> {
         Ok(self.try_next_u64()? as u32)
     }
 
-    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+    fn try_next_u64(&mut self) -> Result<u64, AlgoError> {
         self.0 += 1;
         Ok(self.0)
     }
 
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), AlgoError> {
         for chunk in dest.chunks_mut(8) {
             let bytes = self.try_next_u64()?.to_le_bytes();
             chunk.copy_from_slice(&bytes[..chunk.len()]);
@@ -69,11 +67,11 @@ fn a_registered_drbg_is_found_by_its_name_and_gives_random_numbers() {
     let algo = builder.build();
 
     let mut drbg = algo.drbg().get_by_name("counter-drbg").unwrap();
-    assert_eq!(drbg.next_u64(), 101);
-    assert_eq!(drbg.next_u64(), 102);
+    assert_eq!(drbg.try_next_u64().unwrap(), 101);
+    assert_eq!(drbg.try_next_u64().unwrap(), 102);
 
     drbg.reseed(b"").unwrap();
-    assert_eq!(drbg.next_u64(), 1);
+    assert_eq!(drbg.try_next_u64().unwrap(), 1);
 }
 
 #[test]

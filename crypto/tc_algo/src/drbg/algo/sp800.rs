@@ -1,4 +1,3 @@
-use core::convert::Infallible;
 use std::sync::Arc;
 
 use rand_core::{CryptoRng, TryCryptoRng, TryRng};
@@ -234,43 +233,45 @@ struct RowDrbg {
 
 impl RowDrbg {
     // Asks in pieces tc_drbg takes, and reseeds when it must, as Bouncy Castle's SP800SecureRandom
-    // does. Neither other error can happen with the sizes fixed here
-    fn generate(&mut self, output: &mut [u8]) {
+    // does
+    fn generate(&mut self, output: &mut [u8]) -> Result<(), AlgoError> {
         for piece in output.chunks_mut(MAX_REQUEST_BYTES) {
             match self.generator.generate(piece) {
                 Ok(()) => {}
                 Err(DrbgError::ReseedRequired) => {
                     self.generator
                         .reseed(self.rand.as_mut(), &[])
-                        .expect("a reseed of the row's sizes does not fail");
-                    self.generator
-                        .generate(piece)
-                        .expect("a reseeded generator gives a piece of this size");
+                        .map_err(failed)?;
+                    self.generator.generate(piece).map_err(failed)?;
                 }
-                Err(error) => panic!("the DRBG failed: {error}"),
+                Err(error) => return Err(failed(error)),
             }
         }
+        Ok(())
     }
 }
 
-impl TryRng for RowDrbg {
-    type Error = Infallible;
+fn failed(error: DrbgError) -> AlgoError {
+    AlgoError::with_source(ErrorKind::InvalidParams, error)
+}
 
-    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+impl TryRng for RowDrbg {
+    type Error = AlgoError;
+
+    fn try_next_u32(&mut self) -> Result<u32, AlgoError> {
         let mut bytes = [0; 4];
-        self.generate(&mut bytes);
+        self.generate(&mut bytes)?;
         Ok(u32::from_le_bytes(bytes))
     }
 
-    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+    fn try_next_u64(&mut self) -> Result<u64, AlgoError> {
         let mut bytes = [0; 8];
-        self.generate(&mut bytes);
+        self.generate(&mut bytes)?;
         Ok(u64::from_le_bytes(bytes))
     }
 
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
-        self.generate(dest);
-        Ok(())
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), AlgoError> {
+        self.generate(dest)
     }
 }
 
@@ -306,7 +307,7 @@ mod tests {
     use core::any::Any;
     use core::convert::Infallible;
 
-    use rand_core::{CryptoRng, Rng, TryCryptoRng, TryRng};
+    use rand_core::{CryptoRng, TryCryptoRng, TryRng};
 
     use crate::params::drbg::DrbgParams;
     use crate::{AlgoBuilder, DefaultAlgoBuilder, ErrorKind, Params};
@@ -364,14 +365,17 @@ mod tests {
         let algo = seeded_algo();
         let mut first = algo.drbg().get_by_name(NAME).unwrap();
         let mut second = algo.drbg().get_by_name(NAME).unwrap();
-        assert_eq!(first.next_u64(), second.next_u64());
+        assert_eq!(
+            first.try_next_u64().unwrap(),
+            second.try_next_u64().unwrap()
+        );
 
         let mut other = DefaultAlgoBuilder::default()
             .build()
             .drbg()
             .get_by_name(NAME)
             .unwrap();
-        assert_ne!(first.next_u64(), other.next_u64());
+        assert_ne!(first.try_next_u64().unwrap(), other.try_next_u64().unwrap());
     }
 
     #[test]
@@ -380,7 +384,7 @@ mod tests {
         let mut drbg = algo.drbg().get_by_name(NAME).unwrap();
 
         let mut output = vec![0; 3 * super::MAX_REQUEST_BYTES + 5];
-        drbg.fill_bytes(&mut output);
+        drbg.try_fill_bytes(&mut output).unwrap();
         let tail = &output[output.len() - 64..];
         assert!(tail.iter().any(|&byte| byte != 0));
     }
@@ -393,12 +397,18 @@ mod tests {
         personalized
             .init(&DrbgParams::new().with_personalization(b"my app".to_vec()))
             .unwrap();
-        assert_ne!(plain.next_u64(), personalized.next_u64());
+        assert_ne!(
+            plain.try_next_u64().unwrap(),
+            personalized.try_next_u64().unwrap()
+        );
 
         let mut kept = algo.drbg().get_by_name(NAME).unwrap();
         let mut reseeded = algo.drbg().get_by_name(NAME).unwrap();
         reseeded.reseed(b"extra").unwrap();
-        assert_ne!(kept.next_u64(), reseeded.next_u64());
+        assert_ne!(
+            kept.try_next_u64().unwrap(),
+            reseeded.try_next_u64().unwrap()
+        );
     }
 
     struct OtherParams;
@@ -426,7 +436,7 @@ mod tests {
 mod cavp_tests {
     use core::convert::Infallible;
 
-    use rand_core::{CryptoRng, Rng, TryCryptoRng, TryRng};
+    use rand_core::{CryptoRng, TryCryptoRng, TryRng};
 
     use crate::params::drbg::DrbgParams;
     use crate::{AlgoBuilder, DefaultAlgoBuilder};
@@ -470,8 +480,8 @@ mod cavp_tests {
             .unwrap();
         let expected = hex(expected);
         let mut output = vec![0; expected.len()];
-        drbg.fill_bytes(&mut output);
-        drbg.fill_bytes(&mut output);
+        drbg.try_fill_bytes(&mut output).unwrap();
+        drbg.try_fill_bytes(&mut output).unwrap();
         assert_eq!(output, expected, "{name}");
     }
 
@@ -527,7 +537,11 @@ mod cavp_tests {
         let algo = DefaultAlgoBuilder::default().build();
         for name in ["HMAC/SHA-512", "HASH/SHA-512", "CTR/AES256", "ctr/aes-192"] {
             let mut drbg = algo.drbg().get_by_name(name).unwrap();
-            assert_ne!(drbg.next_u64(), drbg.next_u64(), "{name}");
+            assert_ne!(
+                drbg.try_next_u64().unwrap(),
+                drbg.try_next_u64().unwrap(),
+                "{name}"
+            );
         }
         assert!(algo.drbg().get_by_name("HMAC/MD5").is_err());
     }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use rand_core::Rng;
+use rand_core::TryRng;
 use tc_algo::{AlgoBuilder, DefaultAlgoBuilder, EntryBase};
 
 use crate::data::{self, Format};
@@ -72,7 +72,7 @@ fn generate(args: GenerateArgs) -> io::Result<ExitCode> {
         |o| provider.get_by_oid(o),
     )?;
     let mut bytes = vec![0; args.length.unwrap_or_default()];
-    drbg.fill_bytes(&mut bytes);
+    drbg.try_fill_bytes(&mut bytes).map_err(io::Error::other)?;
     data::write_output(
         args.output_file.as_deref(),
         &args.output_format.encode(&bytes),
