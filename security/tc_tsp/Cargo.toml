@@ -22,5 +22,5 @@ tc_cms = { version = "0.1.0", path = "../tc_cms" }
 tc_x509 = { version = "0.1.0", path = "../tc_x509" }
 
 [dev-dependencies]
-tc_asn1_pkcs = { version = "0.1.0", path = "../../asn1/tc_asn1_pkcs" }
+tc_asn1_pkcs = { version = "0.1.0" }
 tc_pkcs = { version = "0.1.0", path = "../tc_pkcs" }

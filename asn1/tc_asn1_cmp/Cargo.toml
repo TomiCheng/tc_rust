@@ -12,5 +12,5 @@ repository.workspace = true
 tc_asn1 = { version = "0.3.0" }
 tc_asn1_x500 = { version = "0.3.0" }
 tc_asn1_cms = { version = "0.1.0" }
-tc_asn1_pkcs = { version = "0.1.0", path = "../tc_asn1_pkcs" }
+tc_asn1_pkcs = { version = "0.1.0" }
 tc_asn1_x509 = { version = "0.3.0" }
