@@ -4,7 +4,7 @@
 
 use tc_asn1::{Asn1Oid, NamedOid};
 
-/// PKCS#5 v2 algorithm names and the HMAC PRFs PBKDF2 takes.
+/// PKCS#5 algorithm names, the HMAC PRFs PBKDF2 takes and the ciphers of the RSADSI arc.
 ///
 /// ```
 /// use tc_asn1_pkcs::Pkcs5Algorithm;
@@ -18,6 +18,48 @@ use tc_asn1::{Asn1Oid, NamedOid};
 pub struct Pkcs5Algorithm;
 
 impl Pkcs5Algorithm {
+    /// The pbeWithMD2AndDES-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_MD2_AND_DES_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x01],
+        "1.2.840.113549.1.5.1",
+        "pbeWithMD2AndDES-CBC",
+    );
+
+    /// The pbeWithMD5AndDES-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_MD5_AND_DES_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x03],
+        "1.2.840.113549.1.5.3",
+        "pbeWithMD5AndDES-CBC",
+    );
+
+    /// The pbeWithMD2AndRC2-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_MD2_AND_RC2_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x04],
+        "1.2.840.113549.1.5.4",
+        "pbeWithMD2AndRC2-CBC",
+    );
+
+    /// The pbeWithMD5AndRC2-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_MD5_AND_RC2_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x06],
+        "1.2.840.113549.1.5.6",
+        "pbeWithMD5AndRC2-CBC",
+    );
+
+    /// The pbeWithSHA1AndDES-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_SHA1_AND_DES_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0a],
+        "1.2.840.113549.1.5.10",
+        "pbeWithSHA1AndDES-CBC",
+    );
+
+    /// The pbeWithSHA1AndRC2-CBC identifier, a PBES1 scheme.
+    pub const PBE_WITH_SHA1_AND_RC2_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0b],
+        "1.2.840.113549.1.5.11",
+        "pbeWithSHA1AndRC2-CBC",
+    );
+
     /// The id-PBKDF2 identifier.
     pub const PBKDF2: NamedOid = NamedOid::new(
         &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0c],
@@ -95,8 +137,35 @@ impl Pkcs5Algorithm {
         "id-hmacWithSHA512-256",
     );
 
+    /// The rc2CBC identifier, a PBES2 encryption scheme.
+    pub const RC2_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x03, 0x02],
+        "1.2.840.113549.3.2",
+        "rc2CBC",
+    );
+
+    /// The rc4 identifier, from the arc of the ciphers here; RFC 8018 has no use for it.
+    pub const RC4: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x03, 0x04],
+        "1.2.840.113549.3.4",
+        "rc4",
+    );
+
+    /// The des-EDE3-CBC identifier, a PBES2 encryption scheme.
+    pub const DES_EDE3_CBC: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x03, 0x07],
+        "1.2.840.113549.3.7",
+        "des-EDE3-CBC",
+    );
+
     /// Every identifier above.
     pub const ALL: &'static [NamedOid] = &[
+        Self::PBE_WITH_MD2_AND_DES_CBC,
+        Self::PBE_WITH_MD5_AND_DES_CBC,
+        Self::PBE_WITH_MD2_AND_RC2_CBC,
+        Self::PBE_WITH_MD5_AND_RC2_CBC,
+        Self::PBE_WITH_SHA1_AND_DES_CBC,
+        Self::PBE_WITH_SHA1_AND_RC2_CBC,
         Self::PBKDF2,
         Self::PBES2,
         Self::PBMAC1,
@@ -108,6 +177,9 @@ impl Pkcs5Algorithm {
         Self::HMAC_WITH_SHA512,
         Self::HMAC_WITH_SHA512_224,
         Self::HMAC_WITH_SHA512_256,
+        Self::RC2_CBC,
+        Self::RC4,
+        Self::DES_EDE3_CBC,
     ];
 
     /// The entry with this identifier, if any.

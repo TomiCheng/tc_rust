@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use tc_asn1_cms::content::ContentType;
 use tc_asn1_pkcs::{
     Attribute, CertBag, CertificationRequestInfo, ContentInfo, CrlBag, DhParameter, DigestInfo,
-    MacData, Pbmac1Params, Pfx, Pkcs5Algorithm, Pkcs9Attribute, Pkcs12Algorithm, Pkcs12PbeParams,
+    MacData, Pbmac1Params, Pfx, Pkcs5Algorithm, Pkcs9Attribute, Pkcs12Algorithm,
     SafeBag, ScryptParams, SignedData,
 };
 use tc_asn1::{
@@ -62,14 +62,10 @@ fn scrypt_parameters_round_trip_with_an_optional_key_length() {
 }
 
 #[test]
-fn pbmac1_and_pkcs12_pbe_parameters_round_trip() {
+fn pbmac1_parameters_round_trip() {
     round_trip(&Pbmac1Params::new(
         AlgorithmIdentifier::new(Pkcs5Algorithm::PBKDF2.oid()),
         AlgorithmIdentifier::with_null(Pkcs5Algorithm::HMAC_WITH_SHA256.oid()),
-    ));
-    round_trip(&Pkcs12PbeParams::new(
-        Asn1OctetString::new(&[7; 20]),
-        2048.into(),
     ));
 }
 

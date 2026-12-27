@@ -25,6 +25,13 @@ impl Pkcs1Algorithm {
         "rsaEncryption",
     );
 
+    /// The rsaOAEPEncryptionSET identifier, which RFC 8017 does not define.
+    pub const SRSA_OAEP_ENCRYPTION_SET: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x06],
+        "1.2.840.113549.1.1.6",
+        "rsaOAEPEncryptionSET",
+    );
+
     /// The id-RSAES-OAEP identifier.
     pub const RSAES_OAEP: NamedOid = NamedOid::new(
         &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x07],
@@ -51,6 +58,20 @@ impl Pkcs1Algorithm {
         &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a],
         "1.2.840.113549.1.1.10",
         "id-RSASSA-PSS",
+    );
+
+    /// The md2WithRSAEncryption identifier.
+    pub const MD2_WITH_RSA_ENCRYPTION: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x02],
+        "1.2.840.113549.1.1.2",
+        "md2WithRSAEncryption",
+    );
+
+    /// The md4WithRSAEncryption identifier.
+    pub const MD4_WITH_RSA_ENCRYPTION: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x03],
+        "1.2.840.113549.1.1.3",
+        "md4WithRSAEncryption",
     );
 
     /// The md5WithRSAEncryption identifier.
@@ -109,6 +130,27 @@ impl Pkcs1Algorithm {
         "sha512-256WithRSAEncryption",
     );
 
+    /// The id-md2 digest identifier.
+    pub const MD2: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x02],
+        "1.2.840.113549.2.2",
+        "id-md2",
+    );
+
+    /// The id-md4 digest identifier.
+    pub const MD4: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x04],
+        "1.2.840.113549.2.4",
+        "id-md4",
+    );
+
+    /// The id-md5 digest identifier.
+    pub const MD5: NamedOid = NamedOid::new(
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05],
+        "1.2.840.113549.2.5",
+        "id-md5",
+    );
+
     /// The id-sha1 identifier.
     pub const SHA1: NamedOid =
         NamedOid::new(&[0x2b, 0x0e, 0x03, 0x02, 0x1a], "1.3.14.3.2.26", "id-sha1");
@@ -144,10 +186,13 @@ impl Pkcs1Algorithm {
     /// All distinct identifiers named by this table.
     pub const ALL: &'static [NamedOid] = &[
         Self::RSA_ENCRYPTION,
+        Self::SRSA_OAEP_ENCRYPTION_SET,
         Self::RSAES_OAEP,
         Self::MGF1,
         Self::P_SPECIFIED,
         Self::RSASSA_PSS,
+        Self::MD2_WITH_RSA_ENCRYPTION,
+        Self::MD4_WITH_RSA_ENCRYPTION,
         Self::MD5_WITH_RSA_ENCRYPTION,
         Self::SHA1_WITH_RSA_ENCRYPTION,
         Self::SHA256_WITH_RSA_ENCRYPTION,
@@ -156,6 +201,9 @@ impl Pkcs1Algorithm {
         Self::SHA224_WITH_RSA_ENCRYPTION,
         Self::SHA512_224_WITH_RSA_ENCRYPTION,
         Self::SHA512_256_WITH_RSA_ENCRYPTION,
+        Self::MD2,
+        Self::MD4,
+        Self::MD5,
         Self::SHA1,
         Self::SHA224,
         Self::SHA256,
