@@ -13,10 +13,11 @@
 //! ```
 //!
 //! RFC 5208's PrivateKeyInfo is the version-zero case. This type also supports
-//! RFC 5958's public key field; its presence determines version one.
+//! RFC 5958's public key field, which requires version one.
 //! Both context fields are IMPLICIT, unlike the EXPLICIT PSS and OAEP parameters.
 //! Private-key octets are opaque, including any algorithm-specific inner encoding.
-//! This container omits empty attribute lists and rejects a present empty set.
+//! As in Bouncy Castle, version one without a public key and a present but empty
+//! attribute set are read, and written back as they were read.
 
 use std::io::{self, Read, Write};
 use tc_asn1::io::Asn1SequenceReader;
@@ -56,9 +57,10 @@ use tc_zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct PrivateKeyInfo {
+    version: u8,
     algorithm: AlgorithmIdentifier,
     private_key: Asn1OctetString,
-    attributes: Asn1SetOf<Attribute>,
+    attributes: Option<Asn1SetOf<Attribute>>,
     public_key: Option<Asn1BitString>,
 }
 
@@ -67,9 +69,10 @@ impl PrivateKeyInfo {
     /// Variable time: branches only on the encoding structure.
     pub fn new(algorithm: AlgorithmIdentifier, private_key: Asn1OctetString) -> Self {
         Self {
+            version: 0,
             algorithm,
             private_key,
-            attributes: Asn1SetOf::new(Vec::new()),
+            attributes: None,
             public_key: None,
         }
     }
@@ -78,21 +81,23 @@ impl PrivateKeyInfo {
     /// Attribute validity is enforced by `Attribute`; no additional policy is imposed.
     /// Variable time: branches only on the encoding structure.
     pub fn with_attributes(mut self, attributes: Vec<Attribute>) -> Result<Self, Asn1Error> {
-        self.attributes = Asn1SetOf::new(attributes);
+        self.attributes = (!attributes.is_empty()).then(|| Asn1SetOf::new(attributes));
         Ok(self)
     }
 
-    /// Attaches public key bits and derives version one without checking the key pair.
+    /// Attaches public key bits and sets version one without checking the key pair.
     /// Variable time: branches only on the encoding structure.
     pub fn with_public_key(mut self, public_key: Asn1BitString) -> Self {
+        self.version = 1;
         self.public_key = Some(public_key);
         self
     }
 
-    /// Returns one when the public key is present, or zero otherwise.
+    /// Returns one when the public key is present or the version was read as one,
+    /// or zero otherwise.
     /// Variable time: branches only on the encoding structure.
     pub fn version(&self) -> u8 {
-        u8::from(self.public_key.is_some())
+        self.version
     }
 
     /// Returns the private-key algorithm identifier.
@@ -113,10 +118,11 @@ impl PrivateKeyInfo {
         Zeroizing::new(core::mem::take(&mut self.private_key))
     }
 
-    /// Returns the attributes in construction or wire order; empty means absent.
+    /// Returns the attributes in construction or wire order; empty when the field
+    /// is absent or holds none.
     /// Variable time: branches only on the encoding structure.
     pub fn attributes(&self) -> &[Attribute] {
-        self.attributes.members()
+        self.attributes.as_ref().map_or(&[], Asn1SetOf::members)
     }
 
     /// Returns the optional public key bits.
@@ -169,21 +175,14 @@ impl DecodeInner for PrivateKeyInfo {
         // The key lives in the container from here on, so an error below drops
         // and wipes it.
         let mut value = Self::new(algorithm, fields.field(context)?);
-        let attributes = fields.field_implicit_opt::<Asn1SetOf<Attribute>>([0xa0], context)?;
-        let public_key = fields.field_implicit_opt::<Asn1BitString>([0x81], context)?;
+        value.attributes = fields.field_implicit_opt([0xa0], context)?;
+        value.public_key = fields.field_implicit_opt([0x81], context)?;
         fields.finish()?;
-        if let Some(attributes) = attributes {
-            if attributes.members().is_empty() {
-                return Err(Asn1Error::MalformedValue.into());
-            }
-            value = value.with_attributes(attributes.into_members())?;
-        }
-        if let Some(public_key) = public_key {
-            value = value.with_public_key(public_key);
-        }
-        if version.as_bytes() != [value.version()] {
-            return Err(Asn1Error::MalformedValue.into());
-        }
+        value.version = match version.as_bytes() {
+            [0] if value.public_key.is_none() => 0,
+            [1] => 1,
+            _ => return Err(Asn1Error::MalformedValue.into()),
+        };
         Ok(value)
     }
 }
@@ -193,11 +192,10 @@ impl EncodeContent for PrivateKeyInfo {
     fn content_len(&self, rules: &EncodingOptions) -> u64 {
         3 + self.algorithm.encoded_len(rules)
             + self.private_key.encoded_len(rules)
-            + if self.attributes.members().is_empty() {
-                0
-            } else {
-                Implicit::new(&[0xa0], &self.attributes).encoded_len(rules)
-            }
+            + self
+                .attributes
+                .as_ref()
+                .map_or(0, |v| Implicit::new(&[0xa0], v).encoded_len(rules))
             + self
                 .public_key
                 .as_ref()
@@ -214,11 +212,11 @@ impl EncodeContent for PrivateKeyInfo {
             tc_asn1::tag::INTEGER,
             tc_asn1::Asn1Length::Definite(1),
         )?;
-        out.value(&[self.version()])?;
+        out.value(&[self.version])?;
         self.algorithm.encode_to_writer(rules, out)?;
         self.private_key.encode_to_writer(rules, out)?;
-        if !self.attributes.members().is_empty() {
-            Implicit::new(&[0xa0], &self.attributes).encode_to_writer(rules, out)?;
+        if let Some(attributes) = &self.attributes {
+            Implicit::new(&[0xa0], attributes).encode_to_writer(rules, out)?;
         }
         if let Some(key) = &self.public_key {
             Implicit::new(&[0x81], key).encode_to_writer(rules, out)?;
@@ -338,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn attributes_and_public_keys_use_implicit_tags_and_derive_the_version() {
+    fn attributes_and_public_keys_use_implicit_tags_and_set_the_version() {
         let bits = Asn1BitString::from_bytes(&[0xab]);
         let expected_attribute = [0xa0, 11, 0x30, 9, 6, 2, 0x2a, 3, 0x31, 3, 0x13, 1, b'A'];
         for has_attributes in [false, true] {
@@ -393,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_attribute_builders_omit_the_field_but_empty_wire_sets_are_rejected() {
+    fn empty_attribute_builders_omit_the_field_but_empty_wire_sets_round_trip() {
         let cleared = sample()
             .with_attributes(vec![attribute()])
             .unwrap()
@@ -405,18 +403,28 @@ mod tests {
             vector()
         );
         let wire = append(vector(), &[0xa0, 0]);
-        assert_eq!(
-            failure(PrivateKeyInfo::decode_der(
-                &wire,
-                &DecodingOptions::default()
-            )),
-            Err(Failure::Asn1(Asn1Error::MalformedValue))
-        );
+        let decoded = PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default())
+            .unwrap()
+            .1;
+        assert!(decoded.attributes().is_empty());
+        assert_eq!(decoded.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
     }
 
     #[test]
-    fn private_key_versions_must_match_public_key_presence_and_be_zero_or_one() {
-        for version in [1, 2, 255] {
+    fn version_one_without_a_public_key_round_trips() {
+        let mut wire = vector();
+        wire[4] = 1;
+        let decoded = PrivateKeyInfo::decode_der(&wire, &DecodingOptions::default())
+            .unwrap()
+            .1;
+        assert_eq!(decoded.version(), 1);
+        assert!(decoded.public_key().is_none());
+        assert_eq!(decoded.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
+    }
+
+    #[test]
+    fn private_key_versions_must_be_zero_or_one_and_one_with_a_public_key() {
+        for version in [2, 255] {
             let mut wire = vector();
             wire[4] = version;
             assert_eq!(
