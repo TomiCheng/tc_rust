@@ -13,6 +13,7 @@ use tc_asn1::extensions::Asn1ReaderDecode;
 use tc_asn1::io::Asn1SequenceReader;
 use tc_asn1::{Asn1Reader, Asn1Writer};
 
+use core::fmt;
 use std::vec::Vec;
 
 use tc_asn1::{
@@ -20,10 +21,18 @@ use tc_asn1::{
     EncodeContent, EncodeTagged, EncodingOptions, Explicit, Tagged, tag,
 };
 use tc_asn1_x500::Attribute;
+use tc_zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// The bag type, the bag kept as the octets it was read with, and attributes
 /// such as `friendlyName` and `localKeyId`.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+///
+/// A `keyBag` holds a private key in the clear, and a `secretBag` or
+/// `safeContentsBag` may too, so whatever its type the bag is wiped when the
+/// value is dropped, including when decoding fails after reading it, and is left
+/// out of `Debug`. Other copies are the caller's to protect: the input and
+/// encoded output buffers, the `ContentInfo` around the bags, and clones until
+/// they are dropped. Equality and hashing are not constant time.
+#[derive(Clone, Eq, PartialEq, Hash)]
 pub struct SafeBag {
     bag_id: Asn1Oid,
     bag_value: Asn1Any,
@@ -54,7 +63,7 @@ impl SafeBag {
         &self.bag_id
     }
 
-    /// Returns the bag.
+    /// Borrows the bag; the caller must protect a key in it.
     /// Variable time: branches only on the encoding structure.
     pub fn bag_value(&self) -> &Asn1Any {
         &self.bag_value
@@ -64,6 +73,36 @@ impl SafeBag {
     /// Variable time: branches only on the encoding structure.
     pub fn bag_attributes(&self) -> Option<&[Attribute]> {
         self.bag_attributes.as_ref().map(Asn1SetOf::members)
+    }
+}
+
+impl Zeroize for SafeBag {
+    /// Wipes the bag; its type and attributes are public. Constant time with
+    /// respect to the octets: the work depends only on the capacity.
+    fn zeroize(&mut self) {
+        self.bag_value.zeroize();
+    }
+}
+
+impl Drop for SafeBag {
+    /// Constant time with respect to the octets: the work depends only on the capacity.
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SafeBag {}
+
+impl fmt::Debug for SafeBag {
+    /// Variable time: branches only on the encoding structure.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "SafeBag {{ bag_id: {}, bag_value: <redacted, {} octets>, bag_attributes: {:?} }}",
+            self.bag_id,
+            self.bag_value.raw().len(),
+            self.bag_attributes()
+        )
     }
 }
 
@@ -77,14 +116,11 @@ impl DecodeContent for SafeBag {
         let mut fields = Asn1SequenceReader::from_contents(reader);
         fields.init()?;
         let bag_id = fields.field(context)?;
-        let bag_value = fields.field_explicit::<Asn1Any>([0xa0], context)?;
-        let bag_attributes = fields.field_opt(context)?;
+        // The bag lives in the container from here on, so an error below drops
+        // and wipes it.
+        let mut value = Self::new(bag_id, fields.field_explicit([0xa0], context)?);
+        value.bag_attributes = fields.field_opt(context)?;
         fields.finish()?;
-        let value = Self {
-            bag_id,
-            bag_value,
-            bag_attributes,
-        };
         Ok(value)
     }
 }
@@ -146,5 +182,42 @@ impl Encode for SafeBag {
         out: &mut Asn1Writer<W>,
     ) -> io::Result<()> {
         self.encode_tagged_to_writer(Self::TAG, rules, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::format;
+
+    use tc_asn1::{Asn1Any, tag};
+    use tc_zeroize::{Zeroize, ZeroizeOnDrop};
+
+    use super::SafeBag;
+    use crate::Pkcs12Algorithm;
+
+    fn key_bag() -> SafeBag {
+        SafeBag::new(
+            Pkcs12Algorithm::KEY_BAG.oid(),
+            Asn1Any::primitive(tag::OCTET_STRING, &[0xab; 16]),
+        )
+    }
+
+    #[test]
+    fn debug_reports_the_type_and_length_without_revealing_the_bag() {
+        assert_eq!(
+            format!("{:?}", key_bag()),
+            "SafeBag { bag_id: 1.2.840.113549.1.12.10.1.1, \
+             bag_value: <redacted, 18 octets>, bag_attributes: None }"
+        );
+    }
+
+    #[test]
+    fn zeroizing_empties_the_bag_and_keeps_its_type() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+        let mut bag = key_bag();
+        wiped_on_drop(&bag);
+        bag.zeroize();
+        assert_eq!(bag.bag_value().raw(), &[0x04, 0]);
+        assert_eq!(*bag.bag_id(), Pkcs12Algorithm::KEY_BAG.oid());
     }
 }
