@@ -150,3 +150,25 @@ fn an_unknown_scheme_or_params_of_another_type_are_refused() {
         .unwrap_err();
     assert!(matches!(error, PkcsError::UnknownEncryption));
 }
+
+#[test]
+fn an_iteration_count_of_zero_is_refused_before_anything_is_written() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    let key: PrivateKeyInfo = decode(KEY);
+    let provider = oper.encrypted_private_key_info();
+    let pbes1 = PbeParams::new(PASSWORD, vec![3; 8], 0);
+    let pbes2 = Pbes2Params::new(
+        PASSWORD,
+        vec![7; 16],
+        0,
+        "1.2.840.113549.2.9".parse().unwrap(),
+        "2.16.840.1.101.3.4.1.42".parse().unwrap(),
+        vec![9; 16],
+    );
+    assert!(
+        provider
+            .encrypt_by_name("PBEwithSHA-1and3-keyDESEDE-CBC", &pbes1, &key)
+            .is_err()
+    );
+    assert!(provider.encrypt_by_name("PBES2", &pbes2, &key).is_err());
+}

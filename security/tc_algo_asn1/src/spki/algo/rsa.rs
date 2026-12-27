@@ -59,7 +59,7 @@ fn is_rsa(oid: &Asn1Oid) -> bool {
 }
 
 fn spki(key: &RsaKey) -> Result<SubjectPublicKeyInfo, AlgoAsn1Error> {
-    let der = RsaPublicKey::new(integer(key.modulus()), integer(key.exponent()))?
+    let der = RsaPublicKey::new(integer(key.modulus()), integer(key.exponent()))
         .encode_to_vec(&EncodingOptions::DER)?;
     Ok(SubjectPublicKeyInfo::new(
         AlgorithmIdentifier::with_null(Pkcs1Algorithm::RSA_ENCRYPTION.oid()),

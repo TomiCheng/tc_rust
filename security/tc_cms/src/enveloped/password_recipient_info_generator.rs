@@ -47,7 +47,7 @@ impl RecipientInfoGenerator for PasswordRecipientInfoGenerator {
         let pbkdf2 = Pbkdf2Params::new(
             Asn1OctetString::new(&self.salt),
             (self.iterations as u64).into(),
-        )?;
+        );
         let kek = derive(
             algo,
             &pbkdf2,

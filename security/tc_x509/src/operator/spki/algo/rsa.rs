@@ -56,7 +56,7 @@ fn is_rsa(oid: &Asn1Oid) -> bool {
 }
 
 fn spki(key: &RsaKey) -> Result<SubjectPublicKeyInfo, X509Error> {
-    let der = RsaPublicKey::new(integer(key.modulus()), integer(key.exponent()))?
+    let der = RsaPublicKey::new(integer(key.modulus()), integer(key.exponent()))
         .encode_to_vec(&EncodingOptions::DER)
         .map_err(X509Error::Asn1)?;
     Ok(SubjectPublicKeyInfo::new(

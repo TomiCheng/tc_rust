@@ -36,16 +36,15 @@ use crate::RsaPublicKey;
 /// One additional prime and its CRT exponent and coefficient.
 ///
 /// This type does not verify that the values form a key. All three integers
-/// are wiped when the value is dropped, including when decoding or `new` fails
-/// after reading them. Debug redaction is a convenience, not a security
+/// are wiped when the value is dropped, including when decoding fails after
+/// reading them. Debug redaction is a convenience, not a security
 /// boundary. Equality and hashing are not constant time.
 ///
 /// ```
 /// use tc_asn1_pkcs::OtherPrimeInfo;
 ///
-/// let prime = OtherPrimeInfo::new(23.into(), 7.into(), 2.into())?;
+/// let prime = OtherPrimeInfo::new(23.into(), 7.into(), 2.into());
 /// assert_eq!(prime.prime(), &23.into());
-/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct OtherPrimeInfo {
@@ -55,21 +54,19 @@ pub struct OtherPrimeInfo {
 }
 
 impl OtherPrimeInfo {
-    /// Rejects any zero or negative integer with `MalformedValue`.
+    /// Stores the integers without checking them; decoding rejects one that is
+    /// not positive.
     /// Variable time: branches only on the encoding structure.
     pub fn new(
         prime: Asn1Integer,
         exponent: Asn1Integer,
         coefficient: Asn1Integer,
-    ) -> Result<Self, Asn1Error> {
-        // Built before checking, so a rejected value is still dropped and wiped.
-        let value = Self {
+    ) -> Self {
+        Self {
             prime,
             exponent,
             coefficient,
-        };
-        value.check()?;
-        Ok(value)
+        }
     }
 
     /// Rejects any zero or negative integer.
@@ -214,9 +211,8 @@ impl Encode for OtherPrimeInfo {
 /// let key = RsaPrivateKey::new(
 ///     323.into(), 5.into(), 173.into(), 17.into(), 19.into(),
 ///     13.into(), 11.into(), 9.into(),
-/// )?;
+/// );
 /// assert_eq!(key.version(), 0);
-/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct RsaPrivateKey {
@@ -232,7 +228,8 @@ pub struct RsaPrivateKey {
 }
 
 impl RsaPrivateKey {
-    /// Rejects any zero or negative integer with `MalformedValue`.
+    /// Stores the integers without checking them; decoding rejects one that is
+    /// not positive.
     /// Variable time: branches only on the encoding structure.
     #[allow(clippy::too_many_arguments)] // The eight mandatory RSA components are distinct fields.
     pub fn new(
@@ -244,9 +241,8 @@ impl RsaPrivateKey {
         exponent1: Asn1Integer,
         exponent2: Asn1Integer,
         coefficient: Asn1Integer,
-    ) -> Result<Self, Asn1Error> {
-        // Built before checking, so a rejected key is still dropped and wiped.
-        let value = Self {
+    ) -> Self {
+        Self {
             modulus,
             public_exponent,
             private_exponent,
@@ -256,9 +252,7 @@ impl RsaPrivateKey {
             exponent2,
             coefficient,
             other_prime_infos: Asn1SequenceOf::new(Vec::new()),
-        };
-        value.check()?;
-        Ok(value)
+        }
     }
 
     /// Rejects any zero or negative integer among the eight mandatory fields.
@@ -329,15 +323,11 @@ impl RsaPrivateKey {
         &self.coefficient
     }
 
-    /// Adds additional primes; an empty list is `MalformedValue`.
-    /// Omit the field by not calling this builder, not by passing an empty list.
+    /// Replaces the additional primes. An empty list omits the field.
     /// Variable time: branches only on the encoding structure.
-    pub fn with_other_prime_infos(mut self, infos: Vec<OtherPrimeInfo>) -> Result<Self, Asn1Error> {
-        if infos.is_empty() {
-            return Err(Asn1Error::MalformedValue);
-        }
+    pub fn with_other_prime_infos(mut self, infos: Vec<OtherPrimeInfo>) -> Self {
         self.other_prime_infos = Asn1SequenceOf::new(infos);
-        Ok(self)
+        self
     }
 
     /// Returns zero for two primes or one when additional primes are present.
@@ -356,7 +346,6 @@ impl RsaPrivateKey {
     /// Variable time: branches only on the encoding structure.
     pub fn to_public_key(&self) -> RsaPublicKey {
         RsaPublicKey::new(self.modulus.clone(), self.public_exponent.clone())
-            .expect("private key construction validates the public integers")
     }
 }
 
@@ -432,7 +421,10 @@ impl DecodeInner for RsaPrivateKey {
         fields.finish()?;
         value.check()?;
         if let Some(infos) = infos {
-            value = value.with_other_prime_infos(infos.into_elements())?;
+            if infos.elements().is_empty() {
+                return Err(Asn1Error::MalformedValue.into());
+            }
+            value.other_prime_infos = infos;
         }
         if version.as_bytes() != [value.version()] {
             return Err(Asn1Error::MalformedValue.into());
@@ -539,7 +531,6 @@ mod tests {
             11.into(),
             9.into(),
         )
-        .unwrap()
     }
 
     #[test]
@@ -590,12 +581,12 @@ mod tests {
 
     #[test]
     fn adding_an_extra_prime_derives_version_one_and_round_trips_under_all_rules() {
-        let info = OtherPrimeInfo::new(23.into(), 7.into(), 2.into()).unwrap();
+        let info = OtherPrimeInfo::new(23.into(), 7.into(), 2.into());
         assert_eq!(
             [info.prime(), info.exponent(), info.coefficient()],
             [&23.into(), &7.into(), &2.into()]
         );
-        let key = sample().with_other_prime_infos(vec![info]).unwrap();
+        let key = sample().with_other_prime_infos(vec![info]);
         assert_eq!(key.version(), 1);
         for rules in [
             EncodingOptions::BER,
@@ -634,11 +625,11 @@ mod tests {
                 Err(Failure::Asn1(Asn1Error::MalformedValue))
             );
         }
-        let key = sample()
-            .with_other_prime_infos(vec![
-                OtherPrimeInfo::new(1.into(), 1.into(), 1.into()).unwrap(),
-            ])
-            .unwrap();
+        let key = sample().with_other_prime_infos(vec![OtherPrimeInfo::new(
+            1.into(),
+            1.into(),
+            1.into(),
+        )]);
         let mut wire = key.encode_to_vec(&EncodingOptions::DER).unwrap();
         wire[4] = 0;
         assert_eq!(
@@ -648,10 +639,7 @@ mod tests {
             )),
             Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
-        assert_eq!(
-            sample().with_other_prime_infos(Vec::new()),
-            Err(Asn1Error::MalformedValue)
-        );
+        assert_eq!(key.with_other_prime_infos(Vec::new()), sample());
         for version in [0, 1] {
             let mut wire = TWO_PRIME.to_vec();
             wire[1] += 2;
@@ -668,20 +656,18 @@ mod tests {
     }
 
     #[test]
-    fn every_rsa_private_component_rejects_zero_and_negative_integers() {
+    fn decoding_rejects_zero_and_negative_rsa_private_components() {
         for index in 0..8 {
             for bad in [0, -1] {
                 let mut values = [1; 8];
                 values[index] = bad;
                 let [n, e, d, p, q, dp, dq, qi] = values.map(Asn1Integer::from);
-                assert_eq!(
-                    RsaPrivateKey::new(n, e, d, p, q, dp, dq, qi),
-                    Err(Asn1Error::MalformedValue)
-                );
                 let mut wire = vec![0x30, 27, 2, 1, 0];
                 for value in values {
                     wire.extend_from_slice(&[2, 1, value as u8]);
                 }
+                let key = RsaPrivateKey::new(n, e, d, p, q, dp, dq, qi);
+                assert_eq!(key.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
                 assert_eq!(
                     failure(RsaPrivateKey::decode_der(
                         &wire,
@@ -696,11 +682,12 @@ mod tests {
                 let mut values = [1; 3];
                 values[index] = bad;
                 let [p, e, c] = values.map(Asn1Integer::from);
-                assert_eq!(OtherPrimeInfo::new(p, e, c), Err(Asn1Error::MalformedValue));
                 let mut wire = vec![0x30, 9];
                 for value in values {
                     wire.extend_from_slice(&[2, 1, value as u8]);
                 }
+                let info = OtherPrimeInfo::new(p, e, c);
+                assert_eq!(info.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
                 assert_eq!(
                     failure(OtherPrimeInfo::decode_der(
                         &wire,
@@ -715,11 +702,11 @@ mod tests {
     #[test]
     fn zeroizing_clears_every_secret_component_and_keeps_the_public_key() {
         use tc_zeroize::Zeroize;
-        let mut key = sample()
-            .with_other_prime_infos(vec![
-                OtherPrimeInfo::new(23.into(), 3.into(), 5.into()).unwrap(),
-            ])
-            .unwrap();
+        let mut key = sample().with_other_prime_infos(vec![OtherPrimeInfo::new(
+            23.into(),
+            3.into(),
+            5.into(),
+        )]);
         key.zeroize();
         let zero = Asn1Integer::from(0);
         for secret in [
@@ -736,7 +723,7 @@ mod tests {
         assert_eq!(key.modulus(), &Asn1Integer::from(323));
         assert_eq!(key.public_exponent(), &Asn1Integer::from(5));
 
-        let mut prime = OtherPrimeInfo::new(23.into(), 3.into(), 5.into()).unwrap();
+        let mut prime = OtherPrimeInfo::new(23.into(), 3.into(), 5.into());
         prime.zeroize();
         assert_eq!(
             [prime.prime(), prime.exponent(), prime.coefficient()],
@@ -761,7 +748,7 @@ mod tests {
         ] {
             assert!(debug.contains(&format!("{field}: <redacted>")));
         }
-        let info = OtherPrimeInfo::new(23.into(), 7.into(), 2.into()).unwrap();
+        let info = OtherPrimeInfo::new(23.into(), 7.into(), 2.into());
         assert_eq!(
             format!("{info:?}"),
             "OtherPrimeInfo { prime: <redacted>, exponent: <redacted>, coefficient: <redacted> }"

@@ -30,7 +30,7 @@ use tc_asn1::{
 /// use tc_asn1::{Asn1OctetString, Encode, EncodingOptions};
 /// use tc_asn1_pkcs::PbeParameter;
 ///
-/// let params = PbeParameter::new(Asn1OctetString::new(&[1; 8]), 2048.into())?;
+/// let params = PbeParameter::new(Asn1OctetString::new(&[1; 8]), 2048.into());
 /// assert_eq!(params.encode_to_vec(&EncodingOptions::DER)?.len(), 16);
 /// # Ok::<(), std::io::Error>(())
 /// ```
@@ -41,16 +41,14 @@ pub struct PbeParameter {
 }
 
 impl PbeParameter {
-    /// Rejects a negative iteration count with `MalformedValue`.
+    /// Stores the values without checking them; decoding rejects a negative
+    /// iteration count.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(salt: Asn1OctetString, iteration_count: Asn1Integer) -> Result<Self, Asn1Error> {
-        if iteration_count.is_negative() {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok(Self {
+    pub fn new(salt: Asn1OctetString, iteration_count: Asn1Integer) -> Self {
+        Self {
             salt,
             iteration_count,
-        })
+        }
     }
 
     /// Returns the salt.
@@ -87,9 +85,12 @@ impl DecodeInner for PbeParameter {
         let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
         fields.init()?;
         let salt = fields.field(context)?;
-        let iteration_count = fields.field(context)?;
+        let iteration_count: Asn1Integer = fields.field(context)?;
         fields.finish()?;
-        Ok(Self::new(salt, iteration_count)?)
+        if iteration_count.is_negative() {
+            return Err(Asn1Error::MalformedValue.into());
+        }
+        Ok(Self::new(salt, iteration_count))
     }
 }
 
@@ -170,18 +171,14 @@ mod tests {
     }
 
     #[test]
-    fn pbe_parameters_take_any_salt_length_but_no_negative_count() {
-        let params = PbeParameter::new(Asn1OctetString::new(&[7; 20]), 1.into()).unwrap();
+    fn pbe_parameters_take_any_salt_length_but_decoding_rejects_a_negative_count() {
+        let params = PbeParameter::new(Asn1OctetString::new(&[7; 20]), 1.into());
         let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
         assert_eq!(
             PbeParameter::decode_der(&wire, &DecodingOptions::default())
                 .unwrap()
                 .1,
             params
-        );
-        assert_eq!(
-            PbeParameter::new(Asn1OctetString::new(&[7; 8]), (-1).into()),
-            Err(Asn1Error::MalformedValue)
         );
         assert_eq!(
             failure(PbeParameter::decode_der(

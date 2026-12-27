@@ -46,23 +46,21 @@ pub struct RsassaPssParams {
 }
 
 impl RsassaPssParams {
-    /// Rejects a negative salt length or a trailer field other than one.
+    /// Stores the values without checking them; decoding rejects a negative salt
+    /// length or a trailer field other than one.
     /// Variable time: branches only on the encoding structure.
     pub fn new(
         hash_algorithm: AlgorithmIdentifier,
         mask_gen_algorithm: AlgorithmIdentifier,
         salt_length: Asn1Integer,
         trailer_field: Asn1Integer,
-    ) -> Result<Self, Asn1Error> {
-        if salt_length.is_negative() || trailer_field.as_bytes() != [1] {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok(Self {
+    ) -> Self {
+        Self {
             hash_algorithm,
             mask_gen_algorithm,
             salt_length,
             trailer_field,
-        })
+        }
     }
 
     /// Returns SHA-1 with explicit NULL parameters.
@@ -142,15 +140,20 @@ impl DecodeInner for RsassaPssParams {
         let hash_algorithm = fields.field_explicit_default([0xa0], Self::sha1(), context)?;
         let mask_gen_algorithm =
             fields.field_explicit_default([0xa1], Self::mgf1_sha1(), context)?;
-        let salt_length = fields.field_explicit_default([0xa2], 20.into(), context)?;
-        let trailer_field = fields.field_explicit_default([0xa3], 1.into(), context)?;
+        let salt_length: Asn1Integer =
+            fields.field_explicit_default([0xa2], 20.into(), context)?;
+        let trailer_field: Asn1Integer =
+            fields.field_explicit_default([0xa3], 1.into(), context)?;
         fields.finish()?;
+        if salt_length.is_negative() || trailer_field.as_bytes() != [1] {
+            return Err(Asn1Error::MalformedValue.into());
+        }
         Ok(Self::new(
             hash_algorithm,
             mask_gen_algorithm,
             salt_length,
             trailer_field,
-        )?)
+        ))
     }
 }
 
@@ -335,7 +338,7 @@ mod tests {
     fn nondefault_pss_hashes_are_explicitly_wrapped_and_round_trip_under_all_rules() {
         let hash = AlgorithmIdentifier::with_null(Pkcs1Algorithm::SHA256.oid());
         let params =
-            RsassaPssParams::new(hash, RsassaPssParams::mgf1_sha1(), 20.into(), 1.into()).unwrap();
+            RsassaPssParams::new(hash, RsassaPssParams::mgf1_sha1(), 20.into(), 1.into());
         let expected = [
             0x30, 0x11, 0xa0, 0x0f, 0x30, 0x0d, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1, 5, 0,
         ];
@@ -378,7 +381,7 @@ mod tests {
             Pkcs1Algorithm::MGF1.oid(),
             Asn1Object::sequence(vec![Pkcs1Algorithm::SHA1.oid().into()]),
         );
-        let params = RsassaPssParams::new(hash, mask, 20.into(), 1.into()).unwrap();
+        let params = RsassaPssParams::new(hash, mask, 20.into(), 1.into());
         let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
         assert!(wire.contains(&0xa0));
         assert!(wire.contains(&0xa1));
@@ -398,7 +401,7 @@ mod tests {
             AlgorithmIdentifier::with_null("1.2.3.4".parse().unwrap()),
         ] {
             let params =
-                RsassaPssParams::new(RsassaPssParams::sha1(), mask, 20.into(), 1.into()).unwrap();
+                RsassaPssParams::new(RsassaPssParams::sha1(), mask, 20.into(), 1.into());
             let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
             assert_eq!(wire[2], 0xa1);
             assert_eq!(
@@ -470,26 +473,8 @@ mod tests {
     }
 
     #[test]
-    fn pss_rejects_negative_salt_lengths_and_every_trailer_except_one() {
-        assert_eq!(
-            RsassaPssParams::new(
-                RsassaPssParams::sha1(),
-                RsassaPssParams::mgf1_sha1(),
-                (-1).into(),
-                1.into()
-            ),
-            Err(Asn1Error::MalformedValue),
-        );
+    fn decoding_rejects_negative_pss_salt_lengths_and_every_trailer_except_one() {
         for trailer in [-1, 0, 2, 256] {
-            assert_eq!(
-                RsassaPssParams::new(
-                    RsassaPssParams::sha1(),
-                    RsassaPssParams::mgf1_sha1(),
-                    20.into(),
-                    trailer.into()
-                ),
-                Err(Asn1Error::MalformedValue),
-            );
             let content = Explicit::new(&[0xa3], &Asn1Integer::from(trailer))
                 .encode_to_vec(&EncodingOptions::DER)
                 .unwrap();
@@ -523,8 +508,7 @@ mod tests {
                 RsassaPssParams::mgf1_sha1(),
                 salt.clone(),
                 1.into(),
-            )
-            .unwrap();
+            );
             assert_eq!(params.salt_length(), &salt);
             let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
             assert_eq!(wire[2], 0xa2);

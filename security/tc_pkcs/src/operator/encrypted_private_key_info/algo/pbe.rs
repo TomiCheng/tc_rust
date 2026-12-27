@@ -86,7 +86,7 @@ fn encrypt(
     let parameter = PbeParameter::new(
         Asn1OctetString::new(params.salt()),
         (params.iterations() as u64).into(),
-    )?;
+    );
     Ok(EncryptedPrivateKeyInfo::new(
         AlgorithmIdentifier::with_parameters(oid.clone(), to_object(&parameter)?),
         Asn1OctetString::new(&sealed),

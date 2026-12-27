@@ -45,8 +45,7 @@ pub(super) fn pss(_context: &DefaultAlgoAsn1Context) -> Vec<Box<dyn SignerEntry>
             AlgorithmIdentifier::with_parameters(Pkcs1Algorithm::MGF1.oid(), object(&hash)),
             (salt as u64).into(),
             1.into(),
-        )
-        .expect("the parameters of the rows are valid");
+        );
         Box::new(Pss {
             name,
             aliases: vec![format!("{digest}withRSAandMGF1")],

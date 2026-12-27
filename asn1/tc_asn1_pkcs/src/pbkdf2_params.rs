@@ -35,11 +35,10 @@ use crate::Pkcs5Algorithm;
 /// use tc_asn1_pkcs::{Pbkdf2Params, Pkcs5Algorithm};
 /// use tc_asn1_x509::alg::AlgorithmIdentifier;
 ///
-/// let params = Pbkdf2Params::new(Asn1OctetString::new(&[1; 16]), 2048.into())?
+/// let params = Pbkdf2Params::new(Asn1OctetString::new(&[1; 16]), 2048.into())
 ///     .with_prf(AlgorithmIdentifier::with_null(Pkcs5Algorithm::HMAC_WITH_SHA256.oid()));
 /// assert_eq!(params.prf().algorithm(), &Pkcs5Algorithm::HMAC_WITH_SHA256.oid());
 /// assert!(params.key_length().is_none());
-/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Pbkdf2Params {
@@ -50,19 +49,16 @@ pub struct Pbkdf2Params {
 }
 
 impl Pbkdf2Params {
-    /// The PRF is the default HMAC-SHA1 and the key length absent. Rejects an
-    /// iteration count below one with `MalformedValue`.
+    /// The PRF is the default HMAC-SHA1 and the key length absent. Nothing is
+    /// checked here; decoding rejects an iteration count below one.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(salt: Asn1OctetString, iteration_count: Asn1Integer) -> Result<Self, Asn1Error> {
-        if !is_positive(&iteration_count) {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok(Self {
+    pub fn new(salt: Asn1OctetString, iteration_count: Asn1Integer) -> Self {
+        Self {
             salt,
             iteration_count,
             key_length: None,
             prf: Self::hmac_with_sha1(),
-        })
+        }
     }
 
     /// The default PRF, HMAC-SHA1 with NULL parameters.
@@ -71,15 +67,12 @@ impl Pbkdf2Params {
         AlgorithmIdentifier::with_null(Pkcs5Algorithm::HMAC_WITH_SHA1.oid())
     }
 
-    /// Sets the key length in octets. Rejects a length below one with
-    /// `MalformedValue`.
+    /// Sets the key length in octets without checking it; decoding rejects a
+    /// length below one.
     /// Variable time: branches only on the encoding structure.
-    pub fn with_key_length(mut self, key_length: Asn1Integer) -> Result<Self, Asn1Error> {
-        if !is_positive(&key_length) {
-            return Err(Asn1Error::MalformedValue);
-        }
+    pub fn with_key_length(mut self, key_length: Asn1Integer) -> Self {
         self.key_length = Some(key_length);
-        Ok(self)
+        self
     }
 
     /// Sets the PRF without checking it.
@@ -148,15 +141,18 @@ impl DecodeInner for Pbkdf2Params {
         fields.init()?;
         let salt = fields.field(context)?;
         let iteration_count = fields.field(context)?;
-        let key_length = fields.field_opt(context)?;
+        let key_length: Option<Asn1Integer> = fields.field_opt(context)?;
         let prf = fields.field_default(Self::hmac_with_sha1(), context)?;
         fields.finish()?;
-        let params = Self::new(salt, iteration_count)?.with_prf(prf);
-        let params = match key_length {
-            Some(key_length) => params.with_key_length(key_length)?,
-            None => params,
-        };
-        Ok(params)
+        if !is_positive(&iteration_count) || key_length.as_ref().is_some_and(|v| !is_positive(v)) {
+            return Err(Asn1Error::MalformedValue.into());
+        }
+        Ok(Self {
+            salt,
+            iteration_count,
+            key_length,
+            prf,
+        })
     }
 }
 
@@ -288,9 +284,7 @@ mod tests {
         );
 
         let params = Pbkdf2Params::new(Asn1OctetString::new(&[1; 8]), 1.into())
-            .unwrap()
-            .with_key_length(32.into())
-            .unwrap();
+            .with_key_length(32.into());
         let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
         assert_eq!(wire, hex("301004080101010101010101020101020120"));
         assert_eq!(
@@ -302,19 +296,19 @@ mod tests {
     }
 
     #[test]
-    fn counts_and_key_lengths_below_one_and_other_salt_sources_are_refused() {
+    fn decoding_refuses_counts_and_key_lengths_below_one_and_other_salt_sources() {
         let salt = || Asn1OctetString::new(&[1; 8]);
         for count in [0, -1] {
-            assert_eq!(
+            for params in [
                 Pbkdf2Params::new(salt(), count.into()),
-                Err(Asn1Error::MalformedValue)
-            );
-            assert_eq!(
-                Pbkdf2Params::new(salt(), 1.into())
-                    .unwrap()
-                    .with_key_length(count.into()),
-                Err(Asn1Error::MalformedValue)
-            );
+                Pbkdf2Params::new(salt(), 1.into()).with_key_length(count.into()),
+            ] {
+                let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
+                assert_eq!(
+                    failure(Pbkdf2Params::decode_der(&wire, &DecodingOptions::default())),
+                    Err(Failure::Asn1(Asn1Error::MalformedValue))
+                );
+            }
         }
         let other_source = hex("300a300506032a0304020101");
         assert!(Pbkdf2Params::decode_der(&other_source, &DecodingOptions::default()).is_err());

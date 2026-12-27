@@ -26,9 +26,8 @@ use tc_asn1::{
 /// use tc_asn1::{Asn1OctetString, Encode, EncodingOptions};
 /// use tc_asn1_pkcs::Rc2CbcParameter;
 ///
-/// let params = Rc2CbcParameter::new(Some(58.into()), Asn1OctetString::new(&[0; 8]))?;
+/// let params = Rc2CbcParameter::new(Some(58.into()), Asn1OctetString::new(&[0; 8]));
 /// assert_eq!(params.version().map(|v| v.as_bytes()), Some(&[58][..]));
-/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Rc2CbcParameter {
@@ -37,13 +36,11 @@ pub struct Rc2CbcParameter {
 }
 
 impl Rc2CbcParameter {
-    /// Rejects a negative version with `MalformedValue`.
+    /// Stores the values without checking them; decoding rejects a negative
+    /// version.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(version: Option<Asn1Integer>, iv: Asn1OctetString) -> Result<Self, Asn1Error> {
-        if version.as_ref().is_some_and(Asn1Integer::is_negative) {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok(Self { version, iv })
+    pub fn new(version: Option<Asn1Integer>, iv: Asn1OctetString) -> Self {
+        Self { version, iv }
     }
 
     /// Returns the parameter version, if written.
@@ -77,10 +74,13 @@ impl DecodeInner for Rc2CbcParameter {
     ) -> io::Result<Self> {
         let mut fields = Asn1SequenceReader::new(reader, Self::TAG, context);
         fields.init()?;
-        let version = fields.field_opt(context)?;
+        let version: Option<Asn1Integer> = fields.field_opt(context)?;
         let iv = fields.field(context)?;
         fields.finish()?;
-        Ok(Self::new(version, iv)?)
+        if version.as_ref().is_some_and(Asn1Integer::is_negative) {
+            return Err(Asn1Error::MalformedValue.into());
+        }
+        Ok(Self::new(version, iv))
     }
 }
 
@@ -163,8 +163,8 @@ mod tests {
     }
 
     #[test]
-    fn the_version_is_optional_but_never_negative() {
-        let params = Rc2CbcParameter::new(None, Asn1OctetString::new(&[1; 8])).unwrap();
+    fn the_version_is_optional_but_decoding_rejects_a_negative_one() {
+        let params = Rc2CbcParameter::new(None, Asn1OctetString::new(&[1; 8]));
         let wire = params.encode_to_vec(&EncodingOptions::DER).unwrap();
         assert_eq!(wire, [0x30, 10, 4, 8, 1, 1, 1, 1, 1, 1, 1, 1]);
         assert_eq!(
@@ -173,9 +173,15 @@ mod tests {
                 .1,
             params
         );
+        let wire = Rc2CbcParameter::new(Some((-1).into()), Asn1OctetString::new(&[1; 8]))
+            .encode_to_vec(&EncodingOptions::DER)
+            .unwrap();
         assert_eq!(
-            Rc2CbcParameter::new(Some((-1).into()), Asn1OctetString::new(&[1; 8])),
-            Err(Asn1Error::MalformedValue)
+            failure(Rc2CbcParameter::decode_der(
+                &wire,
+                &DecodingOptions::default()
+            )),
+            Err(Failure::Asn1(Asn1Error::MalformedValue))
         );
         assert_eq!(
             failure(Rc2CbcParameter::decode_der(

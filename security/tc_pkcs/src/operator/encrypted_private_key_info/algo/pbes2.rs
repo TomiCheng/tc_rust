@@ -138,13 +138,13 @@ fn encrypt(
     let pbkdf2 = Pbkdf2Params::new(
         Asn1OctetString::new(params.salt()),
         (params.iterations() as u64).into(),
-    )?
+    )
     .with_prf(AlgorithmIdentifier::with_null(params.prf().clone()));
     let scheme_parameters = match rc2_bits {
         Some(bits) => to_object(&Rc2CbcParameter::new(
             Some((rc2_cbc::parameter_version(bits) as u64).into()),
             Asn1OctetString::new(params.iv()),
-        )?)?,
+        ))?,
         None => Asn1OctetString::new(params.iv()).into(),
     };
     let pbes2 = Pbes2Parameter::new(

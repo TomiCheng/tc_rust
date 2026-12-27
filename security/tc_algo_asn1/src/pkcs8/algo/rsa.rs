@@ -66,7 +66,7 @@ fn info(key: &RsaPrivateCrtKeyOwned<PaddedBigUint>) -> Result<PrivateKeyInfo, Al
         integer(key.dp()),
         integer(key.dq()),
         integer(key.q_inv()),
-    )?;
+    );
     let der = Zeroizing::new(structure.encode_to_vec(&EncodingOptions::DER)?);
     Ok(PrivateKeyInfo::new(
         AlgorithmIdentifier::with_null(Pkcs1Algorithm::RSA_ENCRYPTION.oid()),

@@ -80,9 +80,9 @@ impl PrivateKeyInfo {
     /// Replaces the attributes. An empty list omits the field.
     /// Attribute validity is enforced by `Attribute`; no additional policy is imposed.
     /// Variable time: branches only on the encoding structure.
-    pub fn with_attributes(mut self, attributes: Vec<Attribute>) -> Result<Self, Asn1Error> {
+    pub fn with_attributes(mut self, attributes: Vec<Attribute>) -> Self {
         self.attributes = (!attributes.is_empty()).then(|| Asn1SetOf::new(attributes));
-        Ok(self)
+        self
     }
 
     /// Attaches public key bits and sets version one without checking the key pair.
@@ -344,7 +344,7 @@ mod tests {
                 let mut info = sample();
                 let mut expected = vector();
                 if has_attributes {
-                    info = info.with_attributes(vec![attribute()]).unwrap();
+                    info = info.with_attributes(vec![attribute()]);
                     expected = append(expected, &expected_attribute);
                     assert_eq!(info.attributes(), &[attribute()]);
                 }
@@ -394,9 +394,7 @@ mod tests {
     fn empty_attribute_builders_omit_the_field_but_empty_wire_sets_round_trip() {
         let cleared = sample()
             .with_attributes(vec![attribute()])
-            .unwrap()
-            .with_attributes(Vec::new())
-            .unwrap();
+            .with_attributes(Vec::new());
         assert!(cleared.attributes().is_empty());
         assert_eq!(
             cleared.encode_to_vec(&EncodingOptions::DER).unwrap(),

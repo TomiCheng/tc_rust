@@ -267,3 +267,19 @@ fn what_is_encrypted_here_to_an_ec_key_decrypts_with_each_kdf() {
         assert_eq!(content.as_slice(), CONTENT, "{agreement}");
     }
 }
+
+#[test]
+fn a_password_recipient_with_an_iteration_count_of_zero_is_refused() {
+    let oper = DefaultCmsOperatorBuilder::default().build();
+    let mut generator = CmsEnvelopedDataGenerator::new();
+    generator.add_recipient(PasswordRecipientInfoGenerator::new(
+        "correct horse",
+        AES128.parse().unwrap(),
+        vec![7; 16],
+        0,
+    ));
+    let result = oper
+        .enveloped_data()
+        .generate(&generator, CONTENT, &AES256.parse().unwrap());
+    assert!(result.is_err());
+}

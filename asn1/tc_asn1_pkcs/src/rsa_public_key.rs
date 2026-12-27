@@ -24,9 +24,8 @@ use tc_asn1::{
 /// ```
 /// use tc_asn1_pkcs::RsaPublicKey;
 ///
-/// let key = RsaPublicKey::new(323.into(), 5.into())?;
+/// let key = RsaPublicKey::new(323.into(), 5.into());
 /// assert_eq!(key.modulus(), &323.into());
-/// # Ok::<(), std::io::Error>(())
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RsaPublicKey {
@@ -35,19 +34,14 @@ pub struct RsaPublicKey {
 }
 
 impl RsaPublicKey {
-    /// Rejects a zero or negative modulus or exponent with `MalformedValue`.
+    /// Stores both integers without checking them; decoding rejects one that is
+    /// not positive.
     /// Variable time: branches only on the encoding structure.
-    pub fn new(modulus: Asn1Integer, public_exponent: Asn1Integer) -> Result<Self, Asn1Error> {
-        if [&modulus, &public_exponent]
-            .iter()
-            .any(|v| v.is_negative() || v.as_bytes() == [0])
-        {
-            return Err(Asn1Error::MalformedValue);
-        }
-        Ok(Self {
+    pub fn new(modulus: Asn1Integer, public_exponent: Asn1Integer) -> Self {
+        Self {
             modulus,
             public_exponent,
-        })
+        }
     }
 
     /// Returns the modulus.
@@ -81,7 +75,13 @@ impl DecodeInner for RsaPublicKey {
         let modulus = fields.field(context)?;
         let exponent = fields.field(context)?;
         fields.finish()?;
-        Ok(Self::new(modulus, exponent)?)
+        if [&modulus, &exponent]
+            .into_iter()
+            .any(|v: &Asn1Integer| v.is_negative() || v.as_bytes() == [0])
+        {
+            return Err(Asn1Error::MalformedValue.into());
+        }
+        Ok(Self::new(modulus, exponent))
     }
 }
 
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn the_public_key_vector_round_trips_and_displays_both_integers() {
-        let key = RsaPublicKey::new(323.into(), 5.into()).unwrap();
+        let key = RsaPublicKey::new(323.into(), 5.into());
         let wire = b"\x30\x07\x02\x02\x01\x43\x02\x01\x05";
         assert_eq!(key.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
         assert_eq!(
@@ -156,13 +156,11 @@ mod tests {
     }
 
     #[test]
-    fn both_public_key_integers_must_be_positive_on_construction_and_decoding() {
+    fn both_public_key_integers_must_be_positive_when_decoded() {
         for (n, e) in [(0, 1), (-1, 1), (1, 0), (1, -1)] {
-            assert_eq!(
-                RsaPublicKey::new(n.into(), e.into()),
-                Err(Asn1Error::MalformedValue)
-            );
             let wire = [0x30, 6, 2, 1, n as u8, 2, 1, e as u8];
+            let key = RsaPublicKey::new(n.into(), e.into());
+            assert_eq!(key.encode_to_vec(&EncodingOptions::DER).unwrap(), wire);
             assert_eq!(
                 failure(RsaPublicKey::decode_der(&wire, &DecodingOptions::default())),
                 Err(Failure::Asn1(Asn1Error::MalformedValue))
@@ -199,8 +197,7 @@ mod tests {
 
     #[test]
     fn public_key_storage_preserves_large_values_without_enforcing_exponent_policy() {
-        let key =
-            RsaPublicKey::new(Asn1Integer::from_unsigned_bytes(&[0xff; 300]), 2.into()).unwrap();
+        let key = RsaPublicKey::new(Asn1Integer::from_unsigned_bytes(&[0xff; 300]), 2.into());
         let wire = key.encode_to_vec(&EncodingOptions::DER).unwrap();
         assert_eq!(
             RsaPublicKey::decode_der(&wire, &DecodingOptions::default())
@@ -208,6 +205,5 @@ mod tests {
                 .1,
             key
         );
-        assert!(RsaPublicKey::new(1.into(), 2.into()).is_ok());
     }
 }
