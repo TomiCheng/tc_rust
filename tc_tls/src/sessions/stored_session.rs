@@ -22,6 +22,8 @@ pub(crate) struct StoredSession {
     pub(crate) server_name: Option<String>,
     // 對方原本怎麼證明身分；恢復時重新檢查，信任才不會比設定活得久
     pub(crate) peer_certificates: Vec<X509Certificate>,
+    // 伺服器當初附上的 OCSP 回應，只有用戶端這一側有
+    pub(crate) ocsp_response: Option<Vec<u8>>,
     pub(crate) psk_identity: Option<Vec<u8>>,
     pub(crate) created: Instant,
     pub(crate) lifetime: Duration,

@@ -1907,11 +1907,14 @@ dependencies = [
 name = "tc_tls"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "tc_algo",
  "tc_asn1 0.3.0",
+ "tc_asn1_ocsp",
  "tc_asn1_x500",
  "tc_asn1_x509",
  "tc_constant_time",
+ "tc_ocsp",
  "tc_pkix",
  "tc_x509",
  "tc_zeroize",

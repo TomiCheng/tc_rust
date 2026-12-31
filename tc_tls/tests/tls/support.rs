@@ -111,8 +111,8 @@ fn generate(crypto: &TlsCrypto, key: Key) -> KeyPair {
 
 pub struct Ca {
     pub crypto: TlsCrypto,
-    certificate: X509Certificate,
-    key: Arc<dyn Params>,
+    pub certificate: X509Certificate,
+    pub key: Arc<dyn Params>,
 }
 
 pub static CA: LazyLock<Ca> = LazyLock::new(Ca::new);
@@ -148,13 +148,44 @@ impl Ca {
     }
 
     pub fn issue(&self, key: Key, name: &str, purpose: tc_asn1::Asn1Oid) -> TlsCredentials {
-        let x509 = self.crypto.x509();
+        self.issue_with(key, name, purpose, None)
+    }
+
+    pub fn issue_with(
+        &self,
+        key: Key,
+        name: &str,
+        purpose: tc_asn1::Asn1Oid,
+        extension: Option<Extension>,
+    ) -> TlsCredentials {
         let (public, private) = generate(&self.crypto, key).into_parts();
+        let certificate = self.certify(&*public, name, purpose, extension);
+        TlsCredentials::new(vec![certificate], private.into())
+    }
+
+    // 一併給出私鑰，讓它簽別的東西
+    pub fn issue_with_key(
+        &self,
+        name: &str,
+        purpose: tc_asn1::Asn1Oid,
+    ) -> (X509Certificate, Arc<dyn Params>) {
+        let (public, private) = generate(&self.crypto, Key::Ec("secp256r1")).into_parts();
+        (self.certify(&*public, name, purpose, None), private.into())
+    }
+
+    fn certify(
+        &self,
+        public: &dyn Params,
+        name: &str,
+        purpose: tc_asn1::Asn1Oid,
+        extension: Option<Extension>,
+    ) -> X509Certificate {
+        let x509 = self.crypto.x509();
         let mut generator = X509V3CertificateGenerator::new();
         generator.set_issuer_by_str("CN=Test CA").unwrap();
         generator.set_subject_by_str(&format!("CN={name}")).unwrap();
         generator.set_validity_days(30).unwrap();
-        generator.set_subject_public_key_info(x509.spki().encode(public.as_ref()).unwrap());
+        generator.set_subject_public_key_info(x509.spki().encode(public).unwrap());
         if name.parse::<std::net::IpAddr>().is_ok() {
             let octets: Vec<u8> = name.split('.').map(|part| part.parse().unwrap()).collect();
             let name = GeneralName::IpAddress(Asn1OctetString::new(&octets));
@@ -175,11 +206,13 @@ impl Ca {
                 .unwrap(),
             )
             .unwrap();
+        if let Some(extension) = extension {
+            generator.add_extension(extension).unwrap();
+        }
         let factory = x509
             .signature_factory("SHA-256withECDSA", self.key.clone())
             .unwrap();
-        let certificate = generator.generate(factory.as_ref()).unwrap();
-        TlsCredentials::new(vec![certificate], private.into())
+        generator.generate(factory.as_ref()).unwrap()
     }
 
     pub fn server(&self, key: Key) -> TlsCredentials {
@@ -197,11 +230,12 @@ impl Ca {
     }
 
     pub fn verifier(&self) -> Arc<PkixCertificateVerifier> {
+        Arc::new(self.pkix_verifier())
+    }
+
+    pub fn pkix_verifier(&self) -> PkixCertificateVerifier {
         let anchor = TrustAnchor::from_certificate(self.certificate.clone());
-        Arc::new(PkixCertificateVerifier::new(
-            self.crypto.x509().clone(),
-            vec![anchor],
-        ))
+        PkixCertificateVerifier::new(self.crypto.clone(), vec![anchor])
     }
 }
 

@@ -11,6 +11,7 @@ pub struct TlsServerParams {
     credentials: Vec<TlsCredentials>,
     client_verifier: Option<Arc<dyn CertificateVerifier>>,
     client_certificate_required: bool,
+    post_handshake_verifier: Option<Arc<dyn CertificateVerifier>>,
     pre_shared_keys: Option<Arc<dyn PreSharedKeyStore>>,
     sessions: Option<Arc<TlsServerSessions>>,
 }
@@ -26,6 +27,7 @@ impl TlsServerParams {
             credentials,
             client_verifier: None,
             client_certificate_required: false,
+            post_handshake_verifier: None,
             pre_shared_keys: None,
             sessions: None,
         }
@@ -72,6 +74,19 @@ impl TlsServerParams {
         self
     }
 
+    /// 準備在握手之後才要求用戶端憑證，以這個方法驗證；握手本身不受影響。
+    ///
+    /// 什麼時候要求由
+    /// [`TlsStream::request_client_certificate`](crate::TlsStream::request_client_certificate) 決定。
+    /// 為此每條連線要多留一份握手訊息，約幾千位元組。常數時間。
+    pub fn with_post_handshake_client_certificate(
+        mut self,
+        verifier: Arc<dyn CertificateVerifier>,
+    ) -> Self {
+        self.post_handshake_verifier = Some(verifier);
+        self
+    }
+
     pub(crate) fn settings(&self) -> &TlsSettings {
         &self.settings
     }
@@ -82,6 +97,10 @@ impl TlsServerParams {
 
     pub(crate) fn client_verifier(&self) -> Option<&dyn CertificateVerifier> {
         self.client_verifier.as_deref()
+    }
+
+    pub(crate) fn post_handshake_verifier(&self) -> Option<&Arc<dyn CertificateVerifier>> {
+        self.post_handshake_verifier.as_ref()
     }
 
     pub(crate) fn is_client_certificate_required(&self) -> bool {

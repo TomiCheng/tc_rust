@@ -135,6 +135,13 @@ impl<'a> Offer<'a> {
             .is_some()
     }
 
+    pub(super) fn wants_ocsp_response(self) -> bool {
+        self.find(|extension| {
+            matches!(extension, ClientHelloExtension::StatusRequest(_)).then_some(())
+        })
+        .is_some()
+    }
+
     fn versions(self) -> Option<&'a [ProtocolVersion]> {
         self.find(|extension| match extension {
             ClientHelloExtension::SupportedVersions(versions) => Some(versions.as_slice()),

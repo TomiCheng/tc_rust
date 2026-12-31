@@ -1,7 +1,9 @@
+use std::io::Write;
+
 use tc_x509::cert::X509Certificate;
 
 use super::handshake_layer::{HandshakeLayer, Message};
-use super::messages::{SignedData, encode_certificates};
+use super::messages::{CertificateRequest13, SignedData, encode_certificates_13};
 use crate::crypto::{
     KeyKind, SignedBy, TlsCrypto, TlsHash, certificate_verify_content, sign, verify,
 };
@@ -48,8 +50,8 @@ pub(super) fn verify_signed(
     )
 }
 
-// TLS 1.3 的 Certificate 加 CertificateVerify
-pub(super) fn queue_authentication_13<S: std::io::Write>(
+// TLS 1.3 的 CertificateVerify，涵蓋到 Certificate 為止的 transcript
+pub(super) fn queue_certificate_verify_13<S: Write>(
     layer: &mut HandshakeLayer<S>,
     crypto: &TlsCrypto,
     hash: TlsHash,
@@ -57,13 +59,56 @@ pub(super) fn queue_authentication_13<S: std::io::Write>(
     credentials: &TlsCredentials,
     scheme: SignatureScheme,
 ) -> Result<(), TlsError> {
-    let body = encode_certificates(credentials.chain(), true)?;
-    layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
     let content = certificate_verify_content(signer, &layer.transcript_hash(crypto, hash)?);
     queue_certificate_verify(layer, crypto, credentials, scheme, &content)
 }
 
-pub(super) fn queue_certificate_verify<S: std::io::Write>(
+// 用戶端回應 TLS 1.3 的 CertificateRequest；沒有合用的身分就給空的憑證鏈，不必簽章
+pub(super) fn queue_client_authentication_13<S: Write>(
+    layer: &mut HandshakeLayer<S>,
+    settings: &TlsSettings,
+    hash: TlsHash,
+    credentials: Option<&TlsCredentials>,
+    request: &CertificateRequest13,
+) -> Result<(), TlsError> {
+    let usable = credentials.and_then(|credentials| {
+        select_scheme(credentials, settings, &request.schemes, true)
+            .map(|scheme| (credentials, scheme))
+    });
+    let chain = usable.map_or(&[][..], |(credentials, _)| credentials.chain());
+    let body = encode_certificates_13(&request.context, chain, None)?;
+    layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
+    match usable {
+        Some((credentials, scheme)) => queue_certificate_verify_13(
+            layer,
+            settings.crypto(),
+            hash,
+            SignedBy::Client,
+            credentials,
+            scheme,
+        ),
+        None => Ok(()),
+    }
+}
+
+// 驗證對方 TLS 1.3 的 CertificateVerify 並記入 transcript
+pub(super) fn read_certificate_verify_13<S>(
+    layer: &mut HandshakeLayer<S>,
+    settings: &TlsSettings,
+    hash: TlsHash,
+    signer: SignedBy,
+    certificate: &X509Certificate,
+    message: &Message,
+) -> Result<(), TlsError> {
+    let transcript_hash = layer.transcript_hash(settings.crypto(), hash)?;
+    let content = certificate_verify_content(signer, &transcript_hash);
+    let signed = SignedData::decode(message.body())?;
+    verify_signed(settings, certificate, &signed, true, &content)?;
+    layer.record_message(message);
+    Ok(())
+}
+
+pub(super) fn queue_certificate_verify<S: Write>(
     layer: &mut HandshakeLayer<S>,
     crypto: &TlsCrypto,
     credentials: &TlsCredentials,

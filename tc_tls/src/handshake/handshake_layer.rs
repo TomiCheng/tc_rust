@@ -96,6 +96,15 @@ impl<S> HandshakeLayer<S> {
         put_vec24(&mut self.transcript, &digest)
     }
 
+    // 握手後的驗證接續主握手的 transcript（RFC 8446 第 4.4 節），所以留一份，要用時再放回來
+    pub(super) fn take_transcript(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.transcript)
+    }
+
+    pub(super) fn restore_transcript(&mut self, transcript: &[u8]) {
+        self.transcript = transcript.to_vec();
+    }
+
     pub(super) fn clear_transcript(&mut self) {
         self.transcript = Vec::new();
     }

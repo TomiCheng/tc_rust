@@ -1,42 +1,63 @@
-use std::sync::Arc;
-
+use chrono::{DateTime, Utc};
 use tc_asn1::{DecodingContext, DecodingOptions};
 use tc_asn1_x509::ext::{KeyPurposeId, KeyUsage};
 use tc_pkix::{PkixBuilderParameters, PkixCertPathBuilder, PkixParameters, TrustAnchor};
-use tc_x509::X509Operator;
 use tc_x509::cert::X509Certificate;
 use tc_x509::store::X509CertificateStore;
 
+use super::ocsp::{MISSING_RESPONSE, check_response, is_response_mandatory};
 use super::{CertificateVerifier, matches_host};
-use crate::TlsError;
 use crate::protocol::AlertDescription;
+use crate::{TlsCrypto, TlsError};
 
 /// 以 RFC 5280 的路徑驗證決定信任，並檢查名稱、金鑰用途與有效期。
 ///
 /// Bouncy Castle 的 TLS 把這件事留給應用程式；這裡直接接上 `tc_pkix`，讓預設就是安全的。
+///
+/// 驗證伺服器時也請它附上自己憑證的 OCSP 回應（OCSP stapling）。附了就要有效，而且狀態是良好；沒附則
+/// 放行，除非憑證本身要求一定要附（RFC 7633 的 must-staple），或設定了
+/// [`with_required_ocsp_response`](Self::with_required_ocsp_response)。中繼憑證與 responder 的憑證不查
+/// 撤銷，也不會自己連線去問 responder。
 pub struct PkixCertificateVerifier {
-    x509: Arc<dyn X509Operator>,
+    crypto: TlsCrypto,
     params: PkixParameters,
+    ocsp_response_required: bool,
 }
 
 impl PkixCertificateVerifier {
     /// 信任由這些信任錨簽發的憑證。
     ///
-    /// **不檢查撤銷**：TLS 握手中沒有 CRL 可用。要檢查就用 [`with_params`](Self::with_params)
-    /// 給定 CRL store。常數時間。
-    pub fn new(x509: Arc<dyn X509Operator>, trust_anchors: Vec<TrustAnchor>) -> Self {
+    /// **不以 CRL 檢查撤銷**：TLS 握手中沒有 CRL 可用。要檢查就用
+    /// [`with_params`](Self::with_params) 給定 CRL store。常數時間。
+    pub fn new(crypto: TlsCrypto, trust_anchors: Vec<TrustAnchor>) -> Self {
         let params = PkixParameters::new(trust_anchors).with_revocation_enabled(false);
-        Self { x509, params }
+        Self::with_params(crypto, params)
     }
 
     /// 以自訂的路徑驗證參數建立，例如指定驗證時間、CRL 或憑證政策。
     ///
     /// 目標憑證由握手填入，參數裡的會被換掉。常數時間。
-    pub fn with_params(x509: Arc<dyn X509Operator>, params: PkixParameters) -> Self {
-        Self { x509, params }
+    pub fn with_params(crypto: TlsCrypto, params: PkixParameters) -> Self {
+        Self {
+            crypto,
+            params,
+            ocsp_response_required: false,
+        }
     }
 
-    fn verify_chain(&self, chain: &[X509Certificate]) -> Result<X509Certificate, TlsError> {
+    /// 伺服器沒有附上 OCSP 回應就拒絕，攻擊者才不能把它拿掉來隱瞞撤銷。
+    ///
+    /// 伺服器沒有設定 OCSP stapling 就連不上，所以只適合用在自己知道的伺服器。常數時間。
+    pub fn with_required_ocsp_response(mut self) -> Self {
+        self.ocsp_response_required = true;
+        self
+    }
+
+    // 回傳對方的憑證與它的簽發者；信任錨只有公鑰而找不到對應的憑證時，沒有簽發者
+    fn verify_chain(
+        &self,
+        chain: &[X509Certificate],
+    ) -> Result<(X509Certificate, Option<X509Certificate>), TlsError> {
         let (leaf, rest) = chain.split_first().ok_or(TlsError::fatal(
             AlertDescription::BAD_CERTIFICATE,
             "empty certificate chain",
@@ -47,7 +68,7 @@ impl PkixCertificateVerifier {
             .clone()
             .with_target_certificate(Some(leaf.clone()))
             .with_certificate_store(X509CertificateStore::new(rest.to_vec()));
-        PkixCertPathBuilder::new(self.x509.clone())
+        let built = PkixCertPathBuilder::new(self.crypto.x509().clone())
             .build(&PkixBuilderParameters::new(params))
             .map_err(|error| {
                 TlsError::fatal_with_source(
@@ -56,7 +77,36 @@ impl PkixCertificateVerifier {
                     error,
                 )
             })?;
-        Ok(leaf.clone())
+        let anchor = built.validator_result().trust_anchor();
+        let issuer = built
+            .cert_path()
+            .certificates()
+            .get(1)
+            .or(anchor.trusted_certificate())
+            .or_else(|| {
+                chain.iter().find(|certificate| {
+                    certificate.subject().equivalent(anchor.subject())
+                        && certificate.subject_public_key_info() == anchor.subject_public_key_info()
+                })
+            });
+        Ok((leaf.clone(), issuer.cloned()))
+    }
+
+    fn check_status(
+        &self,
+        certificate: &X509Certificate,
+        issuer: Option<&X509Certificate>,
+        ocsp_response: Option<&[u8]>,
+    ) -> Result<(), TlsError> {
+        // 不知道簽發者就驗不了回應，和沒有附一樣
+        if let (Some(issuer), Some(response)) = (issuer, ocsp_response) {
+            let now = self.params.date().map_or_else(Utc::now, DateTime::from);
+            return check_response(&self.crypto, certificate, issuer, response, now);
+        }
+        if self.ocsp_response_required || is_response_mandatory(certificate)? {
+            return Err(MISSING_RESPONSE);
+        }
+        Ok(())
     }
 }
 
@@ -99,12 +149,17 @@ fn check_usage(certificate: &X509Certificate, server: bool) -> Result<(), TlsErr
 }
 
 impl CertificateVerifier for PkixCertificateVerifier {
+    fn requests_ocsp_response(&self) -> bool {
+        true
+    }
+
     fn verify_server_certificate(
         &self,
         chain: &[X509Certificate],
         server_name: &str,
+        ocsp_response: Option<&[u8]>,
     ) -> Result<(), TlsError> {
-        let leaf = self.verify_chain(chain)?;
+        let (leaf, issuer) = self.verify_chain(chain)?;
         check_usage(&leaf, true)?;
         if !matches_host(&leaf, server_name) {
             return Err(TlsError::fatal(
@@ -112,11 +167,11 @@ impl CertificateVerifier for PkixCertificateVerifier {
                 "the server's certificate is for another name",
             ));
         }
-        Ok(())
+        self.check_status(&leaf, issuer.as_ref(), ocsp_response)
     }
 
     fn verify_client_certificate(&self, chain: &[X509Certificate]) -> Result<(), TlsError> {
-        let leaf = self.verify_chain(chain)?;
+        let (leaf, _) = self.verify_chain(chain)?;
         check_usage(&leaf, false)
     }
 }

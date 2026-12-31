@@ -16,8 +16,13 @@
 //! 恢復 session：TLS 1.3 用 ticket，TLS 1.2 用 session ID，用戶端另外支援 RFC 5077 的 ticket。
 //! TLS 1.3 恢復時一律再做一次 ECDHE；TLS 1.2 的恢復沿用原本的 master secret，沒有新的前向保密。
 //!
+//! 用戶端會請伺服器附上憑證的 OCSP 回應（OCSP stapling）並檢查，
+//! 伺服器以 [`TlsCredentials::with_ocsp_response`] 附上。只涵蓋伺服器自己的憑證：不含中繼憑證，也不含
+//! 用戶端的憑證，而且不會自己去問 responder。TLS 1.3 的伺服器可以在握手之後才以
+//! [`TlsStream::request_client_certificate`] 要求用戶端憑證，用戶端要先表示願意。
+//!
 //! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、0-RTT、
-//! 重新協商、握手後的用戶端驗證、OCSP stapling，以及後量子的簽章。
+//! 重新協商、`status_request_v2`，以及後量子的簽章。
 //!
 //! # 側通道
 //!

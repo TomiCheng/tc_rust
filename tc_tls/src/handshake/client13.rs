@@ -1,25 +1,24 @@
 use std::io::{Read, Write};
 
-use tc_x509::cert::X509Certificate;
-
-use super::certificates::{check_finished, queue_authentication_13, select_scheme, verify_signed};
+use super::certificates::{
+    check_finished, queue_client_authentication_13, read_certificate_verify_13,
+};
 use super::client::{ClientPsk, ClientState};
 use super::extensions::Extensions;
 use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{
-    ServerHello, SignedData, decode_certificates, decode_schemes, decode_selected_protocol,
-    encode_certificates,
+    CertificateRequest13, Certificates13, ServerHello, decode_selected_protocol,
 };
+use super::post_handshake::{ClientAuthentication, PostHandshake};
 use super::session::{Peer, Session, TicketReceiver, TrafficSecrets};
 use crate::codec::Reader;
 use crate::crypto::{
-    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsHash, certificate_verify_content,
-    finished_verify_data, traffic_cipher,
+    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsHash, finished_verify_data, traffic_cipher,
 };
-use crate::protocol::{
-    AlertDescription, ExtensionType, HandshakeType, NamedGroup, ProtocolName, SignatureScheme,
-};
+use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, NamedGroup, ProtocolName};
 use crate::{ProtocolVersion, TlsClientParams, TlsError, TlsSettings};
+
+const UNEXPECTED_CONTEXT: TlsError = TlsError::illegal("unexpected certificate request context");
 
 pub(super) fn connect13<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
@@ -32,6 +31,7 @@ pub(super) fn connect13<S: Read + Write>(
     let crypto = settings.crypto();
     let hash = suite.hash;
     let offered = state.offered_extensions();
+    let ocsp_requested = state.requested_ocsp();
     hello.extensions.check(
         &offered,
         &[
@@ -97,19 +97,13 @@ pub(super) fn connect13<S: Read + Write>(
         Some(ClientPsk::Ticket(session)) => (
             Peer {
                 certificates: session.peer_certificates.clone(),
+                ocsp_response: session.ocsp_response.clone(),
                 psk_identity: session.psk_identity.clone(),
                 resumed: true,
             },
             None,
         ),
-        None => {
-            let (certificates, requested) = read_server_authentication(layer, state.params, hash)?;
-            let peer = Peer {
-                certificates,
-                ..Peer::default()
-            };
-            (peer, requested)
-        }
+        None => read_server_authentication(layer, state.params, hash, ocsp_requested)?,
     };
 
     let message = layer.expect_message(HandshakeType::FINISHED, true)?;
@@ -128,20 +122,9 @@ pub(super) fn connect13<S: Read + Write>(
     layer.records_mut().set_ignore_change_cipher_spec(false);
 
     // 用戶端的訊息
-    if let Some(accepted) = requested {
-        let usable = state.params.credentials().and_then(|credentials| {
-            select_scheme(credentials, settings, &accepted, true)
-                .map(|scheme| (credentials, scheme))
-        });
-        match usable {
-            Some((credentials, scheme)) => {
-                queue_authentication_13(layer, crypto, hash, SignedBy::Client, credentials, scheme)?
-            }
-            None => {
-                let body = encode_certificates(&[], true)?;
-                layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
-            }
-        }
+    if let Some(request) = requested {
+        let credentials = state.params.credentials();
+        queue_client_authentication_13(layer, settings, hash, credentials, &request)?;
     }
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let verify_data = finished_verify_data(crypto, hash, &client_secret, &transcript_hash)?;
@@ -159,7 +142,17 @@ pub(super) fn connect13<S: Read + Write>(
     layer
         .records_mut()
         .set_write_cipher(traffic_cipher(crypto, suite, &write)?);
-    layer.clear_transcript();
+    let transcript = layer.take_transcript();
+    let post_handshake = state
+        .params
+        .allows_post_handshake_authentication()
+        .then(|| {
+            PostHandshake::Client(ClientAuthentication {
+                settings: settings.clone(),
+                credentials: state.params.credentials().cloned(),
+                transcript,
+            })
+        });
 
     Ok(Session {
         version: ProtocolVersion::TLS_1_3,
@@ -172,6 +165,7 @@ pub(super) fn connect13<S: Read + Write>(
         traffic: Some(TrafficSecrets { read, write }),
         tickets,
         cached: None,
+        post_handshake,
         is_client: true,
     })
 }
@@ -196,43 +190,61 @@ fn selected_psk<'a>(
         ))
 }
 
-// 伺服器的憑證鏈，與它要求用戶端憑證時接受的簽章演算法
-type ServerAuthentication = (Vec<X509Certificate>, Option<Vec<SignatureScheme>>);
-
+// 伺服器的身分，與它對用戶端憑證的要求
 fn read_server_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
     hash: TlsHash,
-) -> Result<ServerAuthentication, TlsError> {
-    let settings = params.settings();
+    ocsp_requested: bool,
+) -> Result<(Peer, Option<CertificateRequest13>), TlsError> {
     let verifier = params
         .verifier()
         .ok_or(TlsError::internal("no certificate verifier"))?;
     let mut message = layer.next_message(true)?;
     let mut requested = None;
     if message.kind() == HandshakeType::CERTIFICATE_REQUEST {
-        requested = Some(read_certificate_request(message.body())?);
+        let request = CertificateRequest13::decode(message.body())?;
+        // context 只在握手後的驗證才有內容
+        if !request.context.is_empty() {
+            return Err(UNEXPECTED_CONTEXT);
+        }
+        requested = Some(request);
         layer.record_message(&message);
         message = layer.next_message(true)?;
     }
     expect(&message, HandshakeType::CERTIFICATE)?;
-    let chain = decode_certificates(message.body(), true)?;
+    let certificates = Certificates13::decode(message.body(), ocsp_requested)?;
+    if !certificates.context.is_empty() {
+        return Err(UNEXPECTED_CONTEXT);
+    }
     // 伺服器的憑證鏈不可以是空的（RFC 8446 第 4.4.2.4 節）
-    let certificate = chain
+    let certificate = certificates
+        .chain
         .first()
         .ok_or(TlsError::decode("the server sent no certificate"))?;
-    verifier.verify_server_certificate(&chain, params.server_name())?;
+    verifier.verify_server_certificate(
+        &certificates.chain,
+        params.server_name(),
+        certificates.ocsp_response.as_deref(),
+    )?;
     layer.record_message(&message);
 
     let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
-    let content = certificate_verify_content(
+    let settings = params.settings();
+    read_certificate_verify_13(
+        layer,
+        settings,
+        hash,
         SignedBy::Server,
-        &layer.transcript_hash(settings.crypto(), hash)?,
-    );
-    let signed = SignedData::decode(message.body())?;
-    verify_signed(settings, certificate, &signed, true, &content)?;
-    layer.record_message(&message);
-    Ok((chain, requested))
+        certificate,
+        &message,
+    )?;
+    let peer = Peer {
+        certificates: certificates.chain,
+        ocsp_response: certificates.ocsp_response,
+        ..Peer::default()
+    };
+    Ok((peer, requested))
 }
 
 pub(super) fn expect(message: &Message, kind: HandshakeType) -> Result<(), TlsError> {
@@ -280,24 +292,4 @@ pub(super) fn read_protocol(
         ));
     }
     Ok(Some(name))
-}
-
-fn read_certificate_request(body: &[u8]) -> Result<Vec<SignatureScheme>, TlsError> {
-    let mut reader = Reader::new(body);
-    // context 只在握手後的驗證才有內容
-    if !reader.vec8()?.is_empty() {
-        return Err(TlsError::illegal("unexpected certificate request context"));
-    }
-    let extensions = Extensions::decode(&mut reader)?;
-    reader.finish()?;
-    let data = extensions
-        .get(ExtensionType::SIGNATURE_ALGORITHMS)
-        .ok_or(TlsError::fatal(
-            AlertDescription::MISSING_EXTENSION,
-            "CertificateRequest without signature algorithms",
-        ))?;
-    let mut reader = Reader::new(data);
-    let schemes = decode_schemes(&mut reader)?;
-    reader.finish()?;
-    Ok(schemes)
 }

@@ -1,11 +1,14 @@
 use std::io::{self, Read, Write};
 
 use super::{
-    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, OfferedPsks, ProtocolNameList,
-    PskIdentity, ServerNameList, SignatureScheme,
+    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, OcspStatusRequest, OfferedPsks,
+    ProtocolNameList, PskIdentity, ServerNameList, SignatureScheme,
 };
 use crate::codec::{Reader, put_vec8, put_vec16};
 use crate::{ProtocolVersion, TlsError, TlsRead, TlsWrite};
+
+// status_request 的種類；只定義過這一種（RFC 6066 第 8 節）
+const OCSP: u8 = 1;
 
 /// One extension entry in a ClientHello.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -18,6 +21,8 @@ pub enum ClientHelloExtension {
     MaxFragmentLength(MaxFragmentLength),
     /// Indicates support for sending a CertificateURL handshake message (RFC 6066, Section 5).
     ClientCertificateUrl,
+    /// 請伺服器附上它憑證的 OCSP 回應（RFC 6066 第 8 節）；其他種類的要求是 `Raw`。
+    StatusRequest(OcspStatusRequest),
     /// 用戶端支援的金鑰交換群組，依偏好排序（RFC 8446 第 4.2.7 節）。
     SupportedGroups(Vec<NamedGroup>),
     /// 用戶端能解的點格式（RFC 8422 第 5.1.2 節）；TLS 1.3 不用。
@@ -38,6 +43,8 @@ pub enum ClientHelloExtension {
     SessionTicket(Vec<u8>),
     /// 用戶端接受的 PSK 用法；1 是 `psk_dhe_ke`（RFC 8446 第 4.2.9 節）。
     PskKeyExchangeModes(Vec<u8>),
+    /// 願意在握手之後才出示憑證（RFC 8446 第 4.2.6 節）。
+    PostHandshakeAuth,
     /// 預先共享金鑰，必須是最後一個擴充（RFC 8446 第 4.2.11 節）。
     PreSharedKey(OfferedPsks),
     /// An extension with an opaque payload.
@@ -57,6 +64,7 @@ impl ClientHelloExtension {
             Self::Alpn(_) => ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             Self::MaxFragmentLength(_) => ExtensionType::MAX_FRAGMENT_LENGTH,
             Self::ClientCertificateUrl => ExtensionType::CLIENT_CERTIFICATE_URL,
+            Self::StatusRequest(_) => ExtensionType::STATUS_REQUEST,
             Self::SupportedGroups(_) => ExtensionType::SUPPORTED_GROUPS,
             Self::EcPointFormats(_) => ExtensionType::EC_POINT_FORMATS,
             Self::SignatureAlgorithms(_) => ExtensionType::SIGNATURE_ALGORITHMS,
@@ -67,6 +75,7 @@ impl ClientHelloExtension {
             Self::RenegotiationInfo(_) => ExtensionType::RENEGOTIATION_INFO,
             Self::SessionTicket(_) => ExtensionType::SESSION_TICKET,
             Self::PskKeyExchangeModes(_) => ExtensionType::PSK_KEY_EXCHANGE_MODES,
+            Self::PostHandshakeAuth => ExtensionType::POST_HANDSHAKE_AUTH,
             Self::PreSharedKey(_) => ExtensionType::PRE_SHARED_KEY,
             Self::Raw { extension_type, .. } => *extension_type,
         }
@@ -77,7 +86,8 @@ impl ClientHelloExtension {
             Self::ServerName(names) => names.encoded_len(),
             Self::Alpn(names) => names.encoded_len(),
             Self::MaxFragmentLength(_) => 1,
-            Self::ClientCertificateUrl | Self::ExtendedMasterSecret => 0,
+            Self::ClientCertificateUrl | Self::ExtendedMasterSecret | Self::PostHandshakeAuth => 0,
+            Self::StatusRequest(request) => request.encoded_len(),
             Self::SupportedGroups(groups) => 2 + 2 * groups.len(),
             Self::EcPointFormats(formats) => 1 + formats.len(),
             Self::SignatureAlgorithms(schemes) => 2 + 2 * schemes.len(),
@@ -99,6 +109,7 @@ impl ClientHelloExtension {
     fn list_payload(&self) -> Option<Result<Vec<u8>, TlsError>> {
         let mut payload = Vec::new();
         let result = match self {
+            Self::StatusRequest(request) => encode_status_request(&mut payload, request),
             Self::SupportedGroups(groups) => {
                 let list = groups.iter().flat_map(|group| group.to_be_bytes());
                 put_vec16(&mut payload, &list.collect::<Vec<_>>())
@@ -143,6 +154,9 @@ impl ClientHelloExtension {
     ) -> Result<Option<Self>, TlsError> {
         let mut reader = Reader::new(payload);
         let extension = match extension_type {
+            ExtensionType::STATUS_REQUEST if payload.first() == Some(&OCSP) => {
+                Self::StatusRequest(decode_status_request(&mut reader)?)
+            }
             ExtensionType::SUPPORTED_GROUPS => {
                 Self::SupportedGroups(pairs(reader.vec16()?, NamedGroup::from_be_bytes)?)
             }
@@ -175,12 +189,36 @@ impl ClientHelloExtension {
             ExtensionType::PSK_KEY_EXCHANGE_MODES => {
                 Self::PskKeyExchangeModes(nonempty(reader.vec8()?)?.to_vec())
             }
+            ExtensionType::POST_HANDSHAKE_AUTH => Self::PostHandshakeAuth,
             ExtensionType::PRE_SHARED_KEY => Self::PreSharedKey(decode_psks(&mut reader)?),
             _ => return Ok(None),
         };
         reader.finish()?;
         Ok(Some(extension))
     }
+}
+
+fn encode_status_request(out: &mut Vec<u8>, request: &OcspStatusRequest) -> Result<(), TlsError> {
+    out.push(OCSP);
+    let mut responder_ids = Vec::new();
+    for id in &request.responder_ids {
+        put_vec16(&mut responder_ids, id)?;
+    }
+    put_vec16(out, &responder_ids)?;
+    put_vec16(out, &request.request_extensions)
+}
+
+fn decode_status_request(reader: &mut Reader<'_>) -> Result<OcspStatusRequest, TlsError> {
+    reader.u8()?;
+    let mut list = Reader::new(reader.vec16()?);
+    let mut responder_ids = Vec::new();
+    while !list.is_empty() {
+        responder_ids.push(nonempty(list.vec16()?)?.to_vec());
+    }
+    Ok(OcspStatusRequest {
+        responder_ids,
+        request_extensions: reader.vec16()?.to_vec(),
+    })
 }
 
 fn encode_psks(out: &mut Vec<u8>, offer: &OfferedPsks) -> Result<(), TlsError> {
@@ -358,11 +396,30 @@ mod tests {
         };
         for (extension, expected) in [
             (
+                ClientHelloExtension::StatusRequest(OcspStatusRequest::default()),
+                &b"\x00\x05\x00\x05\x01\x00\x00\x00\x00"[..],
+            ),
+            (
+                ClientHelloExtension::StatusRequest(OcspStatusRequest {
+                    responder_ids: vec![vec![7]],
+                    request_extensions: vec![8, 9],
+                }),
+                b"\x00\x05\x00\x0A\x01\x00\x03\x00\x01\x07\x00\x02\x08\x09",
+            ),
+            (
+                ClientHelloExtension::Raw {
+                    extension_type: ExtensionType::STATUS_REQUEST,
+                    data: vec![2, 0],
+                },
+                b"\x00\x05\x00\x02\x02\x00",
+            ),
+            (ClientHelloExtension::PostHandshakeAuth, b"\x00\x31\x00\x00"),
+            (
                 ClientHelloExtension::SupportedGroups(vec![
                     NamedGroup::X25519,
                     NamedGroup::SECP256R1,
                 ]),
-                &b"\x00\x0A\x00\x06\x00\x04\x00\x1D\x00\x17"[..],
+                b"\x00\x0A\x00\x06\x00\x04\x00\x1D\x00\x17",
             ),
             (
                 ClientHelloExtension::EcPointFormats(vec![0]),
@@ -432,6 +489,9 @@ mod tests {
             b"\x00\x2B\x00\x04\x02\x03\x04\x00",
             b"\x00\x33\x00\x06\x00\x04\x00\x1D\x00\x00",
             b"\x00\x17\x00\x01\x00",
+            b"\x00\x31\x00\x01\x00",
+            b"\x00\x05\x00\x03\x01\x00\x00",
+            b"\x00\x05\x00\x07\x01\x00\x02\x00\x00\x00\x00",
             b"\x00\x2D\x00\x01\x00",
             b"\x00\x29\x00\x04\x00\x00\x00\x00",
             b"\x00\x29\x00\x0D\x00\x07\x00\x01\x07\x01\x02\x03\x04\x00\x02\x01\x09",

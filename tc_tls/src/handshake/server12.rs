@@ -7,7 +7,7 @@ use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
     DOWNGRADE_TO_TLS12, ServerHello, ServerKeyExchange, SignedData, decode_certificates,
-    encode_certificates, encode_schemes, encode_selected_protocol,
+    encode_certificates, encode_ocsp_response, encode_schemes, encode_selected_protocol,
 };
 use super::secrets12::Secrets12;
 use super::server::{Offer, still_trusted};
@@ -100,6 +100,16 @@ pub(super) fn accept12<S: Read + Write>(
             encode_selected_protocol(protocol)?,
         );
     }
+    // 用戶端要求，選中的身分也有，才附上 OCSP 回應；ServerHello 裡先說一聲（RFC 6066 第 8 節）
+    let ocsp_response = match &authentication {
+        Some((Authentication::Certificate(credentials, _), _)) => credentials
+            .ocsp_response()
+            .filter(|_| offer.wants_ocsp_response()),
+        _ => None,
+    };
+    if ocsp_response.is_some() {
+        extensions.push(ExtensionType::STATUS_REQUEST, Vec::new());
+    }
     let answer = ServerHello {
         legacy_version: ProtocolVersion::TLS_1_2,
         random: server_random,
@@ -136,11 +146,13 @@ pub(super) fn accept12<S: Read + Write>(
                 certificates: session.peer_certificates.clone(),
                 psk_identity: session.psk_identity.clone(),
                 resumed: true,
+                ..Peer::default()
             },
             exporter: secrets.into_exporter(extended_master_secret),
             traffic: None,
             tickets: None,
             cached: params.sessions().map(cached),
+            post_handshake: None,
             is_client: false,
         });
     };
@@ -151,8 +163,12 @@ pub(super) fn accept12<S: Read + Write>(
     let mut body = Vec::new();
     match authentication {
         Authentication::Certificate(credentials, scheme) => {
-            let chain = encode_certificates(credentials.chain(), false)?;
+            let chain = encode_certificates(credentials.chain())?;
             layer.queue_message(HandshakeType::CERTIFICATE, &chain)?;
+            if let Some(response) = ocsp_response {
+                let status = encode_ocsp_response(response)?;
+                layer.queue_message(HandshakeType::CERTIFICATE_STATUS, &status)?;
+            }
             let content = [&client_random[..], &server_random[..], &exchange].concat();
             let signature = sign(crypto, scheme, credentials.private_key(), &content)?;
             body.extend(exchange);
@@ -182,7 +198,7 @@ pub(super) fn accept12<S: Read + Write>(
     let mut peer = Peer::default();
     if let Some(verifier) = verifier {
         let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
-        peer.certificates = decode_certificates(message.body(), false)?;
+        peer.certificates = decode_certificates(message.body())?;
         if !peer.certificates.is_empty() {
             verifier.verify_client_certificate(&peer.certificates)?;
         } else if params.is_client_certificate_required() {
@@ -246,6 +262,7 @@ pub(super) fn accept12<S: Read + Write>(
             age_add: 0,
             server_name: server_name.clone(),
             peer_certificates: peer.certificates.clone(),
+            ocsp_response: None,
             psk_identity: peer.psk_identity.clone(),
             created: Instant::now(),
             lifetime: sessions.lifetime(),
@@ -265,6 +282,7 @@ pub(super) fn accept12<S: Read + Write>(
         traffic: None,
         tickets: None,
         cached: sessions.map(cached),
+        post_handshake: None,
         is_client: false,
     })
 }

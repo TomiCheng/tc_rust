@@ -7,9 +7,10 @@ use tc_x509::cert::X509Certificate;
 use super::certificates::{queue_certificate_verify, select_scheme, verify_signed};
 use super::client::ClientState;
 use super::client13::{expect, read_protocol};
-use super::handshake_layer::HandshakeLayer;
+use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{
-    ServerHello, ServerKeyExchange, decode_certificates, decode_schemes, encode_certificates,
+    ServerHello, ServerKeyExchange, decode_certificates, decode_ocsp_response, decode_schemes,
+    encode_certificates,
 };
 use super::secrets12::Secrets12;
 use super::session::{Peer, Session};
@@ -48,11 +49,11 @@ pub(super) fn connect12<S: Read + Write>(
     };
 
     // 伺服器的憑證與金鑰交換；PSK 的 suite 沒有憑證，參數也不簽章
-    let chain = match psk {
-        Some(_) => Vec::new(),
-        None => read_server_certificate(layer, state.params, suite)?,
+    let (chain, ocsp_response, message) = match psk {
+        Some(_) => (Vec::new(), None, layer.next_message(false)?),
+        None => read_server_certificate(layer, state.params, hello, suite)?,
     };
-    let message = layer.expect_message(HandshakeType::SERVER_KEY_EXCHANGE, false)?;
+    expect(&message, HandshakeType::SERVER_KEY_EXCHANGE)?;
     let exchange = ServerKeyExchange::decode(message.body(), psk.is_some())?;
     if let (Some(signed), Some(certificate)) = (&exchange.signed, chain.first()) {
         let content = [
@@ -91,7 +92,7 @@ pub(super) fn connect12<S: Read + Write>(
                 .map(|scheme| (credentials, scheme))
         });
         let chain = signer.map_or(&[][..], |(credentials, _)| credentials.chain());
-        let body = encode_certificates(chain, false)?;
+        let body = encode_certificates(chain)?;
         layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
     }
     let key = EphemeralKey::generate(crypto, exchange.group)?;
@@ -134,6 +135,7 @@ pub(super) fn connect12<S: Read + Write>(
 
     let peer = Peer {
         certificates: chain,
+        ocsp_response,
         psk_identity: psk.map(|psk: &PreSharedKey| psk.identity().to_vec()),
         resumed: false,
     };
@@ -154,6 +156,7 @@ pub(super) fn connect12<S: Read + Write>(
                 age_add: 0,
                 server_name: None,
                 peer_certificates: peer.certificates.clone(),
+                ocsp_response: peer.ocsp_response.clone(),
                 psk_identity: peer.psk_identity.clone(),
                 created: Instant::now(),
                 lifetime,
@@ -173,6 +176,7 @@ pub(super) fn connect12<S: Read + Write>(
         traffic: None,
         tickets: None,
         cached,
+        post_handshake: None,
         is_client: true,
     })
 }
@@ -217,6 +221,7 @@ pub(super) fn resume12<S: Read + Write>(
     // 伺服器可以順便換一張 ticket；沒有換就繼續用原來的
     let peer = Peer {
         certificates: session.peer_certificates.clone(),
+        ocsp_response: session.ocsp_response.clone(),
         psk_identity: session.psk_identity.clone(),
         resumed: true,
     };
@@ -230,6 +235,7 @@ pub(super) fn resume12<S: Read + Write>(
             age_add: 0,
             server_name: None,
             peer_certificates: peer.certificates.clone(),
+            ocsp_response: peer.ocsp_response.clone(),
             psk_identity: peer.psk_identity.clone(),
             created: Instant::now(),
             lifetime,
@@ -252,17 +258,22 @@ pub(super) fn resume12<S: Read + Write>(
         traffic: None,
         tickets: None,
         cached,
+        post_handshake: None,
         is_client: true,
     })
 }
 
+// 伺服器的憑證鏈與 OCSP 回應，以及緊接在後的 ServerKeyExchange
+type ServerCertificate = (Vec<X509Certificate>, Option<Vec<u8>>, Message);
+
 fn read_server_certificate<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
+    hello: &ServerHello,
     suite: &CipherSuiteInfo,
-) -> Result<Vec<X509Certificate>, TlsError> {
+) -> Result<ServerCertificate, TlsError> {
     let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
-    let chain = decode_certificates(message.body(), false)?;
+    let chain = decode_certificates(message.body())?;
     let certificate = chain
         .first()
         .ok_or(TlsError::decode("the server sent no certificate"))?;
@@ -273,12 +284,21 @@ fn read_server_certificate<S: Read>(
             "the server's key does not fit the cipher suite",
         ));
     }
+    layer.record_message(&message);
+    // 伺服器在 ServerHello 說會附上之後，還是可以不附（RFC 6066 第 8 節）
+    let mut message = layer.next_message(false)?;
+    let mut ocsp_response = None;
+    let promised = hello.extensions.get(ExtensionType::STATUS_REQUEST);
+    if promised.is_some() && message.kind() == HandshakeType::CERTIFICATE_STATUS {
+        ocsp_response = Some(decode_ocsp_response(message.body())?);
+        layer.record_message(&message);
+        message = layer.next_message(false)?;
+    }
     params
         .verifier()
         .ok_or(TlsError::internal("no certificate verifier"))?
-        .verify_server_certificate(&chain, params.server_name())?;
-    layer.record_message(&message);
-    Ok(chain)
+        .verify_server_certificate(&chain, params.server_name(), ocsp_response.as_deref())?;
+    Ok((chain, ocsp_response, message))
 }
 
 // 伺服器在 ServerHello 說會給 ticket 時，它在 change_cipher_spec 之前；空的表示改變主意
@@ -326,8 +346,13 @@ fn read_extensions(state: &ClientState<'_>, hello: &ServerHello) -> Result<bool,
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             ExtensionType::RENEGOTIATION_INFO,
             ExtensionType::SESSION_TICKET,
+            ExtensionType::STATUS_REQUEST,
         ],
     )?;
+    let status_request = hello.extensions.get(ExtensionType::STATUS_REQUEST);
+    if status_request.is_some_and(|data| !data.is_empty()) {
+        return Err(TlsError::decode("status_request is not empty"));
+    }
     // 不支援 RFC 5746 的伺服器可能被人接上另一條連線；用戶端看不出來，所以拒絕，
     // 和 Bouncy Castle 的預設相同
     match hello.extensions.get(ExtensionType::RENEGOTIATION_INFO) {

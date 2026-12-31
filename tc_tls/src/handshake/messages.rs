@@ -2,7 +2,7 @@ use tc_x509::cert::X509Certificate;
 
 use super::extensions::Extensions;
 use crate::codec::{Reader, put_vec8, put_vec16, put_vec24};
-use crate::protocol::{AlertDescription, NamedGroup, ProtocolName, SignatureScheme};
+use crate::protocol::{AlertDescription, ExtensionType, NamedGroup, ProtocolName, SignatureScheme};
 use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
 
 const NAMED_CURVE: u8 = 3;
@@ -134,48 +134,157 @@ fn certificate_der(certificate: &X509Certificate) -> Result<Vec<u8>, TlsError> {
     })
 }
 
-// Certificate 訊息；TLS 1.3 多了 request context 與每張憑證的擴充。沒有要求過任何憑證擴充，所以有就拒絕
-pub(super) fn decode_certificates(
-    body: &[u8],
-    tls13: bool,
-) -> Result<Vec<X509Certificate>, TlsError> {
-    let mut reader = Reader::new(body);
-    // 握手中的 context 一定是空的；握手後的驗證沒有提供
-    if tls13 && !reader.vec8()?.is_empty() {
-        return Err(TlsError::illegal("unexpected certificate request context"));
+// 只有 OCSP 這一種憑證狀態（RFC 6066 第 8 節）
+const OCSP: u8 = 1;
+
+// CertificateStatus：TLS 1.2 是一則訊息，TLS 1.3 是伺服器憑證的擴充
+pub(super) fn decode_ocsp_response(data: &[u8]) -> Result<Vec<u8>, TlsError> {
+    let mut reader = Reader::new(data);
+    if reader.u8()? != OCSP {
+        return Err(TlsError::illegal(
+            "certificate status that was not requested",
+        ));
     }
+    let response = reader.vec24()?.to_vec();
+    reader.finish()?;
+    if response.is_empty() {
+        return Err(TlsError::decode("empty OCSP response"));
+    }
+    Ok(response)
+}
+
+pub(super) fn encode_ocsp_response(response: &[u8]) -> Result<Vec<u8>, TlsError> {
+    let mut data = vec![OCSP];
+    put_vec24(&mut data, response)?;
+    Ok(data)
+}
+
+// TLS 1.2 的 Certificate
+pub(super) fn decode_certificates(body: &[u8]) -> Result<Vec<X509Certificate>, TlsError> {
+    let mut reader = Reader::new(body);
     let mut list = Reader::new(reader.vec24()?);
     reader.finish()?;
     let mut chain = Vec::new();
     while !list.is_empty() {
         chain.push(decode_certificate(list.vec24()?)?);
-        if tls13 && !Extensions::decode(&mut list)?.is_empty() {
-            return Err(TlsError::fatal(
-                AlertDescription::UNSUPPORTED_EXTENSION,
-                "certificate extension that was not offered",
-            ));
-        }
     }
     Ok(chain)
 }
 
-pub(super) fn encode_certificates(
-    chain: &[X509Certificate],
-    tls13: bool,
-) -> Result<Vec<u8>, TlsError> {
+pub(super) fn encode_certificates(chain: &[X509Certificate]) -> Result<Vec<u8>, TlsError> {
     let mut list = Vec::new();
     for certificate in chain {
         put_vec24(&mut list, &certificate_der(certificate)?)?;
-        if tls13 {
-            put_vec16(&mut list, &[])?;
-        }
     }
     let mut body = Vec::new();
-    if tls13 {
-        put_vec8(&mut body, &[])?;
-    }
     put_vec24(&mut body, &list)?;
     Ok(body)
+}
+
+// TLS 1.3 的 Certificate 多了 request context 與每張憑證的擴充（RFC 8446 第 4.4.2 節）
+pub(super) struct Certificates13 {
+    // 握手中一定是空的，握手後的驗證則和要求裡的相同
+    pub(super) context: Vec<u8>,
+    pub(super) chain: Vec<X509Certificate>,
+    // 對方自己那張憑證的；中繼憑證的回應只檢查格式，不使用
+    pub(super) ocsp_response: Option<Vec<u8>>,
+}
+
+impl Certificates13 {
+    // OCSP 是唯一要求過的憑證擴充，沒有要求過的一律拒絕
+    pub(super) fn decode(body: &[u8], ocsp_requested: bool) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        let mut certificates = Self {
+            context: reader.vec8()?.to_vec(),
+            chain: Vec::new(),
+            ocsp_response: None,
+        };
+        let mut list = Reader::new(reader.vec24()?);
+        reader.finish()?;
+        while !list.is_empty() {
+            let certificate = decode_certificate(list.vec24()?)?;
+            let extensions = Extensions::decode(&mut list)?;
+            if !extensions.contains_only(ocsp_requested.then_some(ExtensionType::STATUS_REQUEST)) {
+                return Err(TlsError::fatal(
+                    AlertDescription::UNSUPPORTED_EXTENSION,
+                    "certificate extension that was not offered",
+                ));
+            }
+            let response = extensions
+                .get(ExtensionType::STATUS_REQUEST)
+                .map(decode_ocsp_response)
+                .transpose()?;
+            if certificates.chain.is_empty() {
+                certificates.ocsp_response = response;
+            }
+            certificates.chain.push(certificate);
+        }
+        Ok(certificates)
+    }
+}
+
+pub(super) fn encode_certificates_13(
+    context: &[u8],
+    chain: &[X509Certificate],
+    ocsp_response: Option<&[u8]>,
+) -> Result<Vec<u8>, TlsError> {
+    let mut list = Vec::new();
+    let mut ocsp_response = ocsp_response;
+    for certificate in chain {
+        put_vec24(&mut list, &certificate_der(certificate)?)?;
+        let mut extensions = Extensions::default();
+        // 只有第一張，也就是自己的憑證才有
+        if let Some(response) = ocsp_response.take() {
+            extensions.push(
+                ExtensionType::STATUS_REQUEST,
+                encode_ocsp_response(response)?,
+            );
+        }
+        extensions.encode(&mut list)?;
+    }
+    let mut body = Vec::new();
+    put_vec8(&mut body, context)?;
+    put_vec24(&mut body, &list)?;
+    Ok(body)
+}
+
+// TLS 1.3 的 CertificateRequest（RFC 8446 第 4.3.2 節）
+pub(super) struct CertificateRequest13 {
+    pub(super) context: Vec<u8>,
+    // 對方驗得了的簽章演算法
+    pub(super) schemes: Vec<SignatureScheme>,
+}
+
+impl CertificateRequest13 {
+    // 其餘的擴充只是提示，忽略
+    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        let context = reader.vec8()?.to_vec();
+        let extensions = Extensions::decode(&mut reader)?;
+        reader.finish()?;
+        let data = extensions
+            .get(ExtensionType::SIGNATURE_ALGORITHMS)
+            .ok_or(TlsError::fatal(
+                AlertDescription::MISSING_EXTENSION,
+                "CertificateRequest without signature algorithms",
+            ))?;
+        let mut reader = Reader::new(data);
+        let schemes = decode_schemes(&mut reader)?;
+        reader.finish()?;
+        Ok(Self { context, schemes })
+    }
+
+    pub(super) fn encode(context: &[u8], schemes: &[SignatureScheme]) -> Result<Vec<u8>, TlsError> {
+        let mut extensions = Extensions::default();
+        extensions.push(
+            ExtensionType::SIGNATURE_ALGORITHMS,
+            encode_schemes(schemes)?,
+        );
+        let mut body = Vec::new();
+        put_vec8(&mut body, context)?;
+        extensions.encode(&mut body)?;
+        Ok(body)
+    }
 }
 
 // 簽章演算法加簽章：TLS 1.2 與 1.3 的 CertificateVerify 格式相同
@@ -282,5 +391,46 @@ impl NewSessionTicket {
         put_vec16(&mut out, &self.ticket)?;
         put_vec16(&mut out, &[])?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alert<T>(result: Result<T, TlsError>) -> AlertDescription {
+        match result {
+            Err(TlsError::FatalAlert { description, .. }) => description,
+            _ => panic!("the message was accepted"),
+        }
+    }
+
+    #[test]
+    fn an_ocsp_response_round_trips_and_malformed_or_other_statuses_are_refused() {
+        let encoded = encode_ocsp_response(&[7, 8]).unwrap();
+        assert_eq!(encoded, [1, 0, 0, 2, 7, 8]);
+        assert_eq!(decode_ocsp_response(&encoded).unwrap(), [7, 8]);
+        for (data, expected) in [
+            (&[2, 0, 0, 1, 7][..], AlertDescription::ILLEGAL_PARAMETER),
+            (&[1, 0, 0, 0], AlertDescription::DECODE_ERROR),
+            (&[1, 0, 0, 2, 7], AlertDescription::DECODE_ERROR),
+            (&[1, 0, 0, 1, 7, 8], AlertDescription::DECODE_ERROR),
+            (&[], AlertDescription::DECODE_ERROR),
+        ] {
+            assert_eq!(alert(decode_ocsp_response(data)), expected);
+        }
+    }
+
+    #[test]
+    fn a_certificate_request_keeps_its_context_and_needs_signature_algorithms() {
+        let schemes = [SignatureScheme::ED25519];
+        let encoded = CertificateRequest13::encode(&[5, 6], &schemes).unwrap();
+        let request = CertificateRequest13::decode(&encoded).unwrap();
+        assert_eq!(request.context, [5, 6]);
+        assert_eq!(request.schemes, schemes);
+        assert_eq!(
+            alert(CertificateRequest13::decode(&[0, 0, 0])),
+            AlertDescription::MISSING_EXTENSION
+        );
     }
 }

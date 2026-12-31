@@ -42,6 +42,10 @@ impl Extensions {
             .map(|entry| entry.1.as_slice())
     }
 
+    pub(super) fn contains_only(&self, allowed: Option<ExtensionType>) -> bool {
+        self.0.iter().all(|entry| Some(entry.0) == allowed)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

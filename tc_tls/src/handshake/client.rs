@@ -17,11 +17,14 @@ use crate::crypto::{
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
-    NamedGroup, OfferedPsks, PskIdentity, ServerName, ServerNameList,
+    NamedGroup, OcspStatusRequest, OfferedPsks, PskIdentity, ServerName, ServerNameList,
 };
 use crate::sessions::{ClientSessionKey, StoredSession};
 use crate::tls_settings::invalid_settings;
-use crate::{ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams, TlsError, TlsWrite};
+use crate::{
+    CertificateVerifier, ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams, TlsError,
+    TlsWrite,
+};
 
 // 送出 ClientHello 之後的狀態，兩個版本的後續流程共用
 pub(super) struct ClientState<'a> {
@@ -73,6 +76,11 @@ impl ClientPsk {
 }
 
 impl ClientState<'_> {
+    pub(super) fn requested_ocsp(&self) -> bool {
+        self.offered_extensions()
+            .contains(&ExtensionType::STATUS_REQUEST)
+    }
+
     pub(super) fn offered_extensions(&self) -> Vec<ExtensionType> {
         self.hello
             .extensions
@@ -289,6 +297,12 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
     extensions.push(E::SignatureAlgorithms(
         settings.signature_schemes().to_vec(),
     ));
+    if params
+        .verifier()
+        .is_some_and(CertificateVerifier::requests_ocsp_response)
+    {
+        extensions.push(E::StatusRequest(OcspStatusRequest::default()));
+    }
     if let Some(protocols) = settings.protocols() {
         extensions.push(E::Alpn(protocols.clone()));
     }
@@ -306,6 +320,9 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
         // 只做同時有 ECDHE 的 PSK；沒有要用 PSK 就不說，伺服器才不會白送 ticket
         if params.sessions().is_some() || !psks.is_empty() {
             extensions.push(E::PskKeyExchangeModes(vec![PSK_DHE_KE]));
+        }
+        if params.allows_post_handshake_authentication() {
+            extensions.push(E::PostHandshakeAuth);
         }
     }
 
@@ -358,7 +375,11 @@ fn still_trusted(params: &TlsClientParams, session: &StoredSession) -> bool {
             !session.peer_certificates.is_empty()
                 && params.verifier().is_some_and(|verifier| {
                     verifier
-                        .verify_server_certificate(&session.peer_certificates, params.server_name())
+                        .verify_server_certificate(
+                            &session.peer_certificates,
+                            params.server_name(),
+                            session.ocsp_response.as_deref(),
+                        )
                         .is_ok()
                 })
         }

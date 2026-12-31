@@ -5,7 +5,9 @@ use tc_x509::cert::X509Certificate;
 use tc_zeroize::Zeroizing;
 
 use crate::crypto::{Secret, TlsCrypto, next_traffic_secret, resumption_psk, traffic_cipher};
-use crate::handshake::{self, Event, HandshakeLayer, Message, NewSessionTicket, Session};
+use crate::handshake::{
+    self, Event, HandshakeLayer, Message, NewSessionTicket, PostHandshake, Session,
+};
 use crate::protocol::{AlertDescription, HandshakeType, NamedGroup, ProtocolName};
 use crate::sessions::StoredSession;
 use crate::{CipherSuite, ProtocolVersion, TlsClientParams, TlsError, TlsServerParams};
@@ -88,6 +90,11 @@ impl<S: Read + Write> TlsStream<S> {
     fn fill(&mut self) -> Result<bool, TlsError> {
         loop {
             match self.layer.next_event(self.is_tls13())? {
+                Event::ApplicationData(_) if self.is_authentication_partial() => {
+                    return Err(TlsError::unexpected(
+                        "application data inside the client's authentication",
+                    ));
+                }
                 Event::ApplicationData(data) if data.is_empty() => {}
                 Event::ApplicationData(data) => {
                     self.pending = data;
@@ -113,6 +120,10 @@ impl<S: Read + Write> TlsStream<S> {
         }
     }
 
+    fn is_authentication_partial(&self) -> bool {
+        matches!(&self.session.post_handshake, Some(PostHandshake::Server(server)) if server.is_partial())
+    }
+
     fn post_handshake(&mut self, message: &Message) -> Result<(), TlsError> {
         let is_client = self.session.is_client;
         if !self.is_tls13() {
@@ -132,7 +143,12 @@ impl<S: Read + Write> TlsStream<S> {
             }
             return self.layer.send_warning(AlertDescription::NO_RENEGOTIATION);
         }
+        if self.is_authentication_partial() {
+            return self.authenticate(message);
+        }
         match message.kind() {
+            HandshakeType::CERTIFICATE_REQUEST if is_client => self.authenticate(message),
+            HandshakeType::CERTIFICATE if !is_client => self.authenticate(message),
             HandshakeType::KEY_UPDATE => {
                 let requested = match message.body() {
                     [0] => false,
@@ -151,6 +167,29 @@ impl<S: Read + Write> TlsStream<S> {
             }
             HandshakeType::NEW_SESSION_TICKET if is_client => {
                 self.receive_ticket(&NewSessionTicket::decode(message.body())?)
+            }
+            _ => Err(TlsError::unexpected(
+                "handshake message after the handshake",
+            )),
+        }
+    }
+
+    // 用戶端回應憑證要求，或伺服器收下回應
+    fn authenticate(&mut self, message: &Message) -> Result<(), TlsError> {
+        let session = &mut self.session;
+        let hash = session.suite.hash;
+        match (&mut session.post_handshake, &session.traffic) {
+            // 已經送出 close_notify 就不能再回應
+            (Some(PostHandshake::Client(_)), _) if self.write_closed => Ok(()),
+            (Some(PostHandshake::Client(client)), Some(traffic)) => {
+                client.respond(&mut self.layer, hash, &traffic.write, message)
+            }
+            (Some(PostHandshake::Server(server)), Some(traffic)) => {
+                let answer = server.receive(&mut self.layer, hash, &traffic.read, message)?;
+                if let Some(chain) = answer {
+                    session.peer.certificates = chain;
+                }
+                Ok(())
             }
             _ => Err(TlsError::unexpected(
                 "handshake message after the handshake",
@@ -179,6 +218,7 @@ impl<S: Read + Write> TlsStream<S> {
             age_add: ticket.age_add,
             server_name: None,
             peer_certificates: session.peer.certificates.clone(),
+            ocsp_response: session.peer.ocsp_response.clone(),
             psk_identity: session.peer.psk_identity.clone(),
             created: Instant::now(),
             lifetime: Duration::from_secs(ticket.lifetime.min(MAX_TICKET_LIFETIME).into()),
@@ -257,6 +297,29 @@ impl<S: Read + Write> TlsStream<S> {
             .map_err(|error| self.fail(error))
     }
 
+    /// 伺服器在握手之後要求用戶端憑證（RFC 8446 第 4.6.2 節），例如等到對方要用受保護的資源時。
+    ///
+    /// 只送出要求，不等回應。回應在之後讀取應用資料時處理，沒有資料可讀時，讀取會一直等下去，所以通常
+    /// 接著要讓用戶端送點東西。[`is_client_certificate_pending`](Self::is_client_certificate_pending)
+    /// 變回 `false` 時，[`peer_certificates`](Self::peer_certificates) 就是這次的結果，取代原本的：
+    /// 用戶端拒絕出示就是空的，要不要繼續由呼叫者決定。憑證驗證不過則讀取失敗，連線作廢。
+    ///
+    /// 已經在等回應時，重複呼叫沒有作用。需要 TLS 1.3、
+    /// [`with_post_handshake_client_certificate`](TlsServerParams::with_post_handshake_client_certificate)，
+    /// 以及用戶端表示過願意；少了任何一項都回傳 `Unsupported`，連線不受影響。常數時間。
+    pub fn request_client_certificate(&mut self) -> Result<(), TlsError> {
+        self.check_writable()?;
+        let Some(PostHandshake::Server(server)) = &mut self.session.post_handshake else {
+            return Err(TlsError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "post-handshake client authentication was not negotiated",
+            )));
+        };
+        server
+            .request(&mut self.layer)
+            .map_err(|error| self.fail(error))
+    }
+
     /// 送出 `close_notify`，之後不能再寫，但還能讀到對方結束為止。重複呼叫沒有作用。常數時間。
     pub fn close(&mut self) -> Result<(), TlsError> {
         self.check_failed()?;
@@ -298,9 +361,14 @@ impl<S> TlsStream<S> {
 
     /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證就是空的。
     ///
-    /// 恢復的連線沿用當初的憑證鏈，恢復時重新驗證過。常數時間。
+    /// 恢復的連線沿用當初的憑證鏈，恢復時重新驗證過；握手之後才出示的不會留到恢復的連線。常數時間。
     pub fn peer_certificates(&self) -> &[X509Certificate] {
         &self.session.peer.certificates
+    }
+
+    /// 伺服器是否還在等用戶端回應握手後的憑證要求。常數時間。
+    pub fn is_client_certificate_pending(&self) -> bool {
+        matches!(&self.session.post_handshake, Some(PostHandshake::Server(server)) if server.is_pending())
     }
 
     /// 雙方用來互相驗證的預先共享金鑰的名稱；以憑證驗證時是 `None`。

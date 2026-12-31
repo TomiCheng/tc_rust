@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tc_x509::cert::X509Certificate;
 
+use super::post_handshake::PostHandshake;
 use crate::ProtocolVersion;
 use crate::crypto::{CipherSuiteInfo, Exporter, Secret};
 use crate::protocol::{NamedGroup, ProtocolName};
@@ -24,6 +25,8 @@ pub(crate) struct TicketReceiver {
 #[derive(Default)]
 pub(crate) struct Peer {
     pub(crate) certificates: Vec<X509Certificate>,
+    // 伺服器附上的 OCSP 回應，只有用戶端這一側有；恢復之前要拿它重新驗證
+    pub(crate) ocsp_response: Option<Vec<u8>>,
     pub(crate) psk_identity: Option<Vec<u8>>,
     pub(crate) resumed: bool,
 }
@@ -42,5 +45,7 @@ pub(crate) struct Session {
     pub(crate) traffic: Option<TrafficSecrets>,
     pub(crate) tickets: Option<TicketReceiver>,
     pub(crate) cached: Option<CachedSession>,
+    // 用戶端願意，伺服器也打算在握手後驗證用戶端時才有
+    pub(crate) post_handshake: Option<PostHandshake>,
     pub(crate) is_client: bool,
 }

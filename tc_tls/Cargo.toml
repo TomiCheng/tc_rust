@@ -7,12 +7,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 # 內建的 cipher suite、群組與簽章演算法一律開啟，不放在 feature 後面
 tc_algo = { version = "0.1.0", features = ["aes", "chacha-aead", "cfrg-curves", "ec-agreement", "ec-signer", "fp-custom", "kdf", "macs", "ml-kem", "rsa", "sha"] }
 tc_asn1 = { version = "0.3.0" }
+tc_asn1_ocsp = { version = "0.1.0", path = "../asn1/tc_asn1_ocsp" }
 tc_asn1_x500 = { version = "0.3.0" }
-tc_asn1_x509 = { version = "0.3.0" }
+tc_asn1_x509 = { version = "0.3.0", features = ["chrono"] }
 tc_constant_time = "0.1.0"
+tc_ocsp = { version = "0.1.0", path = "../security/tc_ocsp" }
 tc_pkix = { version = "0.1.0", path = "../security/tc_pkix" }
 tc_x509 = { version = "0.1.0", path = "../security/tc_x509" }
 tc_zeroize = { version = "0.1.0", features = ["alloc"] }

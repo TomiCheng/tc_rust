@@ -17,6 +17,8 @@ impl HandshakeType {
     pub const CERTIFICATE_VERIFY: Self = Self(15);
     pub const CLIENT_KEY_EXCHANGE: Self = Self(16);
     pub const FINISHED: Self = Self(20);
+    /// TLS 1.2 用它附上 OCSP 回應（RFC 6066 第 8 節）。
+    pub const CERTIFICATE_STATUS: Self = Self(22);
     pub const KEY_UPDATE: Self = Self(24);
     /// 只出現在 HelloRetryRequest 之後的 transcript，不會在線上傳送。
     pub const MESSAGE_HASH: Self = Self(254);

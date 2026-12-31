@@ -11,6 +11,7 @@ pub struct TlsClientParams {
     credentials: Option<TlsCredentials>,
     pre_shared_keys: Vec<PreSharedKey>,
     sessions: Option<Arc<TlsClientSessions>>,
+    post_handshake_authentication: bool,
 }
 
 impl TlsClientParams {
@@ -38,6 +39,7 @@ impl TlsClientParams {
             credentials: None,
             pre_shared_keys,
             sessions: None,
+            post_handshake_authentication: false,
         }
     }
 
@@ -65,6 +67,15 @@ impl TlsClientParams {
         self
     }
 
+    /// 讓伺服器也可以在握手之後才要求用戶端憑證（RFC 8446 第 4.6.2 節），只有 TLS 1.3 有用。
+    ///
+    /// 要求可能在任何一次讀取時到來，並以 [`with_credentials`](Self::with_credentials) 的身分自動回應；
+    /// 應用程式看不出憑證是為了哪一個請求出示的，所以預設關閉。常數時間。
+    pub fn with_post_handshake_authentication(mut self) -> Self {
+        self.post_handshake_authentication = true;
+        self
+    }
+
     pub(crate) fn settings(&self) -> &TlsSettings {
         &self.settings
     }
@@ -83,6 +94,10 @@ impl TlsClientParams {
 
     pub(crate) fn pre_shared_keys(&self) -> &[PreSharedKey] {
         &self.pre_shared_keys
+    }
+
+    pub(crate) fn allows_post_handshake_authentication(&self) -> bool {
+        self.post_handshake_authentication
     }
 
     pub(crate) fn sessions(&self) -> Option<&Arc<TlsClientSessions>> {

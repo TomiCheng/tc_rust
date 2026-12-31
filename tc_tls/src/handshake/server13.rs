@@ -4,20 +4,22 @@ use std::time::Instant;
 
 use tc_x509::cert::X509Certificate;
 
-use super::certificates::{check_finished, queue_authentication_13, verify_signed};
+use super::certificates::{
+    check_finished, queue_certificate_verify_13, read_certificate_verify_13,
+};
 use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
-    HELLO_RETRY_REQUEST_RANDOM, NewSessionTicket, PSK_DHE_KE, ServerHello, SignedData,
-    decode_certificates, encode_schemes, encode_selected_protocol,
+    CertificateRequest13, Certificates13, HELLO_RETRY_REQUEST_RANDOM, NewSessionTicket, PSK_DHE_KE,
+    ServerHello, encode_certificates_13, encode_selected_protocol,
 };
+use super::post_handshake::{PostHandshake, ServerAuthentication};
 use super::server::{Offer, read_client_hello, still_trusted};
 use super::session::{Peer, Session, TrafficSecrets};
-use crate::codec::{put_vec8, put_vec16};
+use crate::codec::put_vec16;
 use crate::crypto::{
-    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash,
-    certificate_verify_content, finished_verify_data, psk_binder, respond, resumption_psk,
-    traffic_cipher,
+    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash, finished_verify_data,
+    psk_binder, respond, resumption_psk, traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
@@ -145,17 +147,15 @@ pub(super) fn accept13<S: Read + Write>(
     // 以 PSK 驗證時不送憑證，也不能要求憑證（RFC 8446 第 4.3.2 節）
     if let Authentication::Certificate(credentials, scheme) = &authentication {
         if params.client_verifier().is_some() {
-            let mut extensions = Extensions::default();
-            extensions.push(
-                ExtensionType::SIGNATURE_ALGORITHMS,
-                encode_schemes(settings.signature_schemes())?,
-            );
-            let mut body = Vec::new();
-            put_vec8(&mut body, &[])?;
-            extensions.encode(&mut body)?;
+            let body = CertificateRequest13::encode(&[], settings.signature_schemes())?;
             layer.queue_message(HandshakeType::CERTIFICATE_REQUEST, &body)?;
         }
-        queue_authentication_13(layer, crypto, hash, SignedBy::Server, credentials, *scheme)?;
+        let ocsp_response = credentials
+            .ocsp_response()
+            .filter(|_| Offer::new(&hello).wants_ocsp_response());
+        let body = encode_certificates_13(&[], credentials.chain(), ocsp_response)?;
+        layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
+        queue_certificate_verify_13(layer, crypto, hash, SignedBy::Server, credentials, *scheme)?;
     }
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let verify_data = finished_verify_data(crypto, hash, &server_secret, &transcript_hash)?;
@@ -186,12 +186,14 @@ pub(super) fn accept13<S: Read + Write>(
             certificates: session.peer_certificates.clone(),
             psk_identity: session.psk_identity.clone(),
             resumed: true,
+            ..Peer::default()
         },
     };
     let message = layer.expect_message(HandshakeType::FINISHED, true)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let expected = finished_verify_data(crypto, hash, &client_secret, &transcript_hash)?;
     check_finished(&message, &expected)?;
+    layer.record_message(&message);
     layer.set_read_cipher(traffic_cipher(crypto, suite, &read)?)?;
     layer.records_mut().set_ignore_change_cipher_spec(false);
     if let Some(sessions) = params.sessions() {
@@ -200,13 +202,23 @@ pub(super) fn accept13<S: Read + Write>(
             sessions.remove(&session.id);
         }
         if accepts_psk(Offer::new(&hello)) {
-            layer.record_message(&message);
             let transcript_hash = layer.transcript_hash(crypto, hash)?;
             let secret = schedule.derive(b"res master", &transcript_hash)?;
             queue_ticket(layer, params, suite, &secret, server_name.clone(), &peer)?;
         }
     }
-    layer.clear_transcript();
+    let transcript = layer.take_transcript();
+    let post_handshake = params
+        .post_handshake_verifier()
+        .filter(|_| Offer::new(&hello).has(ExtensionType::POST_HANDSHAKE_AUTH))
+        .map(|verifier| {
+            let verifier = verifier.clone();
+            PostHandshake::Server(ServerAuthentication::new(
+                settings.clone(),
+                verifier,
+                transcript,
+            ))
+        });
 
     Ok(Session {
         version: ProtocolVersion::TLS_1_3,
@@ -219,6 +231,7 @@ pub(super) fn accept13<S: Read + Write>(
         traffic: Some(TrafficSecrets { read, write }),
         tickets: None,
         cached: None,
+        post_handshake,
         is_client: false,
     })
 }
@@ -389,6 +402,7 @@ fn queue_ticket<S: Write>(
         age_add: ticket.age_add,
         server_name,
         peer_certificates: peer.certificates.clone(),
+        ocsp_response: None,
         psk_identity: peer.psk_identity.clone(),
         created: Instant::now(),
         lifetime: sessions.lifetime(),
@@ -479,9 +493,12 @@ fn read_client_authentication<S: Read>(
     let Some(verifier) = params.client_verifier() else {
         return Ok(Vec::new());
     };
-    let settings = params.settings();
     let message = layer.expect_message(HandshakeType::CERTIFICATE, true)?;
-    let chain = decode_certificates(message.body(), true)?;
+    let certificates = Certificates13::decode(message.body(), false)?;
+    if !certificates.context.is_empty() {
+        return Err(TlsError::illegal("unexpected certificate request context"));
+    }
+    let chain = certificates.chain;
     layer.record_message(&message);
     let Some(certificate) = chain.first() else {
         if params.is_client_certificate_required() {
@@ -495,10 +512,14 @@ fn read_client_authentication<S: Read>(
     verifier.verify_client_certificate(&chain)?;
 
     let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
-    let transcript_hash = layer.transcript_hash(settings.crypto(), hash)?;
-    let content = certificate_verify_content(SignedBy::Client, &transcript_hash);
-    let signed = SignedData::decode(message.body())?;
-    verify_signed(settings, certificate, &signed, true, &content)?;
-    layer.record_message(&message);
+    let settings = params.settings();
+    read_certificate_verify_13(
+        layer,
+        settings,
+        hash,
+        SignedBy::Client,
+        certificate,
+        &message,
+    )?;
     Ok(chain)
 }
