@@ -3,8 +3,8 @@
 use super::key_schedule::expand_label;
 use super::prf::prf;
 use super::*;
-use crate::protocol::{ContentType, SignatureScheme};
-use crate::{CipherSuite, TlsRead};
+use crate::protocol::{AlertDescription, ContentType, NamedGroup, SignatureScheme};
+use crate::{CipherSuite, TlsError, TlsRead};
 
 fn hex(text: &str) -> Vec<u8> {
     let digits: Vec<u8> = text
@@ -353,4 +353,79 @@ fn a_session_ticket_of_rfc_8448_resumes_with_the_recorded_binder() {
         *psk_binder(&crypto, HASH, &psk, false, &hash).unwrap(),
         hex("3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d")
     );
+}
+
+// 群組、用戶端公鑰、伺服器回應與共享秘密的長度，以及 ML-KEM 的公鑰從哪裡開始
+const KEM_GROUPS: [(NamedGroup, usize, usize, usize, usize); 6] = [
+    (NamedGroup::MLKEM512, 800, 768, 32, 0),
+    (NamedGroup::MLKEM768, 1184, 1088, 32, 0),
+    (NamedGroup::MLKEM1024, 1568, 1568, 32, 0),
+    (NamedGroup::SECP256R1_MLKEM768, 1249, 1153, 64, 65),
+    (NamedGroup::X25519_MLKEM768, 1216, 1120, 64, 0),
+    (NamedGroup::SECP384R1_MLKEM1024, 1665, 1665, 80, 97),
+];
+
+fn is_illegal<T>(result: Result<T, TlsError>) -> bool {
+    matches!(
+        result.err(),
+        Some(TlsError::FatalAlert { description, .. })
+            if description == AlertDescription::ILLEGAL_PARAMETER
+    )
+}
+
+#[test]
+fn post_quantum_key_shares_have_the_lengths_of_their_drafts_and_agree() {
+    let crypto = TlsCrypto::default();
+    for (group, public, response, secret, _) in KEM_GROUPS {
+        let key = EphemeralKey::generate(&crypto, group).unwrap();
+        assert_eq!(key.public().len(), public, "{group}");
+        let (answer, ours) = respond(&crypto, group, key.public()).unwrap();
+        assert_eq!(answer.len(), response, "{group}");
+        assert_eq!(ours.len(), secret, "{group}");
+        assert_eq!(*key.agree(&crypto, &answer).unwrap(), *ours, "{group}");
+    }
+}
+
+#[test]
+fn a_post_quantum_key_share_of_the_wrong_length_or_out_of_range_is_illegal() {
+    let crypto = TlsCrypto::default();
+    for (group, public, response, _, start) in KEM_GROUPS {
+        let generate = || EphemeralKey::generate(&crypto, group).unwrap();
+        let key = generate();
+        let (answer, _) = respond(&crypto, group, key.public()).unwrap();
+        for len in [0, 1, 31, start, public - 1] {
+            assert!(is_illegal(respond(&crypto, group, &key.public()[..len])));
+        }
+        for len in [0, 1, 31, start, response - 1] {
+            assert!(is_illegal(generate().agree(&crypto, &answer[..len])));
+        }
+        let longer = [key.public(), &[0]].concat();
+        assert!(is_illegal(respond(&crypto, group, &longer)));
+        let longer = [&answer[..], &[0]].concat();
+        assert!(is_illegal(generate().agree(&crypto, &longer)));
+
+        // 係數 0xFFF 不小於 q，不是合法的封裝金鑰
+        let mut public = key.public().to_vec();
+        public[start..start + 3].fill(0xFF);
+        assert!(is_illegal(respond(&crypto, group, &public)), "{group}");
+    }
+}
+
+#[test]
+fn both_halves_of_a_hybrid_group_reach_the_secret() {
+    let crypto = TlsCrypto::default();
+    let group = NamedGroup::X25519_MLKEM768;
+    let key = EphemeralKey::generate(&crypto, group).unwrap();
+    let (mut answer, ours) = respond(&crypto, group, key.public()).unwrap();
+    // 改了 ML-KEM 的密文：前 32 個位元組變成無關的值，X25519 的部分不變
+    answer[0] ^= 1;
+    let theirs = key.agree(&crypto, &answer).unwrap();
+    assert_ne!(theirs[..32], ours[..32]);
+    assert_eq!(theirs[32..], ours[32..]);
+
+    // 低階點讓 X25519 的秘密是零，即使 ML-KEM 的部分有效也要拒絕
+    let key = EphemeralKey::generate(&crypto, group).unwrap();
+    let mut public = key.public().to_vec();
+    public[1184..].fill(0);
+    assert!(is_illegal(respond(&crypto, group, &public)));
 }

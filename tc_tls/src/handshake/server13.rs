@@ -15,8 +15,9 @@ use super::server::{Offer, read_client_hello, still_trusted};
 use super::session::{Peer, Session, TrafficSecrets};
 use crate::codec::{put_vec8, put_vec16};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash,
-    certificate_verify_content, finished_verify_data, psk_binder, resumption_psk, traffic_cipher,
+    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash,
+    certificate_verify_content, finished_verify_data, psk_binder, respond, resumption_psk,
+    traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
@@ -105,10 +106,9 @@ pub(super) fn accept13<S: Read + Write>(
     }
 
     // ServerHello 與握手金鑰
-    let key = EphemeralKey::generate(crypto, share.group)?;
+    let (public, shared_secret) = respond(crypto, share.group, &share.key_exchange)?;
     let mut data = share.group.to_be_bytes().to_vec();
-    put_vec16(&mut data, key.public())?;
-    let shared_secret = key.agree(crypto, &share.key_exchange)?;
+    put_vec16(&mut data, &public)?;
     let mut answer = server_hello(&hello, crypto.random()?, suite.suite, data);
     if let Some(psk) = psk {
         let index = psk.index.to_be_bytes().to_vec();

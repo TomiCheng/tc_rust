@@ -12,6 +12,18 @@ impl NamedGroup {
     pub const SECP521R1: Self = Self(0x0019);
     pub const X25519: Self = Self(0x001D);
     pub const X448: Self = Self(0x001E);
+    /// 只有 ML-KEM，沒有傳統的群組一起保護；只能用在 TLS 1.3。
+    pub const MLKEM512: Self = Self(0x0200);
+    /// 只有 ML-KEM，沒有傳統的群組一起保護；只能用在 TLS 1.3。
+    pub const MLKEM768: Self = Self(0x0201);
+    /// 只有 ML-KEM，沒有傳統的群組一起保護；只能用在 TLS 1.3。
+    pub const MLKEM1024: Self = Self(0x0202);
+    /// P-256 與 ML-KEM-768 的混合，只要其中一個沒有被破解就安全；只能用在 TLS 1.3。
+    pub const SECP256R1_MLKEM768: Self = Self(0x11EB);
+    /// X25519 與 ML-KEM-768 的混合，只要其中一個沒有被破解就安全；只能用在 TLS 1.3。
+    pub const X25519_MLKEM768: Self = Self(0x11EC);
+    /// P-384 與 ML-KEM-1024 的混合，只要其中一個沒有被破解就安全；只能用在 TLS 1.3。
+    pub const SECP384R1_MLKEM1024: Self = Self(0x11ED);
 
     /// 由數值建立。常數時間。
     pub const fn from_u16(id: u16) -> Self {
@@ -42,6 +54,12 @@ impl fmt::Display for NamedGroup {
             Self::SECP521R1 => "secp521r1",
             Self::X25519 => "x25519",
             Self::X448 => "x448",
+            Self::MLKEM512 => "MLKEM512",
+            Self::MLKEM768 => "MLKEM768",
+            Self::MLKEM1024 => "MLKEM1024",
+            Self::SECP256R1_MLKEM768 => "SecP256r1MLKEM768",
+            Self::X25519_MLKEM768 => "X25519MLKEM768",
+            Self::SECP384R1_MLKEM1024 => "SecP384r1MLKEM1024",
             _ => return write!(f, "UNKNOWN 0x{:04X}", self.0),
         };
         f.write_str(name)

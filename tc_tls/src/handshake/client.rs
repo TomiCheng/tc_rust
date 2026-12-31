@@ -12,7 +12,9 @@ use super::messages::{
 };
 use super::session::Session;
 use crate::codec::{Reader, put_vec24};
-use crate::crypto::{CipherSuiteInfo, EphemeralKey, TlsHash, find_suite, psk_binder};
+use crate::crypto::{
+    CipherSuiteInfo, EphemeralKey, TlsHash, find_suite, is_tls12_group, psk_binder,
+};
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
     NamedGroup, OfferedPsks, PskIdentity, ServerName, ServerNameList,
@@ -25,7 +27,7 @@ use crate::{ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams, TlsErro
 pub(super) struct ClientState<'a> {
     pub(super) params: &'a TlsClientParams,
     pub(super) hello: ClientHello,
-    pub(super) key_share: Option<EphemeralKey>,
+    pub(super) key_shares: Vec<EphemeralKey>,
     pub(super) session_key: ClientSessionKey,
     // 依序是 pre_shared_key 擴充裡的每一把
     pub(super) psks: Vec<ClientPsk>,
@@ -276,19 +278,31 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
             ));
         }
     }
-    extensions.push(E::SupportedGroups(settings.groups().to_vec()));
+    // 只提 TLS 1.2 時，不提它用不到的群組
+    let groups: Vec<_> = settings
+        .groups()
+        .iter()
+        .copied()
+        .filter(|&group| tls13 || is_tls12_group(group))
+        .collect();
+    extensions.push(E::SupportedGroups(groups.clone()));
     extensions.push(E::SignatureAlgorithms(
         settings.signature_schemes().to_vec(),
     ));
     if let Some(protocols) = settings.protocols() {
         extensions.push(E::Alpn(protocols.clone()));
     }
-    let mut key_share = None;
+    let mut key_shares = Vec::new();
     if tls13 {
         extensions.push(E::SupportedVersions(settings.versions().to_vec()));
-        let key = EphemeralKey::generate(crypto, settings.groups()[0])?;
-        extensions.push(E::KeyShare(vec![entry(&key)]));
-        key_share = Some(key);
+        // 多數伺服器還不支援後量子的群組，所以多送一把傳統的，不必為此多一次往返
+        let first = groups[0];
+        let classical = groups.iter().copied().find(|&group| is_tls12_group(group));
+        let shares = [Some(first), classical.filter(|&group| group != first)];
+        for group in shares.into_iter().flatten() {
+            key_shares.push(EphemeralKey::generate(crypto, group)?);
+        }
+        extensions.push(E::KeyShare(key_shares.iter().map(entry).collect()));
         // 只做同時有 ECDHE 的 PSK；沒有要用 PSK 就不說，伺服器才不會白送 ticket
         if params.sessions().is_some() || !psks.is_empty() {
             extensions.push(E::PskKeyExchangeModes(vec![PSK_DHE_KE]));
@@ -313,7 +327,7 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
     Ok(ClientState {
         params,
         hello,
-        key_share,
+        key_shares,
         session_key,
         psks,
         session12,
@@ -416,7 +430,7 @@ fn retry(state: &mut ClientState<'_>, hello: &ServerHello) -> Result<(), TlsErro
         let mut reader = Reader::new(data);
         let group = NamedGroup::from_be_bytes(reader.array()?);
         reader.finish()?;
-        let already_sent = state.key_share.as_ref().map(EphemeralKey::group) == Some(group);
+        let already_sent = state.key_shares.iter().any(|key| key.group() == group);
         if already_sent || !settings.groups().contains(&group) {
             return Err(TlsError::illegal(
                 "HelloRetryRequest asks for an unsuitable group",
@@ -424,7 +438,7 @@ fn retry(state: &mut ClientState<'_>, hello: &ServerHello) -> Result<(), TlsErro
         }
         let key = EphemeralKey::generate(settings.crypto(), group)?;
         added.push(ClientHelloExtension::KeyShare(vec![entry(&key)]));
-        state.key_share = Some(key);
+        state.key_shares = vec![key];
     }
     if let Some(data) = hello.extensions.get(ExtensionType::COOKIE) {
         let mut reader = Reader::new(data);

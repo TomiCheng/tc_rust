@@ -10,7 +10,7 @@ mod tls_hash;
 
 pub(crate) use cipher_suite_info::{CipherSuiteInfo, SuiteAuthentication, find_suite};
 pub(crate) use exporter::Exporter;
-pub(crate) use key_exchange::{EphemeralKey, is_supported_group};
+pub(crate) use key_exchange::{EphemeralKey, is_supported_group, is_tls12_group, respond};
 pub(crate) use key_schedule::{
     KeySchedule, finished_verify_data, next_traffic_secret, psk_binder, resumption_psk,
     traffic_cipher,

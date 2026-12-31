@@ -2,6 +2,7 @@ use std::io;
 
 use crate::crypto::{
     SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
+    is_tls12_group,
 };
 use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme};
 use crate::{CipherSuite, ProtocolVersion, TlsError};
@@ -20,7 +21,8 @@ pub struct TlsSettings {
 }
 
 impl Default for TlsSettings {
-    // TLS 1.3 與 1.2，加上所有支援的群組、簽章演算法，以及 CCM 以外的 cipher suite
+    // TLS 1.3 與 1.2，加上所有支援的簽章演算法、傳統的群組與 X25519MLKEM768，
+    // 以及 CCM 以外的 cipher suite
     fn default() -> Self {
         Self {
             crypto: TlsCrypto::default(),
@@ -40,6 +42,7 @@ impl Default for TlsSettings {
                 CipherSuite::TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256,
             ],
             groups: vec![
+                NamedGroup::X25519_MLKEM768,
                 NamedGroup::X25519,
                 NamedGroup::SECP256R1,
                 NamedGroup::X448,
@@ -86,7 +89,10 @@ impl TlsSettings {
         self
     }
 
-    /// 允許的金鑰交換群組；用戶端一開始只送第一個群組的公鑰。常數時間。
+    /// 允許的金鑰交換群組。含 ML-KEM 的群組只用在 TLS 1.3，允許 TLS 1.2 時至少還要有一個傳統的。
+    ///
+    /// 用戶端一開始只送第一個群組的公鑰；第一個含 ML-KEM 時，再送第一個傳統的。含 ML-KEM 的公鑰超過
+    /// 1 KB，ClientHello 會跨過一個 TCP 封包，有些舊的網路設備處理不了。常數時間。
     pub fn with_groups(mut self, groups: Vec<NamedGroup>) -> Self {
         self.groups = groups;
         self
@@ -165,6 +171,10 @@ impl TlsSettings {
             || !self.groups.iter().all(|&group| is_supported_group(group))
         {
             "unsupported or missing key exchange group in the settings"
+        } else if self.allows(ProtocolVersion::TLS_1_2)
+            && !self.groups.iter().any(|&group| is_tls12_group(group))
+        {
+            "TLS 1.2 in the settings has no key exchange group"
         } else if self.signature_schemes.is_empty()
             || !self
                 .signature_schemes

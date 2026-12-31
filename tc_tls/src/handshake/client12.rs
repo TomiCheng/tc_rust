@@ -15,8 +15,8 @@ use super::secrets12::Secrets12;
 use super::session::{Peer, Session};
 use crate::codec::{Reader, put_vec8, put_vec16};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, KeyKind, Secret, SuiteAuthentication, master_secret,
-    psk_pre_master_secret,
+    CipherSuiteInfo, EphemeralKey, KeyKind, Secret, SuiteAuthentication, is_tls12_group,
+    master_secret, psk_pre_master_secret,
 };
 use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, SignatureScheme};
 use crate::sessions::{CachedSession, StoredSession};
@@ -63,7 +63,7 @@ pub(super) fn connect12<S: Read + Write>(
         .concat();
         verify_signed(settings, certificate, signed, false, &content)?;
     }
-    if !settings.groups().contains(&exchange.group) {
+    if !is_tls12_group(exchange.group) || !settings.groups().contains(&exchange.group) {
         return Err(TlsError::illegal(
             "the server chose a group that was not offered",
         ));

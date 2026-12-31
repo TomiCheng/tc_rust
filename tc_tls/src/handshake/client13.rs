@@ -60,8 +60,9 @@ pub(super) fn connect13<S: Read + Write>(
     let peer = reader.vec16()?;
     reader.finish()?;
     let key = state
-        .key_share
-        .filter(|key| key.group() == group)
+        .key_shares
+        .into_iter()
+        .find(|key| key.group() == group)
         .ok_or(TlsError::illegal(
             "the server chose a group without a key share",
         ))?;

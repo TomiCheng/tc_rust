@@ -14,7 +14,7 @@ use super::server::{Offer, still_trusted};
 use super::session::{Peer, Session};
 use crate::codec::{Reader, put_vec16};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, Secret, SuiteAuthentication, master_secret,
+    CipherSuiteInfo, EphemeralKey, Secret, SuiteAuthentication, is_tls12_group, master_secret,
     psk_pre_master_secret, sign,
 };
 use crate::protocol::{
@@ -342,6 +342,6 @@ fn select_group(params: &TlsServerParams, offer: Offer<'_>) -> Result<NamedGroup
         .groups()
         .iter()
         .copied()
-        .find(|group| offered.contains(group))
+        .find(|&group| is_tls12_group(group) && offered.contains(&group))
         .ok_or(TlsError::failure("no common key exchange group"))
 }

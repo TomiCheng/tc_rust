@@ -9,14 +9,15 @@
 //!
 //! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 TLS 1.2 以 ECDHE 搭配 ECDSA、
 //! EdDSA、RSA 簽章或預先共享金鑰的 GCM、CCM 與 ChaCha20-Poly1305。群組有 X25519、X448 與 P-256、
-//! P-384、P-521。
+//! P-384、P-521；TLS 1.3 另有 ML-KEM，單獨使用或與 X25519、P-256、P-384 混合。預設優先使用
+//! X25519MLKEM768，現在錄下的連線之後才不會被量子電腦解開；簽章仍然是傳統的演算法。
 //!
 //! 身分以憑證或 [`PreSharedKey`] 證明。[`TlsClientSessions`] 與 [`TlsServerSessions`] 讓之後的連線
 //! 恢復 session：TLS 1.3 用 ticket，TLS 1.2 用 session ID，用戶端另外支援 RFC 5077 的 ticket。
 //! TLS 1.3 恢復時一律再做一次 ECDHE；TLS 1.2 的恢復沿用原本的 master secret，沒有新的前向保密。
 //!
 //! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、0-RTT、
-//! 重新協商、握手後的用戶端驗證、OCSP stapling，以及後量子的群組。
+//! 重新協商、握手後的用戶端驗證、OCSP stapling，以及後量子的簽章。
 //!
 //! # 側通道
 //!

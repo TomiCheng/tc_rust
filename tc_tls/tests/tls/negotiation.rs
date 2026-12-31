@@ -1,10 +1,16 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use tc_asn1_x509::ext::KeyPurposeId;
 use tc_tls::protocol::{NamedGroup, ProtocolName, ProtocolNameList, SignatureScheme};
 use tc_tls::{
-    CipherSuite, ProtocolVersion, TlsClientParams, TlsCredentials, TlsServerParams, TlsSettings,
+    CipherSuite, ProtocolVersion, TlsClientParams, TlsCredentials, TlsError, TlsServerParams,
+    TlsSettings, TlsStream,
 };
 
-use crate::support::{CA, HOST, Key, client_params, connected, exchange, only, server_params};
+use crate::support::{
+    CA, HOST, Key, Pipe, client_params, connected, exchange, handshake_over, only, server_params,
+};
 
 const P256: Key = Key::Ec("secp256r1");
 const VERSIONS: [ProtocolVersion; 2] = [ProtocolVersion::TLS_1_3, ProtocolVersion::TLS_1_2];
@@ -97,6 +103,72 @@ fn every_group_agrees_on_a_secret_in_both_versions() {
             assert_eq!(server.named_group(), Some(group));
             exchange(&mut client, &mut server);
         }
+    }
+}
+
+#[test]
+fn every_post_quantum_group_agrees_on_a_secret_directly_and_after_a_retry() {
+    for group in [
+        NamedGroup::MLKEM512,
+        NamedGroup::MLKEM768,
+        NamedGroup::MLKEM1024,
+        NamedGroup::SECP256R1_MLKEM768,
+        NamedGroup::X25519_MLKEM768,
+        NamedGroup::SECP384R1_MLKEM1024,
+    ] {
+        let settings = |groups| only(ProtocolVersion::TLS_1_3).with_groups(groups);
+        let server = server_params(P256).with_settings(settings(vec![group]));
+        for groups in [vec![group], vec![NamedGroup::X25519, group]] {
+            let client = client_params().with_settings(settings(groups));
+            let (mut client, mut server) = connected(&client, &server);
+            assert_eq!(client.named_group(), Some(group));
+            assert_eq!(server.named_group(), Some(group));
+            exchange(&mut client, &mut server);
+        }
+    }
+}
+
+#[test]
+fn the_default_settings_agree_on_a_hybrid_group_and_fall_back_without_a_retry() {
+    let (client, _) = connected(&client_params(), &server_params(P256));
+    assert_eq!(client.named_group(), Some(NamedGroup::X25519_MLKEM768));
+
+    // 傳統的公鑰一開始就送了，明文的握手記錄只有一筆，就是沒有第二個 ClientHello
+    let (left, right) = Pipe::pair();
+    let flights = Arc::new(AtomicUsize::new(0));
+    let counter = flights.clone();
+    let left = left.tamper(move |bytes| {
+        counter.fetch_add(usize::from(bytes[0] == 22), Ordering::Relaxed);
+        bytes
+    });
+    let server = server_params(P256)
+        .with_settings(TlsSettings::default().with_groups(vec![NamedGroup::X25519]));
+    let (client, server) = handshake_over((left, right), &client_params(), &server);
+    assert!(server.is_ok());
+    assert_eq!(client.unwrap().named_group(), Some(NamedGroup::X25519));
+    assert_eq!(flights.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn tls12_never_uses_a_post_quantum_group() {
+    let tls12 = only(ProtocolVersion::TLS_1_2);
+    for (client, server) in [
+        (tls12.clone(), TlsSettings::default()),
+        (TlsSettings::default(), tls12.clone()),
+    ] {
+        let (client, _) = connected(
+            &client_params().with_settings(client),
+            &server_params(P256).with_settings(server),
+        );
+        assert_eq!(client.protocol_version(), ProtocolVersion::TLS_1_2);
+        assert_eq!(client.named_group(), Some(NamedGroup::X25519));
+    }
+
+    for settings in [tls12, TlsSettings::default()] {
+        let settings = settings.with_groups(vec![NamedGroup::X25519_MLKEM768]);
+        let (left, _right) = Pipe::pair();
+        let error = TlsStream::connect(left, &client_params().with_settings(settings));
+        assert!(matches!(error.err(), Some(TlsError::Io(_))));
     }
 }
 
