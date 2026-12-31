@@ -339,9 +339,11 @@ fn start<'a>(
         .filter(|&group| tls13 || is_tls12_group(group))
         .collect();
     extensions.push(E::SupportedGroups(groups.clone()));
-    extensions.push(E::SignatureAlgorithms(
-        settings.signature_schemes().to_vec(),
-    ));
+    extensions.push(E::SignatureAlgorithms(if tls13 {
+        settings.signature_schemes().to_vec()
+    } else {
+        settings.tls12_signature_schemes()
+    }));
     if params
         .verifier()
         .is_some_and(CertificateVerifier::requests_ocsp_response)

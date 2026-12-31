@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tc_algo::Params;
 use tc_algo::generate::KeyPair;
-use tc_algo::params::generate::{EcKeyGenParams, RsaKeyGenParams};
+use tc_algo::params::generate::{EcKeyGenParams, MlDsaParameters, RsaKeyGenParams};
 use tc_asn1::Asn1OctetString;
 use tc_asn1_x509::ext::{BasicConstraints, ExtendedKeyUsage, Extension, KeyPurposeId};
 use tc_asn1_x509::name::{GeneralName, GeneralNames};
@@ -95,6 +95,7 @@ pub enum Key {
     Ec(&'static str),
     Ed25519,
     Ed448,
+    MlDsa(MlDsaParameters),
     Rsa,
 }
 
@@ -104,6 +105,7 @@ fn generate(crypto: &TlsCrypto, key: Key) -> KeyPair {
         Key::Ec(curve) => generators.generate_by_name_with("EC", &EcKeyGenParams::new(curve)),
         Key::Ed25519 => generators.generate_by_name("Ed25519"),
         Key::Ed448 => generators.generate_by_name("Ed448"),
+        Key::MlDsa(set) => generators.generate_by_name_with("ML-DSA", &set),
         Key::Rsa => generators.generate_by_name_with("RSA", &RsaKeyGenParams::new(2048)),
     }
     .unwrap()
@@ -113,6 +115,7 @@ pub struct Ca {
     pub crypto: TlsCrypto,
     pub certificate: X509Certificate,
     pub key: Arc<dyn Params>,
+    signature: &'static str,
 }
 
 pub static CA: LazyLock<Ca> = LazyLock::new(Ca::new);
@@ -124,8 +127,12 @@ static RSA_CLIENT: LazyLock<TlsCredentials> =
 
 impl Ca {
     pub fn new() -> Self {
+        Self::with_key(Key::Ec("secp256r1"), "SHA-256withECDSA")
+    }
+
+    pub fn with_key(key: Key, signature: &'static str) -> Self {
         let crypto = TlsCrypto::default();
-        let (public, private) = generate(&crypto, Key::Ec("secp256r1")).into_parts();
+        let (public, private) = generate(&crypto, key).into_parts();
         let key: Arc<dyn Params> = private.into();
         let mut generator = X509V3CertificateGenerator::new();
         generator.set_issuer_by_str("CN=Test CA").unwrap();
@@ -138,12 +145,13 @@ impl Ca {
             .unwrap();
         let factory = crypto
             .x509()
-            .signature_factory("SHA-256withECDSA", key.clone())
+            .signature_factory(signature, key.clone())
             .unwrap();
         Self {
             certificate: generator.generate(factory.as_ref()).unwrap(),
             crypto,
             key,
+            signature,
         }
     }
 
@@ -210,7 +218,7 @@ impl Ca {
             generator.add_extension(extension).unwrap();
         }
         let factory = x509
-            .signature_factory("SHA-256withECDSA", self.key.clone())
+            .signature_factory(self.signature, self.key.clone())
             .unwrap();
         generator.generate(factory.as_ref()).unwrap()
     }

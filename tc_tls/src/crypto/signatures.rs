@@ -16,6 +16,8 @@ pub(crate) enum KeyKind {
     Ec(Option<NamedGroup>),
     Ed25519,
     Ed448,
+    // 每個參數集只有一個代碼能用
+    MlDsa(SignatureScheme),
 }
 
 impl KeyKind {
@@ -33,11 +35,15 @@ impl KeyKind {
             }
             "1.3.101.112" => Some(Self::Ed25519),
             "1.3.101.113" => Some(Self::Ed448),
+            "2.16.840.1.101.3.4.3.17" => Some(Self::MlDsa(SignatureScheme::MLDSA44)),
+            "2.16.840.1.101.3.4.3.18" => Some(Self::MlDsa(SignatureScheme::MLDSA65)),
+            "2.16.840.1.101.3.4.3.19" => Some(Self::MlDsa(SignatureScheme::MLDSA87)),
             _ => None,
         }
     }
 
-    // TLS 1.3 不准握手簽章用 PKCS#1 v1.5，並把 ECDSA 的曲線綁進代碼（RFC 8446 第 4.2.3 節）
+    // TLS 1.3 不准握手簽章用 PKCS#1 v1.5，並把 ECDSA 的曲線綁進代碼（RFC 8446 第 4.2.3 節）；
+    // ML-DSA 只用在 TLS 1.3（draft-ietf-tls-mldsa）
     pub(crate) fn allows(self, scheme: SignatureScheme, tls13: bool) -> bool {
         type S = SignatureScheme;
         match scheme {
@@ -55,6 +61,7 @@ impl KeyKind {
             S::ECDSA_SECP521R1_SHA512 => self.allows_ecdsa(NamedGroup::SECP521R1, tls13),
             S::ED25519 => self == Self::Ed25519,
             S::ED448 => self == Self::Ed448,
+            S::MLDSA44 | S::MLDSA65 | S::MLDSA87 => tls13 && self == Self::MlDsa(scheme),
             _ => false,
         }
     }
@@ -68,6 +75,11 @@ impl KeyKind {
 
     pub(crate) fn is_rsa(self) -> bool {
         matches!(self, Self::Rsa | Self::RsaPss)
+    }
+
+    // TLS 1.2 的 ECDSA suite 也包括 EdDSA（RFC 8422）
+    pub(crate) fn is_ecdsa(self) -> bool {
+        matches!(self, Self::Ec(_) | Self::Ed25519 | Self::Ed448)
     }
 }
 
@@ -85,12 +97,22 @@ fn algorithm(scheme: SignatureScheme) -> Option<&'static str> {
         S::ECDSA_SECP521R1_SHA512 => "SHA-512withECDSA",
         S::ED25519 => "Ed25519",
         S::ED448 => "Ed448",
+        // 沒有預先雜湊，context 是空的
+        S::MLDSA44 => "ML-DSA-44",
+        S::MLDSA65 => "ML-DSA-65",
+        S::MLDSA87 => "ML-DSA-87",
         _ => return None,
     })
 }
 
 pub(crate) fn is_supported_scheme(scheme: SignatureScheme) -> bool {
     algorithm(scheme).is_some()
+}
+
+// 含 ML-DSA 的代碼不在 TLS 1.2 提出
+pub(crate) fn is_tls12_scheme(scheme: SignatureScheme) -> bool {
+    type S = SignatureScheme;
+    !matches!(scheme, S::MLDSA44 | S::MLDSA65 | S::MLDSA87)
 }
 
 pub(crate) fn sign(

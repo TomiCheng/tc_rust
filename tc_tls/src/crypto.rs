@@ -18,7 +18,8 @@ pub(crate) use key_schedule::{
 pub(crate) use prf::{KeyBlock, finished_verify_data_12, master_secret, psk_pre_master_secret};
 pub(crate) use record_cipher::RecordCipher;
 pub(crate) use signatures::{
-    KeyKind, SignedBy, certificate_verify_content, is_supported_scheme, sign, verify,
+    KeyKind, SignedBy, certificate_verify_content, is_supported_scheme, is_tls12_scheme, sign,
+    verify,
 };
 pub use tls_crypto::TlsCrypto;
 pub(crate) use tls_hash::TlsHash;

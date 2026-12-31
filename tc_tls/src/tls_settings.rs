@@ -2,7 +2,7 @@ use std::io;
 
 use crate::crypto::{
     SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
-    is_tls12_group,
+    is_tls12_group, is_tls12_scheme,
 };
 use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme};
 use crate::{CipherSuite, ProtocolVersion, TlsError};
@@ -21,7 +21,7 @@ pub struct TlsSettings {
 }
 
 impl Default for TlsSettings {
-    // TLS 1.3 與 1.2，加上所有支援的簽章演算法、傳統的群組與 X25519MLKEM768，
+    // TLS 1.3 與 1.2，加上所有支援的簽章演算法（後量子的優先）、傳統的群組與 X25519MLKEM768，
     // 以及 CCM 以外的 cipher suite
     fn default() -> Self {
         Self {
@@ -50,6 +50,9 @@ impl Default for TlsSettings {
                 NamedGroup::SECP521R1,
             ],
             signature_schemes: vec![
+                SignatureScheme::MLDSA65,
+                SignatureScheme::MLDSA87,
+                SignatureScheme::MLDSA44,
                 SignatureScheme::ECDSA_SECP256R1_SHA256,
                 SignatureScheme::ED25519,
                 SignatureScheme::ECDSA_SECP384R1_SHA384,
@@ -98,7 +101,10 @@ impl TlsSettings {
         self
     }
 
-    /// 簽章與驗章時允許的演算法。常數時間。
+    /// 簽章與驗章時允許的演算法。ML-DSA 只用在 TLS 1.3，允許 TLS 1.2 時至少還要有一個傳統的。
+    ///
+    /// 要求對方一定以 ML-DSA 證明身分，就只列 ML-DSA 並只允許 TLS 1.3。這只管握手的簽章，憑證鏈上的簽章
+    /// 由憑證驗證器決定。常數時間。
     pub fn with_signature_schemes(mut self, signature_schemes: Vec<SignatureScheme>) -> Self {
         self.signature_schemes = signature_schemes;
         self
@@ -124,6 +130,11 @@ impl TlsSettings {
 
     pub(crate) fn signature_schemes(&self) -> &[SignatureScheme] {
         &self.signature_schemes
+    }
+
+    pub(crate) fn tls12_signature_schemes(&self) -> Vec<SignatureScheme> {
+        let schemes = self.signature_schemes.iter().copied();
+        schemes.filter(|&scheme| is_tls12_scheme(scheme)).collect()
     }
 
     pub(crate) fn protocols(&self) -> Option<&ProtocolNameList> {
@@ -182,6 +193,9 @@ impl TlsSettings {
                 .all(|&scheme| is_supported_scheme(scheme))
         {
             "unsupported or missing signature scheme in the settings"
+        } else if self.allows(ProtocolVersion::TLS_1_2) && self.tls12_signature_schemes().is_empty()
+        {
+            "TLS 1.2 in the settings has no signature scheme"
         } else {
             return Ok(());
         };

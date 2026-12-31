@@ -1,15 +1,22 @@
+use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
+use tc_algo::params::generate::MlDsaParameters;
 use tc_asn1_x509::ext::KeyPurposeId;
-use tc_tls::protocol::{NamedGroup, ProtocolName, ProtocolNameList, SignatureScheme};
+use tc_tls::protocol::{
+    AlertDescription, ClientHelloExtension, NamedGroup, ProtocolName, ProtocolNameList,
+    SignatureScheme,
+};
 use tc_tls::{
-    CipherSuite, ProtocolVersion, TlsClientParams, TlsCredentials, TlsError, TlsServerParams,
-    TlsSettings, TlsStream,
+    CipherSuite, ClientHello, ProtocolVersion, TlsClientParams, TlsCredentials, TlsError, TlsRead,
+    TlsServerParams, TlsSettings, TlsStream,
 };
 
 use crate::support::{
-    CA, HOST, Key, Pipe, client_params, connected, exchange, handshake_over, only, server_params,
+    CA, Ca, HOST, Key, Pipe, client_params, connected, exchange, handshake, handshake_over, only,
+    sent_alert, server_params,
 };
 
 const P256: Key = Key::Ec("secp256r1");
@@ -197,6 +204,101 @@ fn every_key_type_authenticates_both_sides_in_both_versions() {
             exchange(&mut client, &mut server);
         }
     }
+}
+
+#[test]
+fn ml_dsa_authenticates_both_sides_and_the_certificates_but_only_in_tls13() {
+    type S = SignatureScheme;
+    for (set, scheme) in [
+        (MlDsaParameters::ML_DSA_44, S::MLDSA44),
+        (MlDsaParameters::ML_DSA_65, S::MLDSA65),
+        (MlDsaParameters::ML_DSA_87, S::MLDSA87),
+    ] {
+        // 憑證鏈、握手的簽章與金鑰交換都是後量子的
+        let key = Key::MlDsa(set);
+        let ca = Ca::with_key(key, set.name());
+        let settings = only(ProtocolVersion::TLS_1_3)
+            .with_signature_schemes(vec![scheme])
+            .with_groups(vec![NamedGroup::MLKEM768]);
+        let identity = ca.client(key);
+        let (mut client, mut server) = connected(
+            &TlsClientParams::new(HOST, ca.verifier())
+                .with_settings(settings.clone())
+                .with_credentials(identity.clone()),
+            &TlsServerParams::new(vec![ca.server(key)])
+                .with_settings(settings)
+                .with_required_client_certificate(ca.verifier()),
+        );
+        assert_eq!(server.peer_certificates(), identity.chain());
+        exchange(&mut client, &mut server);
+
+        let (_, refused) = handshake(
+            &client_params().with_settings(only(ProtocolVersion::TLS_1_2)),
+            &server_params(key),
+        );
+        assert_eq!(sent_alert(refused), AlertDescription::HANDSHAKE_FAILURE);
+    }
+}
+
+#[test]
+fn clients_without_ml_dsa_get_the_traditional_certificate_behind_it() {
+    let ml_dsa = CA.server(Key::MlDsa(MlDsaParameters::ML_DSA_65));
+    let traditional = CA.server(P256);
+    let server = TlsServerParams::new(vec![ml_dsa.clone(), traditional.clone()]);
+    let without = TlsSettings::default()
+        .with_signature_schemes(vec![SignatureScheme::ECDSA_SECP256R1_SHA256]);
+    for (settings, expected) in [
+        (TlsSettings::default(), &ml_dsa),
+        (without, &traditional),
+        (only(ProtocolVersion::TLS_1_2), &traditional),
+    ] {
+        let (mut client, mut server) = connected(&client_params().with_settings(settings), &server);
+        assert_eq!(client.peer_certificates(), expected.chain());
+        exchange(&mut client, &mut server);
+    }
+
+    // 只有 ML-DSA 身分的用戶端在 TLS 1.2 等於沒有身分
+    let client =
+        client_params().with_credentials(CA.client(Key::MlDsa(MlDsaParameters::ML_DSA_44)));
+    let optional = server_params(P256)
+        .with_settings(only(ProtocolVersion::TLS_1_2))
+        .with_optional_client_certificate(CA.verifier());
+    let (_, server) = connected(&client, &optional);
+    assert!(server.peer_certificates().is_empty());
+}
+
+#[test]
+fn ml_dsa_is_not_offered_where_only_tls12_is_allowed() {
+    let offered = |settings: TlsSettings| {
+        let (left, mut right) = Pipe::pair();
+        thread::scope(|scope| {
+            scope.spawn(|| TlsStream::connect(left, &client_params().with_settings(settings)));
+            let mut header = [0; 9];
+            right.read_exact(&mut header).unwrap();
+            let len = usize::from(u16::from_be_bytes([header[3], header[4]])) - 4;
+            let mut body = vec![0; len];
+            right.read_exact(&mut body).unwrap();
+            drop(right);
+            let hello = ClientHello::decode(&mut &body[..]).unwrap();
+            hello
+                .extensions
+                .iter()
+                .flatten()
+                .find_map(|extension| match extension {
+                    ClientHelloExtension::SignatureAlgorithms(schemes) => Some(schemes.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    let ml_dsa = SignatureScheme::MLDSA65;
+    assert!(offered(TlsSettings::default()).contains(&ml_dsa));
+    assert!(!offered(only(ProtocolVersion::TLS_1_2)).contains(&ml_dsa));
+
+    let settings = TlsSettings::default().with_signature_schemes(vec![ml_dsa]);
+    let (left, _right) = Pipe::pair();
+    let error = TlsStream::connect(left, &client_params().with_settings(settings));
+    assert!(matches!(error.err(), Some(TlsError::Io(_))));
 }
 
 #[test]

@@ -188,7 +188,7 @@ pub(super) fn accept12<S: Read + Write>(
     };
     if verifier.is_some() {
         let mut body = CLIENT_CERTIFICATE_TYPES.to_vec();
-        body.extend(encode_schemes(settings.signature_schemes())?);
+        body.extend(encode_schemes(&settings.tls12_signature_schemes())?);
         put_vec16(&mut body, &[])?;
         layer.queue_message(HandshakeType::CERTIFICATE_REQUEST, &body)?;
     }

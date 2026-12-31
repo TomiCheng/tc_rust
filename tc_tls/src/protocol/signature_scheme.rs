@@ -21,6 +21,9 @@ impl SignatureScheme {
     pub const RSA_PSS_PSS_SHA256: Self = Self(0x0809);
     pub const RSA_PSS_PSS_SHA384: Self = Self(0x080A);
     pub const RSA_PSS_PSS_SHA512: Self = Self(0x080B);
+    pub const MLDSA44: Self = Self(0x0904);
+    pub const MLDSA65: Self = Self(0x0905);
+    pub const MLDSA87: Self = Self(0x0906);
 
     /// 由數值建立。常數時間。
     pub const fn from_u16(id: u16) -> Self {
@@ -60,6 +63,9 @@ impl fmt::Display for SignatureScheme {
             Self::RSA_PSS_PSS_SHA256 => "rsa_pss_pss_sha256",
             Self::RSA_PSS_PSS_SHA384 => "rsa_pss_pss_sha384",
             Self::RSA_PSS_PSS_SHA512 => "rsa_pss_pss_sha512",
+            Self::MLDSA44 => "mldsa44",
+            Self::MLDSA65 => "mldsa65",
+            Self::MLDSA87 => "mldsa87",
             _ => return write!(f, "UNKNOWN 0x{:04X}", self.0),
         };
         f.write_str(name)

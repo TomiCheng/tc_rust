@@ -336,7 +336,7 @@ pub(super) fn suits(kind: KeyKind, authentication: SuiteAuthentication) -> bool 
     match authentication {
         SuiteAuthentication::Any => true,
         SuiteAuthentication::Rsa => kind.is_rsa(),
-        SuiteAuthentication::Ecdsa => !kind.is_rsa(),
+        SuiteAuthentication::Ecdsa => kind.is_ecdsa(),
         SuiteAuthentication::Psk => false,
     }
 }
