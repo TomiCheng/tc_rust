@@ -3,12 +3,12 @@ use std::any::Any;
 use tc_algo::Params;
 use tc_algo::generate::KeyPair;
 use tc_asn1_pkcs::PrivateKeyInfo;
-use tc_asn1::{Asn1Object, Asn1OctetString, Encode, EncodingOptions};
+use tc_asn1::{Asn1Object, Asn1OctetString, Decode, DecodingOptions, Encode, EncodingOptions};
 use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_pkcs::{DefaultPkcsOperatorBuilder, PkcsError, PkcsOperator, PkcsOperatorBuilder};
 use tc_x509::operator::params::{
-    generate::EcKeyGenParams, generate::RsaKeyGenParams, key::RsaKey, key::RsaKeyParams,
-    key::X25519PrivateKey,
+    generate::EcKeyGenParams, generate::RsaKeyGenParams, key::Ed448PrivateKey,
+    key::Ed25519PrivateKey, key::RsaKey, key::RsaKeyParams, key::X25519PrivateKey,
 };
 use tc_x509::{DefaultX509OperatorBuilder, X509Operator, X509OperatorBuilder};
 
@@ -98,6 +98,84 @@ fn an_x25519_key_is_also_read_bare_and_under_cryptlibs_oid() {
         let key = key.as_any().downcast_ref::<X25519PrivateKey>().unwrap();
         assert_eq!(key.k(), &k, "{oid}");
     }
+}
+
+// RFC 8410 第 10.3 節的兩個例子：同一把金鑰，第二個多了屬性與公鑰
+const RFC_8410_ED25519: [&str; 2] = [
+    "302e020100300506032b657004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f447558\
+     42",
+    "3072020101300506032b657004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f447558\
+     42a01f301d060a2a864886f70d01090914310f0c0d437572646c6520436861697273812100\
+     19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1",
+];
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_ed25519_keys_of_rfc_8410_read_as_the_same_key_with_the_published_public_key() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    for text in RFC_8410_ED25519 {
+        let der = hex(text);
+        let (used, info) = PrivateKeyInfo::decode(&der, &DecodingOptions::default()).unwrap();
+        assert_eq!(used, der.len());
+        let key = oper.private_key_info().decode(&info).unwrap();
+        let key = key.as_any().downcast_ref::<Ed25519PrivateKey>().unwrap();
+        assert_eq!(key.k()[..], hex(RFC_8410_ED25519[0])[16..]);
+        assert_eq!(
+            key.generate_public_key().a()[..],
+            hex("19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1")
+        );
+    }
+}
+
+#[test]
+fn an_eddsa_private_key_carries_its_public_key_and_reads_back() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    for (name, oid) in [("Ed25519", "1.3.101.112"), ("Ed448", "1.3.101.113")] {
+        let pair = pair(name, None);
+        let info = round_trip(oper.as_ref(), pair.private());
+        assert_eq!(info.algorithm().algorithm().to_string(), oid);
+        assert!(info.algorithm().parameters().is_none());
+        assert_eq!(info.version(), 1);
+        let spki = x509().spki().encode(pair.public()).unwrap();
+        assert_eq!(
+            info.public_key().unwrap().as_bytes(),
+            spki.subject_public_key().as_bytes()
+        );
+    }
+}
+
+#[test]
+fn an_eddsa_key_of_the_wrong_length_or_without_its_inner_octet_string_is_refused() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    let wrapped = |k: &[u8]| {
+        Asn1OctetString::new(k)
+            .encode_to_vec(&EncodingOptions::DER)
+            .unwrap()
+    };
+    let decode = |oid: &str, octets: &[u8]| {
+        oper.private_key_info().decode(&PrivateKeyInfo::new(
+            AlgorithmIdentifier::new(oid.parse().unwrap()),
+            Asn1OctetString::new(octets),
+        ))
+    };
+    for (oid, len) in [("1.3.101.112", 32), ("1.3.101.113", 57)] {
+        let k = vec![7; len];
+        assert!(decode(oid, &wrapped(&k)).is_ok(), "{oid}");
+        assert!(decode(oid, &k).is_err(), "{oid}");
+        for wrong in [&k[1..], &[&k[..], &[7]].concat()] {
+            let error = decode(oid, &wrapped(wrong)).err().unwrap();
+            assert!(matches!(error, PkcsError::InvalidPrivateKey), "{oid}");
+        }
+    }
+    let ed448 = decode("1.3.101.113", &wrapped(&[7; 57])).unwrap();
+    let ed448 = ed448.as_any().downcast_ref::<Ed448PrivateKey>().unwrap();
+    assert_eq!(ed448.k(), &[7; 57]);
 }
 
 #[test]
