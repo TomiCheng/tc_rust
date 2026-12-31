@@ -1,7 +1,5 @@
-use core::marker::PhantomData;
+mod tls_listener;
+mod tls_stream;
 
-pub struct TlsStream<S> {
-    transport: PhantomData<S>,
-}
-
-pub struct TlsListener {}
+pub use tls_listener::TlsListener;
+pub use tls_stream::TlsStream;

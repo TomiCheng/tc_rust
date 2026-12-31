@@ -1,0 +1,239 @@
+use tc_x509::cert::X509Certificate;
+
+use super::extensions::Extensions;
+use crate::codec::{Reader, put_vec8, put_vec16, put_vec24};
+use crate::protocol::{AlertDescription, NamedGroup, ProtocolName, SignatureScheme};
+use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
+
+const NAMED_CURVE: u8 = 3;
+
+// SHA-256("HelloRetryRequest")：random 是它的 ServerHello 就是 HelloRetryRequest
+// （RFC 8446 第 4.1.3 節）
+pub(super) const HELLO_RETRY_REQUEST_RANDOM: [u8; 32] = [
+    0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+    0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+];
+
+// 支援 TLS 1.3 的伺服器協商到 TLS 1.2 時，random 的末 8 位元組（RFC 8446 第 4.1.3 節）
+pub(super) const DOWNGRADE_TO_TLS12: [u8; 8] = *b"DOWNGRD\x01";
+pub(super) const DOWNGRADE_BELOW_TLS12: [u8; 8] = *b"DOWNGRD\x00";
+
+pub(super) struct ServerHello {
+    pub(super) legacy_version: ProtocolVersion,
+    pub(super) random: [u8; 32],
+    pub(super) session_id: Vec<u8>,
+    pub(super) cipher_suite: CipherSuite,
+    pub(super) extensions: Extensions,
+}
+
+impl ServerHello {
+    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        let legacy_version = ProtocolVersion::from_be_bytes(reader.array()?);
+        let random = reader.array()?;
+        let session_id = reader.vec8()?.to_vec();
+        if session_id.len() > 32 {
+            return Err(TlsError::decode("session ID exceeds 32 bytes"));
+        }
+        let cipher_suite = CipherSuite::from_be_bytes(reader.array()?);
+        if reader.u8()? != 0 {
+            return Err(TlsError::illegal("the server chose a compression method"));
+        }
+        // TLS 1.2 的伺服器沒有擴充時可以整塊省略
+        let extensions = if reader.is_empty() {
+            Extensions::default()
+        } else {
+            Extensions::decode(&mut reader)?
+        };
+        reader.finish()?;
+        Ok(Self {
+            legacy_version,
+            random,
+            session_id,
+            cipher_suite,
+            extensions,
+        })
+    }
+
+    pub(super) fn encode(&self) -> Result<Vec<u8>, TlsError> {
+        let mut out = self.legacy_version.to_be_bytes().to_vec();
+        out.extend_from_slice(&self.random);
+        put_vec8(&mut out, &self.session_id)?;
+        out.extend(self.cipher_suite.to_be_bytes());
+        out.push(0);
+        if !self.extensions.is_empty() {
+            self.extensions.encode(&mut out)?;
+        }
+        Ok(out)
+    }
+}
+
+// 伺服器選定的 ALPN：清單裡恰好一個名稱（RFC 7301 第 3.1 節）
+pub(super) fn decode_selected_protocol(data: &[u8]) -> Result<ProtocolName, TlsError> {
+    let mut reader = Reader::new(data);
+    let mut list = reader.vec16()?;
+    reader.finish()?;
+    let name = ProtocolName::decode(&mut list)
+        .map_err(|_| TlsError::decode("malformed ALPN extension"))?;
+    if !list.is_empty() {
+        return Err(TlsError::decode("the server selected several protocols"));
+    }
+    Ok(name)
+}
+
+pub(super) fn encode_selected_protocol(name: &ProtocolName) -> Result<Vec<u8>, TlsError> {
+    let mut entry = Vec::new();
+    put_vec8(&mut entry, name.as_bytes())?;
+    let mut data = Vec::new();
+    put_vec16(&mut data, &entry)?;
+    Ok(data)
+}
+
+pub(super) fn decode_schemes(reader: &mut Reader<'_>) -> Result<Vec<SignatureScheme>, TlsError> {
+    let mut list = Reader::new(reader.vec16()?);
+    if list.is_empty() {
+        return Err(TlsError::decode("empty list of signature algorithms"));
+    }
+    let mut schemes = Vec::new();
+    while !list.is_empty() {
+        schemes.push(SignatureScheme::from_be_bytes(list.array()?));
+    }
+    Ok(schemes)
+}
+
+pub(super) fn encode_schemes(schemes: &[SignatureScheme]) -> Result<Vec<u8>, TlsError> {
+    let list: Vec<u8> = schemes
+        .iter()
+        .flat_map(|scheme| scheme.to_be_bytes())
+        .collect();
+    let mut data = Vec::new();
+    put_vec16(&mut data, &list)?;
+    Ok(data)
+}
+
+fn decode_certificate(der: &[u8]) -> Result<X509Certificate, TlsError> {
+    X509Certificate::decode(der).map_err(|error| {
+        TlsError::fatal_with_source(
+            AlertDescription::BAD_CERTIFICATE,
+            "malformed certificate",
+            error,
+        )
+    })
+}
+
+fn certificate_der(certificate: &X509Certificate) -> Result<Vec<u8>, TlsError> {
+    certificate.encode().map_err(|error| {
+        TlsError::fatal_with_source(
+            AlertDescription::INTERNAL_ERROR,
+            "a certificate cannot be encoded",
+            error,
+        )
+    })
+}
+
+// Certificate 訊息；TLS 1.3 多了 request context 與每張憑證的擴充。沒有要求過任何憑證擴充，所以有就拒絕
+pub(super) fn decode_certificates(
+    body: &[u8],
+    tls13: bool,
+) -> Result<Vec<X509Certificate>, TlsError> {
+    let mut reader = Reader::new(body);
+    // 握手中的 context 一定是空的；握手後的驗證沒有提供
+    if tls13 && !reader.vec8()?.is_empty() {
+        return Err(TlsError::illegal("unexpected certificate request context"));
+    }
+    let mut list = Reader::new(reader.vec24()?);
+    reader.finish()?;
+    let mut chain = Vec::new();
+    while !list.is_empty() {
+        chain.push(decode_certificate(list.vec24()?)?);
+        if tls13 && !Extensions::decode(&mut list)?.is_empty() {
+            return Err(TlsError::fatal(
+                AlertDescription::UNSUPPORTED_EXTENSION,
+                "certificate extension that was not offered",
+            ));
+        }
+    }
+    Ok(chain)
+}
+
+pub(super) fn encode_certificates(
+    chain: &[X509Certificate],
+    tls13: bool,
+) -> Result<Vec<u8>, TlsError> {
+    let mut list = Vec::new();
+    for certificate in chain {
+        put_vec24(&mut list, &certificate_der(certificate)?)?;
+        if tls13 {
+            put_vec16(&mut list, &[])?;
+        }
+    }
+    let mut body = Vec::new();
+    if tls13 {
+        put_vec8(&mut body, &[])?;
+    }
+    put_vec24(&mut body, &list)?;
+    Ok(body)
+}
+
+// 簽章演算法加簽章：TLS 1.2 與 1.3 的 CertificateVerify 格式相同
+pub(super) struct SignedData {
+    pub(super) scheme: SignatureScheme,
+    pub(super) signature: Vec<u8>,
+}
+
+impl SignedData {
+    fn read(reader: &mut Reader<'_>) -> Result<Self, TlsError> {
+        Ok(Self {
+            scheme: SignatureScheme::from_be_bytes(reader.array()?),
+            signature: reader.vec16()?.to_vec(),
+        })
+    }
+
+    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        let signed = Self::read(&mut reader)?;
+        reader.finish()?;
+        Ok(signed)
+    }
+
+    pub(super) fn encode(&self, out: &mut Vec<u8>) -> Result<(), TlsError> {
+        out.extend(self.scheme.to_be_bytes());
+        put_vec16(out, &self.signature)
+    }
+}
+
+// TLS 1.2 的 ECDHE ServerKeyExchange（RFC 8422 第 5.4 節）
+pub(super) struct ServerKeyExchange {
+    pub(super) group: NamedGroup,
+    pub(super) public: Vec<u8>,
+    // 被簽的參數原文
+    pub(super) params: Vec<u8>,
+    pub(super) signed: SignedData,
+}
+
+impl ServerKeyExchange {
+    pub(super) fn encode_params(group: NamedGroup, public: &[u8]) -> Result<Vec<u8>, TlsError> {
+        let mut params = vec![NAMED_CURVE];
+        params.extend(group.to_be_bytes());
+        put_vec8(&mut params, public)?;
+        Ok(params)
+    }
+
+    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        if reader.u8()? != NAMED_CURVE {
+            return Err(TlsError::illegal("explicit curves are not supported"));
+        }
+        let group = NamedGroup::from_be_bytes(reader.array()?);
+        let public = reader.vec8()?.to_vec();
+        let params = Self::encode_params(group, &public)?;
+        let signed = SignedData::read(&mut reader)?;
+        reader.finish()?;
+        Ok(Self {
+            group,
+            public,
+            params,
+            signed,
+        })
+    }
+}

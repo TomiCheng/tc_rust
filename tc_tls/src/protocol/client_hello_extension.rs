@@ -1,7 +1,11 @@
 use std::io::{self, Read, Write};
 
-use super::{ExtensionType, MaxFragmentLength, ProtocolNameList, ServerNameList};
-use crate::{TlsRead, TlsWrite};
+use super::{
+    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, ProtocolNameList, ServerNameList,
+    SignatureScheme,
+};
+use crate::codec::{Reader, put_vec8, put_vec16};
+use crate::{ProtocolVersion, TlsError, TlsRead, TlsWrite};
 
 /// One extension entry in a ClientHello.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14,6 +18,22 @@ pub enum ClientHelloExtension {
     MaxFragmentLength(MaxFragmentLength),
     /// Indicates support for sending a CertificateURL handshake message (RFC 6066, Section 5).
     ClientCertificateUrl,
+    /// 用戶端支援的金鑰交換群組，依偏好排序（RFC 8446 第 4.2.7 節）。
+    SupportedGroups(Vec<NamedGroup>),
+    /// 用戶端能解的點格式（RFC 8422 第 5.1.2 節）；TLS 1.3 不用。
+    EcPointFormats(Vec<u8>),
+    /// 用戶端能驗的簽章演算法，依偏好排序（RFC 8446 第 4.2.3 節）。
+    SignatureAlgorithms(Vec<SignatureScheme>),
+    /// 支援 extended master secret（RFC 7627）；TLS 1.3 不用。
+    ExtendedMasterSecret,
+    /// 用戶端支援的版本，依偏好排序（RFC 8446 第 4.2.1 節）。
+    SupportedVersions(Vec<ProtocolVersion>),
+    /// 伺服器在 HelloRetryRequest 裡給的 cookie，原樣送回（RFC 8446 第 4.2.2 節）。
+    Cookie(Vec<u8>),
+    /// 用戶端的公鑰；空的清單表示請伺服器選群組（RFC 8446 第 4.2.8 節）。
+    KeyShare(Vec<KeyShareEntry>),
+    /// 安全重新協商的資料，第一次握手是空的（RFC 5746）。
+    RenegotiationInfo(Vec<u8>),
     /// An extension with an opaque payload.
     Raw {
         extension_type: ExtensionType,
@@ -23,12 +43,22 @@ pub enum ClientHelloExtension {
 
 impl ClientHelloExtension {
     /// Returns the wire identifier of the extension.
+    ///
+    /// 常數時間。
     pub fn extension_type(&self) -> ExtensionType {
         match self {
             Self::ServerName(_) => ExtensionType::SERVER_NAME,
             Self::Alpn(_) => ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             Self::MaxFragmentLength(_) => ExtensionType::MAX_FRAGMENT_LENGTH,
             Self::ClientCertificateUrl => ExtensionType::CLIENT_CERTIFICATE_URL,
+            Self::SupportedGroups(_) => ExtensionType::SUPPORTED_GROUPS,
+            Self::EcPointFormats(_) => ExtensionType::EC_POINT_FORMATS,
+            Self::SignatureAlgorithms(_) => ExtensionType::SIGNATURE_ALGORITHMS,
+            Self::ExtendedMasterSecret => ExtensionType::EXTENDED_MASTER_SECRET,
+            Self::SupportedVersions(_) => ExtensionType::SUPPORTED_VERSIONS,
+            Self::Cookie(_) => ExtensionType::COOKIE,
+            Self::KeyShare(_) => ExtensionType::KEY_SHARE,
+            Self::RenegotiationInfo(_) => ExtensionType::RENEGOTIATION_INFO,
             Self::Raw { extension_type, .. } => *extension_type,
         }
     }
@@ -38,10 +68,109 @@ impl ClientHelloExtension {
             Self::ServerName(names) => names.encoded_len(),
             Self::Alpn(names) => names.encoded_len(),
             Self::MaxFragmentLength(_) => 1,
-            Self::ClientCertificateUrl => 0,
+            Self::ClientCertificateUrl | Self::ExtendedMasterSecret => 0,
+            Self::SupportedGroups(groups) => 2 + 2 * groups.len(),
+            Self::EcPointFormats(formats) => 1 + formats.len(),
+            Self::SignatureAlgorithms(schemes) => 2 + 2 * schemes.len(),
+            Self::SupportedVersions(versions) => 1 + 2 * versions.len(),
+            Self::Cookie(cookie) => 2 + cookie.len(),
+            Self::KeyShare(entries) => {
+                let entries = entries.iter().map(|entry| 4 + entry.key_exchange.len());
+                2 + entries.sum::<usize>()
+            }
+            Self::RenegotiationInfo(data) => 1 + data.len(),
             Self::Raw { data, .. } => data.len(),
         }
     }
+
+    // 內容是清單的擴充；其餘的回傳 None
+    fn list_payload(&self) -> Option<Result<Vec<u8>, TlsError>> {
+        let mut payload = Vec::new();
+        let result = match self {
+            Self::SupportedGroups(groups) => {
+                let list = groups.iter().flat_map(|group| group.to_be_bytes());
+                put_vec16(&mut payload, &list.collect::<Vec<_>>())
+            }
+            Self::EcPointFormats(formats) => put_vec8(&mut payload, formats),
+            Self::SignatureAlgorithms(schemes) => {
+                let list = schemes.iter().flat_map(|scheme| scheme.to_be_bytes());
+                put_vec16(&mut payload, &list.collect::<Vec<_>>())
+            }
+            Self::SupportedVersions(versions) => {
+                let list = versions.iter().flat_map(|version| version.to_be_bytes());
+                put_vec8(&mut payload, &list.collect::<Vec<_>>())
+            }
+            Self::Cookie(cookie) => put_vec16(&mut payload, cookie),
+            Self::KeyShare(entries) => {
+                let mut list = Vec::new();
+                entries
+                    .iter()
+                    .try_for_each(|entry| {
+                        list.extend(entry.group.to_be_bytes());
+                        put_vec16(&mut list, &entry.key_exchange)
+                    })
+                    .and_then(|()| put_vec16(&mut payload, &list))
+            }
+            Self::RenegotiationInfo(data) => put_vec8(&mut payload, data),
+            _ => return None,
+        };
+        Some(result.map(|()| payload))
+    }
+
+    // list_payload 的反向；認不得的類型是 None，留給 Raw
+    fn decode_list(
+        extension_type: ExtensionType,
+        payload: &[u8],
+    ) -> Result<Option<Self>, TlsError> {
+        let mut reader = Reader::new(payload);
+        let extension = match extension_type {
+            ExtensionType::SUPPORTED_GROUPS => {
+                Self::SupportedGroups(pairs(reader.vec16()?, NamedGroup::from_be_bytes)?)
+            }
+            ExtensionType::EC_POINT_FORMATS => {
+                Self::EcPointFormats(nonempty(reader.vec8()?)?.to_vec())
+            }
+            ExtensionType::SIGNATURE_ALGORITHMS => {
+                Self::SignatureAlgorithms(pairs(reader.vec16()?, SignatureScheme::from_be_bytes)?)
+            }
+            ExtensionType::EXTENDED_MASTER_SECRET => Self::ExtendedMasterSecret,
+            ExtensionType::SUPPORTED_VERSIONS => {
+                Self::SupportedVersions(pairs(reader.vec8()?, ProtocolVersion::from_be_bytes)?)
+            }
+            ExtensionType::COOKIE => Self::Cookie(nonempty(reader.vec16()?)?.to_vec()),
+            ExtensionType::KEY_SHARE => {
+                let mut list = Reader::new(reader.vec16()?);
+                let mut entries = Vec::new();
+                while !list.is_empty() {
+                    entries.push(KeyShareEntry {
+                        group: NamedGroup::from_be_bytes(list.array()?),
+                        key_exchange: nonempty(list.vec16()?)?.to_vec(),
+                    });
+                }
+                Self::KeyShare(entries)
+            }
+            ExtensionType::RENEGOTIATION_INFO => Self::RenegotiationInfo(reader.vec8()?.to_vec()),
+            _ => return Ok(None),
+        };
+        reader.finish()?;
+        Ok(Some(extension))
+    }
+}
+
+fn nonempty(bytes: &[u8]) -> Result<&[u8], TlsError> {
+    if bytes.is_empty() {
+        return Err(TlsError::decode("empty list in a TLS extension"));
+    }
+    Ok(bytes)
+}
+
+fn pairs<T>(bytes: &[u8], decode: impl Fn([u8; 2]) -> T) -> Result<Vec<T>, TlsError> {
+    let mut reader = Reader::new(nonempty(bytes)?);
+    let mut values = Vec::new();
+    while !reader.is_empty() {
+        values.push(decode(reader.array()?));
+    }
+    Ok(values)
 }
 
 impl TlsWrite for ClientHelloExtension {
@@ -53,14 +182,22 @@ impl TlsWrite for ClientHelloExtension {
                 "TLS extension payload exceeds 65535 bytes",
             )
         })?;
+        let list = self
+            .list_payload()
+            .transpose()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         writer.write_all(&self.extension_type().to_be_bytes())?;
         writer.write_all(&length.to_be_bytes())?;
+        if let Some(list) = list {
+            return writer.write_all(&list);
+        }
         match self {
             Self::ServerName(names) => names.encode(writer),
             Self::Alpn(names) => names.encode(writer),
             Self::MaxFragmentLength(length) => length.encode(writer),
-            Self::ClientCertificateUrl => Ok(()),
             Self::Raw { data, .. } => writer.write_all(data),
+            // ClientCertificateUrl 沒有內容；清單已在上面寫出
+            _ => Ok(()),
         }
     }
 }
@@ -86,9 +223,12 @@ impl TlsRead for ClientHelloExtension {
             _ => {
                 let mut data = vec![0; usize::from(length)];
                 payload.read_exact(&mut data)?;
-                Self::Raw {
-                    extension_type,
-                    data,
+                match Self::decode_list(extension_type, &data)? {
+                    Some(extension) => extension,
+                    None => Self::Raw {
+                        extension_type,
+                        data,
+                    },
                 }
             }
         };
@@ -144,6 +284,76 @@ mod tests {
             assert_eq!(input, &[0xFF]);
         }
         Ok(())
+    }
+
+    #[test]
+    fn list_extensions_have_their_wire_format_and_decode_back() -> io::Result<()> {
+        let entry = KeyShareEntry {
+            group: NamedGroup::X25519,
+            key_exchange: vec![7, 8],
+        };
+        for (extension, expected) in [
+            (
+                ClientHelloExtension::SupportedGroups(vec![
+                    NamedGroup::X25519,
+                    NamedGroup::SECP256R1,
+                ]),
+                &b"\x00\x0A\x00\x06\x00\x04\x00\x1D\x00\x17"[..],
+            ),
+            (
+                ClientHelloExtension::EcPointFormats(vec![0]),
+                b"\x00\x0B\x00\x02\x01\x00",
+            ),
+            (
+                ClientHelloExtension::SignatureAlgorithms(vec![SignatureScheme::ED25519]),
+                b"\x00\x0D\x00\x04\x00\x02\x08\x07",
+            ),
+            (
+                ClientHelloExtension::ExtendedMasterSecret,
+                b"\x00\x17\x00\x00",
+            ),
+            (
+                ClientHelloExtension::SupportedVersions(vec![ProtocolVersion::TLS_1_3]),
+                b"\x00\x2B\x00\x03\x02\x03\x04",
+            ),
+            (
+                ClientHelloExtension::Cookie(vec![9]),
+                b"\x00\x2C\x00\x03\x00\x01\x09",
+            ),
+            (
+                ClientHelloExtension::KeyShare(vec![entry]),
+                b"\x00\x33\x00\x08\x00\x06\x00\x1D\x00\x02\x07\x08",
+            ),
+            (
+                ClientHelloExtension::RenegotiationInfo(Vec::new()),
+                b"\xFF\x01\x00\x01\x00",
+            ),
+        ] {
+            let mut encoded = Vec::new();
+            extension.encode(&mut encoded)?;
+            assert_eq!(encoded, expected);
+            assert_eq!(
+                ClientHelloExtension::decode(&mut encoded.as_slice())?,
+                extension
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn list_extensions_that_are_empty_or_misaligned_are_rejected() {
+        for mut input in [
+            &b"\x00\x0A\x00\x02\x00\x00"[..],
+            b"\x00\x0A\x00\x05\x00\x03\x00\x1D\x00",
+            b"\x00\x2B\x00\x04\x02\x03\x04\x00",
+            b"\x00\x33\x00\x06\x00\x04\x00\x1D\x00\x00",
+            b"\x00\x17\x00\x01\x00",
+        ] {
+            assert_eq!(
+                ClientHelloExtension::decode(&mut input).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
     }
 
     #[test]

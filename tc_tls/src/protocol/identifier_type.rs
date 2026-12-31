@@ -18,6 +18,8 @@ pub enum IdentifierType {
 
 impl IdentifierType {
     /// Returns the one-byte wire identifier.
+    ///
+    /// 常數時間。
     pub const fn as_u8(self) -> u8 {
         self as u8
     }

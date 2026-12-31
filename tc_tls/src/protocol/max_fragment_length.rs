@@ -14,11 +14,15 @@ pub enum MaxFragmentLength {
 
 impl MaxFragmentLength {
     /// Returns the one-byte wire identifier.
+    ///
+    /// 常數時間。
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
 
     /// Returns the proposed fragment limit in bytes.
+    ///
+    /// 常數時間。
     pub const fn fragment_length(self) -> usize {
         match self {
             Self::Bytes512 => 512,

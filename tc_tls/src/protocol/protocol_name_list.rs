@@ -14,6 +14,8 @@ impl ProtocolNameList {
     ///
     /// Returns `InvalidInput` if the list is empty or its entries exceed
     /// 65535 bytes when encoded.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn new(names: Vec<ProtocolName>) -> io::Result<Self> {
         if names.is_empty() {
             return Err(io::Error::new(
@@ -38,6 +40,8 @@ impl ProtocolNameList {
     }
 
     /// Returns the names in wire order.
+    ///
+    /// 常數時間。
     pub fn names(&self) -> &[ProtocolName] {
         &self.names
     }

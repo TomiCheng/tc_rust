@@ -41,6 +41,8 @@ impl ProtocolName {
     /// Creates a protocol name from 1 to 255 bytes.
     ///
     /// Returns `InvalidInput` if the byte length is outside that range.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
         if !(1..=usize::from(u8::MAX)).contains(&bytes.len()) {
             return Err(io::Error::new(
@@ -53,16 +55,22 @@ impl ProtocolName {
     }
 
     /// Creates a protocol name from the string's UTF-8 bytes.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn with_str(name: &str) -> io::Result<Self> {
         Self::from_bytes(name.as_bytes())
     }
 
     /// Returns the protocol identifier as bytes.
+    ///
+    /// 常數時間。
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
     /// Interprets the protocol identifier as UTF-8.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn as_str(&self) -> Result<&str, Utf8Error> {
         str::from_utf8(self.as_bytes())
     }

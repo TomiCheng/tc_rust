@@ -339,21 +339,29 @@ impl CipherSuite {
     pub const TLS_GOSTR341112_256_WITH_28147_CNT_IMIT: Self = Self(0xC102);
 
     /// Stores a numeric identifier.
+    ///
+    /// 常數時間。
     pub const fn from_u16(id: u16) -> Self {
         Self(id)
     }
 
     /// Stores the two bytes in wire order.
+    ///
+    /// 常數時間。
     pub const fn from_be_bytes(bytes: [u8; 2]) -> Self {
         Self::from_u16(u16::from_be_bytes(bytes))
     }
 
     /// Returns the numeric identifier.
+    ///
+    /// 常數時間。
     pub const fn as_u16(self) -> u16 {
         self.0
     }
 
     /// Returns the identifier in wire order.
+    ///
+    /// 常數時間。
     pub const fn to_be_bytes(self) -> [u8; 2] {
         self.0.to_be_bytes()
     }

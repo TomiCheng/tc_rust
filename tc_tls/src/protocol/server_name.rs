@@ -19,6 +19,8 @@ impl ServerName {
     /// # Errors
     ///
     /// Returns `InvalidInput` if the name data length is out of range.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn new(name_type: NameType, name_data: Vec<u8>) -> io::Result<Self> {
         if !(1..=usize::from(u16::MAX)).contains(&name_data.len()) {
             return Err(io::Error::new(
@@ -41,6 +43,8 @@ impl ServerName {
     /// # Errors
     ///
     /// Returns `InvalidInput` if the string is not an ASCII DNS host name.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn with_str(host_name: &str) -> io::Result<Self> {
         let valid_labels = host_name.split('.').all(|label| {
             !label.is_empty()
@@ -62,11 +66,15 @@ impl ServerName {
     }
 
     /// Returns the name identifier.
+    ///
+    /// 常數時間。
     pub fn name_type(&self) -> NameType {
         self.name_type
     }
 
     /// Returns the encoded name data.
+    ///
+    /// 常數時間。
     pub fn name_data(&self) -> &[u8] {
         &self.name_data
     }

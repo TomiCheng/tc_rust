@@ -14,11 +14,15 @@ impl NameType {
     pub const HOST_NAME: Self = Self(0);
 
     /// Stores a numeric identifier.
+    ///
+    /// 常數時間。
     pub const fn from_u8(id: u8) -> Self {
         Self(id)
     }
 
     /// Returns the numeric identifier.
+    ///
+    /// 常數時間。
     pub const fn as_u8(self) -> u8 {
         self.0
     }

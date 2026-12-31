@@ -17,6 +17,8 @@ pub enum TrustedAuthority {
 
 impl TrustedAuthority {
     /// Returns the wire identifier type associated with this entry.
+    ///
+    /// 常數時間。
     pub const fn identifier_type(&self) -> IdentifierType {
         match self {
             Self::PreAgreed => IdentifierType::PreAgreed,

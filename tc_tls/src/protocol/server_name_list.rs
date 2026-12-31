@@ -16,6 +16,8 @@ impl ServerNameList {
     ///
     /// Returns `InvalidInput` for an empty list, repeated name types, or
     /// more than 65535 bytes of encoded entries.
+    ///
+    /// 變動時間，只能用於公開值：內容在握手中以明文傳送。
     pub fn new(names: Vec<ServerName>) -> io::Result<Self> {
         let list = Self { names };
         if list.names.is_empty() {
@@ -48,6 +50,8 @@ impl ServerNameList {
     }
 
     /// Returns the entries in wire order.
+    ///
+    /// 常數時間。
     pub fn names(&self) -> &[ServerName] {
         &self.names
     }

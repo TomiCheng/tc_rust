@@ -1,7 +1,7 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
-use crate::protocol::{ClientHelloExtension, ExtensionType};
-use crate::{CipherSuite, ProtocolVersion, TlsWrite};
+use crate::protocol::ClientHelloExtension;
+use crate::{CipherSuite, ProtocolVersion, TlsRead, TlsWrite};
 
 /// A TLS ClientHello handshake message body.
 ///
@@ -30,18 +30,18 @@ impl ClientHello {
     /// Supply a fresh cryptographically random value and a nonempty list of
     /// cipher suites in preference order. The legacy session ID starts empty.
     /// Add any other extensions required by the handshake to the extension list.
+    ///
+    /// 常數時間。
     pub fn tls1_3(random: [u8; 32], cipher_suites: Vec<CipherSuite>) -> Self {
-        let version = ProtocolVersion::TLS_1_3.to_be_bytes();
         Self {
             legacy_version: ProtocolVersion::TLS_1_2,
             random,
             legacy_session_id: Vec::new(),
             cipher_suites,
             legacy_compression_methods: vec![0],
-            extensions: Some(vec![ClientHelloExtension::Raw {
-                extension_type: ExtensionType::SUPPORTED_VERSIONS,
-                data: vec![2, version[0], version[1]],
-            }]),
+            extensions: Some(vec![ClientHelloExtension::SupportedVersions(vec![
+                ProtocolVersion::TLS_1_3,
+            ])]),
         }
     }
 }
@@ -112,13 +112,86 @@ impl TlsWrite for ClientHello {
     }
 }
 
+impl TlsRead for ClientHello {
+    /// 讀取 ClientHello 的內容，不含握手訊息的標頭。
+    ///
+    /// 只檢查結構：長度、向量的上下限，以及 `reader` 恰好讀完。版本、演算法與擴充的取捨由握手層判斷。
+    fn decode<R: Read>(reader: &mut R) -> io::Result<Self> {
+        fn invalid(message: &'static str) -> io::Error {
+            io::Error::new(io::ErrorKind::InvalidData, message)
+        }
+        fn vec8<R: Read>(reader: &mut R) -> io::Result<Vec<u8>> {
+            let mut length = [0];
+            reader.read_exact(&mut length)?;
+            let mut bytes = vec![0; usize::from(length[0])];
+            reader.read_exact(&mut bytes)?;
+            Ok(bytes)
+        }
+
+        let mut version = [0; 2];
+        reader.read_exact(&mut version)?;
+        let mut random = [0; 32];
+        reader.read_exact(&mut random)?;
+        let legacy_session_id = vec8(reader)?;
+        if legacy_session_id.len() > 32 {
+            return Err(invalid("ClientHello session ID exceeds 32 bytes"));
+        }
+
+        let mut length = [0; 2];
+        reader.read_exact(&mut length)?;
+        let mut suites = vec![0; usize::from(u16::from_be_bytes(length))];
+        reader.read_exact(&mut suites)?;
+        let (suites, []) = suites.as_chunks::<2>() else {
+            return Err(invalid("odd length of ClientHello cipher suites"));
+        };
+        if suites.is_empty() {
+            return Err(invalid("ClientHello without cipher suites"));
+        }
+        let cipher_suites = suites
+            .iter()
+            .map(|&suite| CipherSuite::from_be_bytes(suite))
+            .collect();
+
+        let legacy_compression_methods = vec8(reader)?;
+        if legacy_compression_methods.is_empty() {
+            return Err(invalid("ClientHello without compression methods"));
+        }
+
+        // 舊的 ClientHello 可以整塊沒有擴充
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest)?;
+        let extensions = match rest.split_first_chunk::<2>() {
+            None if rest.is_empty() => None,
+            Some((&length, mut block))
+                if block.len() == usize::from(u16::from_be_bytes(length)) =>
+            {
+                let mut extensions = Vec::new();
+                while !block.is_empty() {
+                    extensions.push(ClientHelloExtension::decode(&mut block)?);
+                }
+                Some(extensions)
+            }
+            _ => return Err(invalid("malformed ClientHello extension block")),
+        };
+
+        Ok(Self {
+            legacy_version: ProtocolVersion::from_be_bytes(version),
+            random,
+            legacy_session_id,
+            cipher_suites,
+            legacy_compression_methods,
+            extensions,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::{ServerName, ServerNameList};
 
     #[test]
-    fn encodes_typed_server_name_and_raw_supported_versions() -> io::Result<()> {
+    fn encodes_typed_server_name_and_supported_versions() -> io::Result<()> {
         let mut hello = ClientHello::tls1_3([0; 32], vec![CipherSuite::TLS_AES_128_GCM_SHA256]);
         let names = ServerNameList::new(vec![ServerName::with_str("example.com")?])?;
         hello
@@ -133,6 +206,24 @@ mod tests {
             &encoded[41..],
             b"\x00\x1B\x00\x2B\x00\x03\x02\x03\x04\x00\x00\x00\x10\x00\x0E\x00\x00\x0Bexample.com"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_client_hello_decodes_back_and_rejects_every_truncation() -> io::Result<()> {
+        let mut hello = ClientHello::tls1_3([7; 32], vec![CipherSuite::TLS_AES_128_GCM_SHA256]);
+        hello.legacy_session_id = vec![1, 2, 3];
+        let mut encoded = Vec::new();
+        hello.encode(&mut encoded)?;
+        assert_eq!(ClientHello::decode(&mut encoded.as_slice())?, hello);
+
+        // 唯一合法的截斷是恰好少了整塊擴充
+        let without_extensions = encoded.len() - 9;
+        for len in (0..encoded.len()).filter(|&len| len != without_extensions) {
+            assert!(ClientHello::decode(&mut &encoded[..len]).is_err(), "{len}");
+        }
+        let legacy = ClientHello::decode(&mut &encoded[..without_extensions])?;
+        assert_eq!(legacy.extensions, None);
         Ok(())
     }
 }
