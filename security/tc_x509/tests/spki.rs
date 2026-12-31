@@ -8,7 +8,7 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_x509::operator::params::{
     generate::EcKeyGenParams, generate::RsaKeyGenParams, key::RsaKey, key::RsaKeyParams,
-    key::X25519PublicKey,
+    key::MlDsaParameters, key::MlDsaPublicKey, key::X25519PublicKey,
 };
 use tc_x509::{DefaultX509OperatorBuilder, X509Error, X509Operator, X509OperatorBuilder};
 
@@ -130,6 +130,44 @@ fn an_x25519_spki_with_parameters_or_a_short_key_is_invalid() {
     ] {
         let error = oper.spki().decode(&spki).err().unwrap();
         assert!(matches!(error, X509Error::InvalidPublicKey));
+    }
+}
+
+#[test]
+fn an_ml_dsa_public_key_becomes_the_oid_of_its_set_with_the_bare_key_and_reads_back() {
+    let oper = DefaultX509OperatorBuilder::default().build();
+    for (set, oid) in [
+        (MlDsaParameters::ML_DSA_44, "2.16.840.1.101.3.4.3.17"),
+        (MlDsaParameters::ML_DSA_65, "2.16.840.1.101.3.4.3.18"),
+        (MlDsaParameters::ML_DSA_87, "2.16.840.1.101.3.4.3.19"),
+    ] {
+        let mut key_gen = oper.key_pair_generator().get_by_name("ML-DSA").unwrap();
+        key_gen.init(&set).unwrap();
+        let pair = key_gen.generate().unwrap();
+        let original = pair.public().as_any().downcast_ref::<MlDsaPublicKey>();
+
+        let spki = oper.spki().encode(pair.public()).unwrap();
+        assert_eq!(spki.algorithm().algorithm().to_string(), oid);
+        assert!(spki.algorithm().parameters().is_none());
+        let bits = spki.subject_public_key();
+        assert_eq!(bits.as_bytes(), original.unwrap().encoding());
+        let key = oper.spki().decode(&spki).unwrap();
+        assert_eq!(key.as_any().downcast_ref::<MlDsaPublicKey>(), original);
+
+        // The length belongs to the set, and there are no parameters
+        let id = spki.algorithm().algorithm().clone();
+        let short = SubjectPublicKeyInfo::new(
+            AlgorithmIdentifier::new(id.clone()),
+            Asn1BitString::from_bytes(&bits.as_bytes()[1..]),
+        );
+        let with_null = SubjectPublicKeyInfo::new(AlgorithmIdentifier::with_null(id), bits.clone());
+        for wrong in [short, with_null] {
+            let error = oper.spki().decode(&wrong).err().unwrap();
+            assert!(matches!(error, X509Error::InvalidPublicKey), "{oid}");
+        }
+        let truncated = MlDsaPublicKey::from_encoding(set, vec![0; 32]);
+        let error = oper.spki().encode(&truncated).unwrap_err();
+        assert!(matches!(error, X509Error::InvalidPublicKey), "{oid}");
     }
 }
 

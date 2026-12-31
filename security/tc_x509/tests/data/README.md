@@ -17,3 +17,5 @@
   algorithm: ECDSA over P-256 with SHA-256 and over P-384 with SHA-384, Ed25519, Ed448, RSA 2048
   with SHA-384, and RSASSA-PSS over SHA-256 with `-sigopt rsa_padding_mode:pss -sigopt
   rsa_pss_saltlen:digest`.
+- `signer_ml_dsa_*.der`: self-signed ML-DSA certificates, CN=ML-DSA-44 and so on, made with
+  `openssl req -x509` 3.6 from the keys of the seed 00 01 .. 1F.

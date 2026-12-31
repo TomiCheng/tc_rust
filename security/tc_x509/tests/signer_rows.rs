@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tc_algo::Params;
 use tc_x509::cert::{X509Certificate, X509V3CertificateGenerator};
-use tc_x509::operator::params::generate::{EcKeyGenParams, RsaKeyGenParams};
+use tc_x509::operator::params::generate::{EcKeyGenParams, MlDsaParameters, RsaKeyGenParams};
 use tc_x509::{DefaultX509OperatorBuilder, X509Operator, X509OperatorBuilder};
 
 // The certificate verifies with its own key, by the signature algorithm it carries
@@ -31,7 +31,7 @@ fn pair(
 #[test]
 fn the_certificates_openssl_signed_with_each_algorithm_verify() {
     let oper = DefaultX509OperatorBuilder::default().build();
-    let files: [(&str, &[u8]); 6] = [
+    let files: [(&str, &[u8]); 9] = [
         (
             "ECDSA P-256 SHA-256",
             include_bytes!("data/signer_ecdsa_p256_sha256.der"),
@@ -42,6 +42,9 @@ fn the_certificates_openssl_signed_with_each_algorithm_verify() {
         ),
         ("Ed25519", include_bytes!("data/signer_ed25519.der")),
         ("Ed448", include_bytes!("data/signer_ed448.der")),
+        ("ML-DSA-44", include_bytes!("data/signer_ml_dsa_44.der")),
+        ("ML-DSA-65", include_bytes!("data/signer_ml_dsa_65.der")),
+        ("ML-DSA-87", include_bytes!("data/signer_ml_dsa_87.der")),
         ("RSA SHA-384", include_bytes!("data/signer_rsa_sha384.der")),
         (
             "RSASSA-PSS SHA-256",
@@ -66,7 +69,13 @@ fn a_certificate_signed_by_each_row_verifies() {
         ("Ed448", None),
     ]
     .map(|(name, params)| (name, pair(oper.as_ref(), name, params)));
-    let rows: [(&str, &str); 17] = [
+    let sets = [
+        MlDsaParameters::ML_DSA_44,
+        MlDsaParameters::ML_DSA_65,
+        MlDsaParameters::ML_DSA_87,
+    ]
+    .map(|set| (set.name(), pair(oper.as_ref(), "ML-DSA", Some(&set))));
+    let rows: [(&str, &str); 20] = [
         ("RSA", "SHA-1withRSA"),
         ("RSA", "SHA224withRSA"),
         ("RSA", "SHA-256withRSA"),
@@ -84,9 +93,12 @@ fn a_certificate_signed_by_each_row_verifies() {
         ("EC", "ECDSAwithSHA512"),
         ("Ed25519", "Ed25519"),
         ("Ed448", "Ed448"),
+        ("ML-DSA-44", "ML-DSA-44"),
+        ("ML-DSA-65", "ML-DSA-65"),
+        ("ML-DSA-87", "ml-dsa-87"),
     ];
     for (key, row) in rows {
-        let (_, (public, private)) = keys.iter().find(|(name, _)| *name == key).unwrap();
+        let (_, (public, private)) = keys.iter().chain(&sets).find(|(name, _)| *name == key).unwrap();
         let mut generator = X509V3CertificateGenerator::new();
         generator.set_issuer_by_str("CN=row").unwrap();
         generator.set_subject_by_str("CN=row").unwrap();
