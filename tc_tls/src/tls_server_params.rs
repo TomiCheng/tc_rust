@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::{CertificateVerifier, TlsCredentials, TlsSettings};
+use crate::{
+    CertificateVerifier, PreSharedKeyStore, TlsCredentials, TlsServerSessions, TlsSettings,
+};
 
 /// 伺服器握手的參數。
 #[derive(Clone)]
@@ -9,24 +11,44 @@ pub struct TlsServerParams {
     credentials: Vec<TlsCredentials>,
     client_verifier: Option<Arc<dyn CertificateVerifier>>,
     client_certificate_required: bool,
+    pre_shared_keys: Option<Arc<dyn PreSharedKeyStore>>,
+    sessions: Option<Arc<TlsServerSessions>>,
 }
 
 impl TlsServerParams {
     /// 伺服器的身分，可以有好幾份，例如 ECDSA 與 RSA 各一。
     ///
-    /// 握手時在用戶端能驗的當中，先選憑證名稱與 SNI 相符的，都不符就選第一份。常數時間。
+    /// 握手時在用戶端能驗的當中，先選憑證名稱與 SNI 相符的，都不符就選第一份。只用預先共享金鑰的
+    /// 伺服器給空的清單。常數時間。
     pub fn new(credentials: Vec<TlsCredentials>) -> Self {
         Self {
             settings: TlsSettings::default(),
             credentials,
             client_verifier: None,
             client_certificate_required: false,
+            pre_shared_keys: None,
+            sessions: None,
         }
     }
 
     /// 換掉協商設定。常數時間。
     pub fn with_settings(mut self, settings: TlsSettings) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// 接受預先共享金鑰。
+    ///
+    /// TLS 1.3 優先於憑證；TLS 1.2 由 cipher suite 的順序決定。以預先共享金鑰連線時不會有用戶端憑證，
+    /// 所以設定了必要的用戶端憑證之後，這裡的金鑰不會被採用。常數時間。
+    pub fn with_pre_shared_keys(mut self, pre_shared_keys: Arc<dyn PreSharedKeyStore>) -> Self {
+        self.pre_shared_keys = Some(pre_shared_keys);
+        self
+    }
+
+    /// 讓用戶端可以恢復 session；沒有設定就每次都做完整的握手。常數時間。
+    pub fn with_sessions(mut self, sessions: Arc<TlsServerSessions>) -> Self {
+        self.sessions = Some(sessions);
         self
     }
 
@@ -64,5 +86,16 @@ impl TlsServerParams {
 
     pub(crate) fn is_client_certificate_required(&self) -> bool {
         self.client_certificate_required
+    }
+
+    // 必須有用戶端憑證時，預先共享金鑰不能代替它
+    pub(crate) fn pre_shared_keys(&self) -> Option<&dyn PreSharedKeyStore> {
+        self.pre_shared_keys
+            .as_deref()
+            .filter(|_| !self.client_certificate_required)
+    }
+
+    pub(crate) fn sessions(&self) -> Option<&Arc<TlsServerSessions>> {
+        self.sessions.as_ref()
     }
 }

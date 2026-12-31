@@ -1,20 +1,30 @@
 use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use super::certificates::{check_finished, queue_certificate_verify, select_scheme, verify_signed};
+use tc_x509::cert::X509Certificate;
+
+use super::certificates::{queue_certificate_verify, select_scheme, verify_signed};
 use super::client::ClientState;
 use super::client13::{expect, read_protocol};
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
     ServerHello, ServerKeyExchange, decode_certificates, decode_schemes, encode_certificates,
 };
-use super::session::Session;
-use crate::codec::{Reader, put_vec8};
+use super::secrets12::Secrets12;
+use super::session::{Peer, Session};
+use crate::codec::{Reader, put_vec8, put_vec16};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, Exporter, KeyBlock, KeyKind, SuiteAuthentication,
-    finished_verify_data_12, master_secret,
+    CipherSuiteInfo, EphemeralKey, KeyKind, Secret, SuiteAuthentication, master_secret,
+    psk_pre_master_secret,
 };
 use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, SignatureScheme};
-use crate::{ProtocolVersion, TlsError};
+use crate::sessions::{CachedSession, StoredSession};
+use crate::{PreSharedKey, ProtocolVersion, TlsClientParams, TlsError};
+
+// 伺服器沒有說期限時用這個；RFC 5246 附錄 F.1.4 建議以一天為上限
+const DEFAULT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub(super) fn connect12<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
@@ -29,35 +39,30 @@ pub(super) fn connect12<S: Read + Write>(
     let server_random = hello.random;
     let extended_master_secret = read_extensions(&state, hello)?;
     let protocol = read_protocol(&hello.extensions, settings)?;
+    // TLS 1.2 沒有辦法提出好幾把，只用第一把
+    let psk = match suite.authentication {
+        SuiteAuthentication::Psk => Some(state.params.pre_shared_keys().first().ok_or(
+            TlsError::internal("a PSK cipher suite without a pre-shared key"),
+        )?),
+        _ => None,
+    };
 
-    // 伺服器的憑證與金鑰交換
-    let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
-    let chain = decode_certificates(message.body(), false)?;
-    let certificate = chain
-        .first()
-        .ok_or(TlsError::decode("the server sent no certificate"))?;
-    let kind = KeyKind::of(certificate.subject_public_key_info());
-    if !kind.is_some_and(|kind| suits(kind, suite.authentication)) {
-        return Err(TlsError::fatal(
-            AlertDescription::UNSUPPORTED_CERTIFICATE,
-            "the server's key does not fit the cipher suite",
-        ));
-    }
-    state
-        .params
-        .verifier()
-        .verify_server_certificate(&chain, state.params.server_name())?;
-    layer.record_message(&message);
-
+    // 伺服器的憑證與金鑰交換；PSK 的 suite 沒有憑證，參數也不簽章
+    let chain = match psk {
+        Some(_) => Vec::new(),
+        None => read_server_certificate(layer, state.params, suite)?,
+    };
     let message = layer.expect_message(HandshakeType::SERVER_KEY_EXCHANGE, false)?;
-    let exchange = ServerKeyExchange::decode(message.body())?;
-    let content = [
-        &client_random[..],
-        &server_random[..],
-        exchange.params.as_slice(),
-    ]
-    .concat();
-    verify_signed(settings, certificate, &exchange.signed, false, &content)?;
+    let exchange = ServerKeyExchange::decode(message.body(), psk.is_some())?;
+    if let (Some(signed), Some(certificate)) = (&exchange.signed, chain.first()) {
+        let content = [
+            &client_random[..],
+            &server_random[..],
+            exchange.params.as_slice(),
+        ]
+        .concat();
+        verify_signed(settings, certificate, signed, false, &content)?;
+    }
     if !settings.groups().contains(&exchange.group) {
         return Err(TlsError::illegal(
             "the server chose a group that was not offered",
@@ -67,7 +72,7 @@ pub(super) fn connect12<S: Read + Write>(
 
     let mut message = layer.next_message(false)?;
     let mut requested = None;
-    if message.kind() == HandshakeType::CERTIFICATE_REQUEST {
+    if message.kind() == HandshakeType::CERTIFICATE_REQUEST && psk.is_none() {
         requested = Some(read_certificate_request(message.body())?);
         layer.record_message(&message);
         message = layer.next_message(false)?;
@@ -91,63 +96,214 @@ pub(super) fn connect12<S: Read + Write>(
     }
     let key = EphemeralKey::generate(crypto, exchange.group)?;
     let mut body = Vec::new();
+    if let Some(psk) = psk {
+        put_vec16(&mut body, psk.identity())?;
+    }
     put_vec8(&mut body, key.public())?;
     layer.queue_message(HandshakeType::CLIENT_KEY_EXCHANGE, &body)?;
-    let pre_master_secret = key.agree(crypto, &exchange.public)?;
+    let mut pre_master_secret = key.agree(crypto, &exchange.public)?;
+    if let Some(psk) = psk {
+        pre_master_secret = psk_pre_master_secret(&pre_master_secret, psk.key())?;
+    }
     let session_hash = layer.transcript_hash(crypto, hash)?;
-    let master_secret = master_secret(
+    let secrets = Secrets12 {
         crypto,
-        hash,
-        &pre_master_secret,
-        extended_master_secret.then_some(session_hash.as_slice()),
-        &client_random,
-        &server_random,
-    )?;
+        suite,
+        master_secret: master_secret(
+            crypto,
+            hash,
+            &pre_master_secret,
+            extended_master_secret.then_some(session_hash.as_slice()),
+            &client_random,
+            &server_random,
+        )?,
+        client_random,
+        server_random,
+    };
     if let Some((credentials, scheme)) = signer {
         let content = layer.transcript().to_vec();
         queue_certificate_verify(layer, crypto, credentials, scheme, &content)?;
     }
 
     // 換上金鑰，互換 Finished
-    let keys = KeyBlock::derive(
-        crypto,
-        suite,
-        &master_secret,
-        &client_random,
-        &server_random,
-    )?;
-    layer.queue_change_cipher_spec()?;
-    layer.records_mut().set_write_cipher(keys.client_write);
-    let transcript_hash = layer.transcript_hash(crypto, hash)?;
-    let verify_data =
-        finished_verify_data_12(crypto, hash, &master_secret, true, &transcript_hash)?;
-    layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
-    layer.flush()?;
-
-    layer.expect_change_cipher_spec()?;
-    layer.set_read_cipher(keys.server_write)?;
-    let message = layer.expect_message(HandshakeType::FINISHED, false)?;
-    let transcript_hash = layer.transcript_hash(crypto, hash)?;
-    let expected = finished_verify_data_12(crypto, hash, &master_secret, false, &transcript_hash)?;
-    check_finished(&message, &expected)?;
+    let keys = secrets.keys()?;
+    secrets.send_finished(layer, true, keys.client_write)?;
+    let ticket = read_ticket(layer, hello)?;
+    secrets.read_finished(layer, false, keys.server_write)?;
     layer.clear_transcript();
 
+    let peer = Peer {
+        certificates: chain,
+        psk_identity: psk.map(|psk: &PreSharedKey| psk.identity().to_vec()),
+        resumed: false,
+    };
+    // 沒有 extended master secret 的 session 不恢復（RFC 7627 第 5.3 節）
+    let mut cached = None;
+    if extended_master_secret && let Some(sessions) = state.params.sessions() {
+        let (id, is_ticket, lifetime) = match ticket {
+            Some((ticket, lifetime)) => (ticket, true, lifetime),
+            None => (hello.session_id.clone(), false, DEFAULT_LIFETIME),
+        };
+        if !id.is_empty() {
+            let session = StoredSession {
+                version: ProtocolVersion::TLS_1_2,
+                suite,
+                secret: secrets.copy_master_secret(),
+                id,
+                is_ticket,
+                age_add: 0,
+                server_name: None,
+                peer_certificates: peer.certificates.clone(),
+                psk_identity: peer.psk_identity.clone(),
+                created: Instant::now(),
+                lifetime,
+            };
+            sessions.put_tls12(&state.session_key, Arc::new(session));
+            cached = Some(CachedSession::Client(sessions.clone(), state.session_key));
+        }
+    }
     Ok(Session {
         version: ProtocolVersion::TLS_1_2,
         suite,
-        group: exchange.group,
+        group: Some(exchange.group),
         protocol,
         server_name: None,
-        peer_certificates: chain,
-        exporter: Exporter::Tls12 {
-            master_secret,
-            client_random,
-            server_random,
-            extended_master_secret,
-        },
+        peer,
+        exporter: secrets.into_exporter(extended_master_secret),
         traffic: None,
+        tickets: None,
+        cached,
         is_client: true,
     })
+}
+
+// 恢復 session：直接由原本的 master secret 換上金鑰，伺服器先送 Finished（RFC 5246 第 7.3 節）
+pub(super) fn resume12<S: Read + Write>(
+    layer: &mut HandshakeLayer<S>,
+    mut state: ClientState<'_>,
+    hello: &ServerHello,
+    suite: &'static CipherSuiteInfo,
+) -> Result<Session, TlsError> {
+    let settings = state.params.settings();
+    // 沒有 session 可以恢復時，那個 ID 只是相容模式的亂數
+    let session = state
+        .session12
+        .take()
+        .filter(|session| session.suite.suite == suite.suite)
+        .ok_or(TlsError::illegal(
+            "the server resumed a session that does not exist",
+        ))?;
+    let extended_master_secret = read_extensions(&state, hello)?;
+    if !extended_master_secret {
+        return Err(TlsError::failure(
+            "the resumed session lost its extended master secret",
+        ));
+    }
+    let protocol = read_protocol(&hello.extensions, settings)?;
+
+    let secrets = Secrets12 {
+        crypto: settings.crypto(),
+        suite,
+        master_secret: Secret::new(session.secret.to_vec()),
+        client_random: state.hello.random,
+        server_random: hello.random,
+    };
+    let keys = secrets.keys()?;
+    let ticket = read_ticket(layer, hello)?;
+    secrets.read_finished(layer, false, keys.server_write)?;
+    secrets.send_finished(layer, true, keys.client_write)?;
+    layer.clear_transcript();
+
+    // 伺服器可以順便換一張 ticket；沒有換就繼續用原來的
+    let peer = Peer {
+        certificates: session.peer_certificates.clone(),
+        psk_identity: session.psk_identity.clone(),
+        resumed: true,
+    };
+    let session = match ticket {
+        Some((id, lifetime)) => Arc::new(StoredSession {
+            version: ProtocolVersion::TLS_1_2,
+            suite,
+            secret: secrets.copy_master_secret(),
+            id,
+            is_ticket: true,
+            age_add: 0,
+            server_name: None,
+            peer_certificates: peer.certificates.clone(),
+            psk_identity: peer.psk_identity.clone(),
+            created: Instant::now(),
+            lifetime,
+        }),
+        None => session,
+    };
+    let mut cached = None;
+    if let Some(sessions) = state.params.sessions() {
+        sessions.put_tls12(&state.session_key, session);
+        cached = Some(CachedSession::Client(sessions.clone(), state.session_key));
+    }
+    Ok(Session {
+        version: ProtocolVersion::TLS_1_2,
+        suite,
+        group: None,
+        protocol,
+        server_name: None,
+        peer,
+        exporter: secrets.into_exporter(extended_master_secret),
+        traffic: None,
+        tickets: None,
+        cached,
+        is_client: true,
+    })
+}
+
+fn read_server_certificate<S: Read>(
+    layer: &mut HandshakeLayer<S>,
+    params: &TlsClientParams,
+    suite: &CipherSuiteInfo,
+) -> Result<Vec<X509Certificate>, TlsError> {
+    let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
+    let chain = decode_certificates(message.body(), false)?;
+    let certificate = chain
+        .first()
+        .ok_or(TlsError::decode("the server sent no certificate"))?;
+    let kind = KeyKind::of(certificate.subject_public_key_info());
+    if !kind.is_some_and(|kind| suits(kind, suite.authentication)) {
+        return Err(TlsError::fatal(
+            AlertDescription::UNSUPPORTED_CERTIFICATE,
+            "the server's key does not fit the cipher suite",
+        ));
+    }
+    params
+        .verifier()
+        .ok_or(TlsError::internal("no certificate verifier"))?
+        .verify_server_certificate(&chain, params.server_name())?;
+    layer.record_message(&message);
+    Ok(chain)
+}
+
+// 伺服器在 ServerHello 說會給 ticket 時，它在 change_cipher_spec 之前；空的表示改變主意
+// （RFC 5077 第 3.3 節）
+fn read_ticket<S: Read>(
+    layer: &mut HandshakeLayer<S>,
+    hello: &ServerHello,
+) -> Result<Option<(Vec<u8>, Duration)>, TlsError> {
+    if hello
+        .extensions
+        .get(ExtensionType::SESSION_TICKET)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let message = layer.expect_message(HandshakeType::NEW_SESSION_TICKET, false)?;
+    let mut reader = Reader::new(message.body());
+    let lifetime = match reader.u32()? {
+        0 => DEFAULT_LIFETIME,
+        seconds => Duration::from_secs(seconds.into()).min(MAX_LIFETIME),
+    };
+    let ticket = reader.vec16()?.to_vec();
+    reader.finish()?;
+    layer.record_message(&message);
+    Ok((!ticket.is_empty()).then_some((ticket, lifetime)))
 }
 
 pub(super) fn suits(kind: KeyKind, authentication: SuiteAuthentication) -> bool {
@@ -155,6 +311,7 @@ pub(super) fn suits(kind: KeyKind, authentication: SuiteAuthentication) -> bool 
         SuiteAuthentication::Any => true,
         SuiteAuthentication::Rsa => kind.is_rsa(),
         SuiteAuthentication::Ecdsa => !kind.is_rsa(),
+        SuiteAuthentication::Psk => false,
     }
 }
 
@@ -168,6 +325,7 @@ fn read_extensions(state: &ClientState<'_>, hello: &ServerHello) -> Result<bool,
             ExtensionType::EXTENDED_MASTER_SECRET,
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             ExtensionType::RENEGOTIATION_INFO,
+            ExtensionType::SESSION_TICKET,
         ],
     )?;
     // 不支援 RFC 5746 的伺服器可能被人接上另一條連線；用戶端看不出來，所以拒絕，

@@ -1,17 +1,20 @@
 use std::io::{self, Read, Write};
+use std::time::{Duration, Instant};
 
 use tc_x509::cert::X509Certificate;
 use tc_zeroize::Zeroizing;
 
-use crate::codec::Reader;
-use crate::crypto::{Secret, TlsCrypto, next_traffic_secret, traffic_cipher};
-use crate::handshake::{self, Event, HandshakeLayer, Message, Session};
+use crate::crypto::{Secret, TlsCrypto, next_traffic_secret, resumption_psk, traffic_cipher};
+use crate::handshake::{self, Event, HandshakeLayer, Message, NewSessionTicket, Session};
 use crate::protocol::{AlertDescription, HandshakeType, NamedGroup, ProtocolName};
+use crate::sessions::StoredSession;
 use crate::{CipherSuite, ProtocolVersion, TlsClientParams, TlsError, TlsServerParams};
 
 const MAX_PLAINTEXT: usize = 1 << 14;
 // AES-GCM 一把金鑰建議的上限約是 2^24.5 筆（RFC 8446 第 5.5 節），提早換
 const RECORDS_PER_KEY: u64 = 1 << 24;
+// 七天，單位是秒
+const MAX_TICKET_LIFETIME: u32 = 7 * 24 * 60 * 60;
 
 /// 架在任意雙向傳輸上的 TLS 連線，握手完成後才存在。
 ///
@@ -146,12 +149,42 @@ impl<S: Read + Write> TlsStream<S> {
                 self.key_update_requested |= requested;
                 Ok(())
             }
-            // 不恢復 session，檢查格式後丟棄
-            HandshakeType::NEW_SESSION_TICKET if is_client => check_ticket(message.body()),
+            HandshakeType::NEW_SESSION_TICKET if is_client => {
+                self.receive_ticket(&NewSessionTicket::decode(message.body())?)
+            }
             _ => Err(TlsError::unexpected(
                 "handshake message after the handshake",
             )),
         }
+    }
+
+    // 沒有設定快取就丟棄；期限超過七天的以七天計（RFC 8446 第 4.6.1 節）
+    fn receive_ticket(&mut self, ticket: &NewSessionTicket) -> Result<(), TlsError> {
+        let session = &self.session;
+        let Some(receiver) = &session.tickets else {
+            return Ok(());
+        };
+        let secret = resumption_psk(
+            &self.crypto,
+            session.suite.hash,
+            &receiver.resumption_master_secret,
+            &ticket.nonce,
+        )?;
+        let stored = StoredSession {
+            version: session.version,
+            suite: session.suite,
+            secret,
+            id: ticket.ticket.clone(),
+            is_ticket: true,
+            age_add: ticket.age_add,
+            server_name: None,
+            peer_certificates: session.peer.certificates.clone(),
+            psk_identity: session.peer.psk_identity.clone(),
+            created: Instant::now(),
+            lifetime: Duration::from_secs(ticket.lifetime.min(MAX_TICKET_LIFETIME).into()),
+        };
+        receiver.sessions.put_tls13(&receiver.key, stored);
+        Ok(())
     }
 
     fn queue_key_update(&mut self, request: bool) -> Result<(), TlsError> {
@@ -196,6 +229,11 @@ impl<S: Read + Write> TlsStream<S> {
         ));
         if !retry {
             self.failed = true;
+            // 傳輸中斷不代表 session 有問題，致命的警示才是
+            if let (Some(cached), false) = (&self.session.cached, matches!(error, TlsError::Io(_)))
+            {
+                cached.forget();
+            }
             if !self.write_closed {
                 self.layer.send_fatal(&error);
             }
@@ -232,18 +270,6 @@ impl<S: Read + Write> TlsStream<S> {
     }
 }
 
-// RFC 8446 第 4.6.1 節
-fn check_ticket(body: &[u8]) -> Result<(), TlsError> {
-    let mut reader = Reader::new(body);
-    reader.take(8)?;
-    reader.vec8()?;
-    if reader.vec16()?.is_empty() {
-        return Err(TlsError::decode("empty session ticket"));
-    }
-    reader.vec16()?;
-    reader.finish()
-}
-
 impl<S> TlsStream<S> {
     /// 協商出來的版本。常數時間。
     pub fn protocol_version(&self) -> ProtocolVersion {
@@ -255,8 +281,8 @@ impl<S> TlsStream<S> {
         self.session.suite.suite
     }
 
-    /// 金鑰交換用的群組。常數時間。
-    pub fn named_group(&self) -> NamedGroup {
+    /// 金鑰交換用的群組；恢復 TLS 1.2 的 session 時沒有交換金鑰，是 `None`。常數時間。
+    pub fn named_group(&self) -> Option<NamedGroup> {
         self.session.group
     }
 
@@ -270,9 +296,23 @@ impl<S> TlsStream<S> {
         self.session.server_name.as_deref()
     }
 
-    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證就是空的。常數時間。
+    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證就是空的。
+    ///
+    /// 恢復的連線沿用當初的憑證鏈，恢復時重新驗證過。常數時間。
     pub fn peer_certificates(&self) -> &[X509Certificate] {
-        &self.session.peer_certificates
+        &self.session.peer.certificates
+    }
+
+    /// 雙方用來互相驗證的預先共享金鑰的名稱；以憑證驗證時是 `None`。
+    ///
+    /// 恢復的連線沿用當初的名稱。常數時間。
+    pub fn psk_identity(&self) -> Option<&[u8]> {
+        self.session.peer.psk_identity.as_deref()
+    }
+
+    /// 這條連線是否恢復自先前的 session。常數時間。
+    pub fn is_resumed(&self) -> bool {
+        self.session.peer.resumed
     }
 
     /// 匯出綁定這條連線的金鑰材料（RFC 5705 與 RFC 8446 第 7.5 節）。

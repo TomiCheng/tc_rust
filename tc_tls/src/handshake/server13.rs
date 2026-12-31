@@ -1,4 +1,6 @@
 use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::Instant;
 
 use tc_x509::cert::X509Certificate;
 
@@ -6,20 +8,28 @@ use super::certificates::{check_finished, queue_authentication_13, verify_signed
 use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
-    HELLO_RETRY_REQUEST_RANDOM, ServerHello, SignedData, decode_certificates, encode_schemes,
-    encode_selected_protocol,
+    HELLO_RETRY_REQUEST_RANDOM, NewSessionTicket, PSK_DHE_KE, ServerHello, SignedData,
+    decode_certificates, encode_schemes, encode_selected_protocol,
 };
-use super::server::{Offer, Selection, read_client_hello};
-use super::session::{Session, TrafficSecrets};
+use super::server::{Offer, read_client_hello, still_trusted};
+use super::session::{Peer, Session, TrafficSecrets};
 use crate::codec::{put_vec8, put_vec16};
 use crate::crypto::{
-    EphemeralKey, Exporter, KeySchedule, SignedBy, TlsHash, certificate_verify_content,
-    finished_verify_data, traffic_cipher,
+    CipherSuiteInfo, EphemeralKey, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash,
+    certificate_verify_content, finished_verify_data, psk_binder, resumption_psk, traffic_cipher,
 };
 use crate::protocol::{
-    AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry, NamedGroup,
+    AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
+    NamedGroup, SignatureScheme,
 };
-use crate::{CipherSuite, ClientHello, ProtocolVersion, TlsError, TlsServerParams};
+use crate::sessions::StoredSession;
+use crate::{
+    CipherSuite, ClientHello, PreSharedKey, ProtocolVersion, TlsCredentials, TlsError,
+    TlsServerParams,
+};
+
+// 只看用戶端的前幾把 PSK，不讓它叫我們一直查詢與驗證憑證
+const MAX_IDENTITIES: usize = 8;
 
 const MISSING_EXTENSION: TlsError = TlsError::fatal(
     AlertDescription::MISSING_EXTENSION,
@@ -39,15 +49,9 @@ pub(super) fn accept13<S: Read + Write>(
     }
 
     let offer = Offer::new(&hello);
-    if offer.schemes().is_none() {
-        return Err(MISSING_EXTENSION);
-    }
     let server_name = offer.server_name()?;
-    let Selection {
-        suite,
-        credentials,
-        scheme,
-    } = offer.select_suite(params, server_name.as_deref(), true)?;
+    let suites = offer.common_suites(params, true);
+    let (suite, mut authentication) = select(params, offer, server_name.as_deref(), &suites)?;
     let hash = suite.hash;
     let compatible = !hello.legacy_session_id.is_empty();
 
@@ -77,6 +81,9 @@ pub(super) fn accept13<S: Read + Write>(
             }
             hello = second;
             layer.record_message(&message);
+            // suite 已經定了；PSK 的清單可能變短，重選一次
+            let offer = Offer::new(&hello);
+            authentication = select(params, offer, server_name.as_deref(), &[suite])?.1;
             match select_share(params, Offer::new(&hello))? {
                 Share::Entry(entry) if entry.group == group => entry,
                 _ => {
@@ -89,18 +96,30 @@ pub(super) fn accept13<S: Read + Write>(
     };
     let retried = layer.transcript()[0] == HandshakeType::MESSAGE_HASH.as_u8();
     let protocol = Offer::new(&hello).select_protocol(params)?;
+    let psk = match &authentication {
+        Authentication::PreSharedKey(psk) => Some(psk),
+        Authentication::Certificate(..) => None,
+    };
+    if let Some(psk) = psk {
+        check_binder(crypto, layer.transcript(), &hello, psk)?;
+    }
 
     // ServerHello 與握手金鑰
     let key = EphemeralKey::generate(crypto, share.group)?;
     let mut data = share.group.to_be_bytes().to_vec();
     put_vec16(&mut data, key.public())?;
     let shared_secret = key.agree(crypto, &share.key_exchange)?;
-    let answer = server_hello(&hello, crypto.random()?, suite.suite, data);
+    let mut answer = server_hello(&hello, crypto.random()?, suite.suite, data);
+    if let Some(psk) = psk {
+        let index = psk.index.to_be_bytes().to_vec();
+        answer.extensions.push(ExtensionType::PRE_SHARED_KEY, index);
+    }
     layer.queue_message(HandshakeType::SERVER_HELLO, &answer.encode()?)?;
     if compatible && !retried {
         layer.queue_change_cipher_spec()?;
     }
-    let schedule = KeySchedule::early(crypto, hash)?.into_handshake(&shared_secret)?;
+    let schedule = KeySchedule::early(crypto, hash, psk.map(|psk| psk.source.secret()))?
+        .into_handshake(&shared_secret)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let client_secret = schedule.derive(b"c hs traffic", &transcript_hash)?;
     let server_secret = schedule.derive(b"s hs traffic", &transcript_hash)?;
@@ -123,18 +142,21 @@ pub(super) fn accept13<S: Read + Write>(
     let mut body = Vec::new();
     extensions.encode(&mut body)?;
     layer.queue_message(HandshakeType::ENCRYPTED_EXTENSIONS, &body)?;
-    if params.client_verifier().is_some() {
-        let mut extensions = Extensions::default();
-        extensions.push(
-            ExtensionType::SIGNATURE_ALGORITHMS,
-            encode_schemes(settings.signature_schemes())?,
-        );
-        let mut body = Vec::new();
-        put_vec8(&mut body, &[])?;
-        extensions.encode(&mut body)?;
-        layer.queue_message(HandshakeType::CERTIFICATE_REQUEST, &body)?;
+    // 以 PSK 驗證時不送憑證，也不能要求憑證（RFC 8446 第 4.3.2 節）
+    if let Authentication::Certificate(credentials, scheme) = &authentication {
+        if params.client_verifier().is_some() {
+            let mut extensions = Extensions::default();
+            extensions.push(
+                ExtensionType::SIGNATURE_ALGORITHMS,
+                encode_schemes(settings.signature_schemes())?,
+            );
+            let mut body = Vec::new();
+            put_vec8(&mut body, &[])?;
+            extensions.encode(&mut body)?;
+            layer.queue_message(HandshakeType::CERTIFICATE_REQUEST, &body)?;
+        }
+        queue_authentication_13(layer, crypto, hash, SignedBy::Server, credentials, *scheme)?;
     }
-    queue_authentication_13(layer, crypto, hash, SignedBy::Server, credentials, scheme)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let verify_data = finished_verify_data(crypto, hash, &server_secret, &transcript_hash)?;
     layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
@@ -151,26 +173,227 @@ pub(super) fn accept13<S: Read + Write>(
         .set_write_cipher(traffic_cipher(crypto, suite, &write)?);
 
     // 用戶端的訊息
-    let peer_certificates = read_client_authentication(layer, params, hash)?;
+    let peer = match psk.map(|psk| &psk.source) {
+        None => Peer {
+            certificates: read_client_authentication(layer, params, hash)?,
+            ..Peer::default()
+        },
+        Some(PskSource::External(key)) => Peer {
+            psk_identity: Some(key.identity().to_vec()),
+            ..Peer::default()
+        },
+        Some(PskSource::Ticket(session)) => Peer {
+            certificates: session.peer_certificates.clone(),
+            psk_identity: session.psk_identity.clone(),
+            resumed: true,
+        },
+    };
     let message = layer.expect_message(HandshakeType::FINISHED, true)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let expected = finished_verify_data(crypto, hash, &client_secret, &transcript_hash)?;
     check_finished(&message, &expected)?;
     layer.set_read_cipher(traffic_cipher(crypto, suite, &read)?)?;
     layer.records_mut().set_ignore_change_cipher_spec(false);
+    if let Some(sessions) = params.sessions() {
+        // 用過的 ticket 不會再來，早點讓出位置
+        if let Some(PskSource::Ticket(session)) = psk.map(|psk| &psk.source) {
+            sessions.remove(&session.id);
+        }
+        if accepts_psk(Offer::new(&hello)) {
+            layer.record_message(&message);
+            let transcript_hash = layer.transcript_hash(crypto, hash)?;
+            let secret = schedule.derive(b"res master", &transcript_hash)?;
+            queue_ticket(layer, params, suite, &secret, server_name.clone(), &peer)?;
+        }
+    }
     layer.clear_transcript();
 
     Ok(Session {
         version: ProtocolVersion::TLS_1_3,
         suite,
-        group: share.group,
+        group: Some(share.group),
         protocol,
         server_name,
-        peer_certificates,
+        peer,
         exporter: Exporter::Tls13(exporter),
         traffic: Some(TrafficSecrets { read, write }),
+        tickets: None,
+        cached: None,
         is_client: false,
     })
+}
+
+// 伺服器證明身分的方式
+enum Authentication<'p> {
+    Certificate(&'p TlsCredentials, SignatureScheme),
+    PreSharedKey(SelectedPsk),
+}
+
+// 選中的 PSK 與它在用戶端清單裡的位置
+struct SelectedPsk {
+    index: u16,
+    source: PskSource,
+}
+
+enum PskSource {
+    External(PreSharedKey),
+    Ticket(Arc<StoredSession>),
+}
+
+impl PskSource {
+    fn hash(&self) -> TlsHash {
+        match self {
+            Self::External(key) => key.hash(),
+            Self::Ticket(session) => session.suite.hash,
+        }
+    }
+
+    fn secret(&self) -> &[u8] {
+        match self {
+            Self::External(key) => key.key(),
+            Self::Ticket(session) => &session.secret,
+        }
+    }
+}
+
+fn accepts_psk(offer: Offer<'_>) -> bool {
+    offer
+        .psk_modes()
+        .is_some_and(|modes| modes.contains(&PSK_DHE_KE))
+}
+
+// 有認得的 PSK 就用，省下憑證；沒有才選憑證
+fn select<'p>(
+    params: &'p TlsServerParams,
+    offer: Offer<'_>,
+    server_name: Option<&str>,
+    suites: &[&'static CipherSuiteInfo],
+) -> Result<(&'static CipherSuiteInfo, Authentication<'p>), TlsError> {
+    if offer.psks().is_some() && offer.psk_modes().is_none() {
+        return Err(MISSING_EXTENSION);
+    }
+    if accepts_psk(offer)
+        && let Some(psk) = find_psk(params, offer, server_name, suites)
+        && let Some(suite) = suites.iter().find(|suite| suite.hash == psk.source.hash())
+    {
+        return Ok((suite, Authentication::PreSharedKey(psk)));
+    }
+    if !params.credentials().is_empty() && offer.schemes().is_none() {
+        return Err(MISSING_EXTENSION);
+    }
+    suites
+        .iter()
+        .find_map(|suite| {
+            let (credentials, scheme) = offer.select_credentials(params, server_name, suite)?;
+            Some((*suite, Authentication::Certificate(credentials, scheme)))
+        })
+        .ok_or(TlsError::failure(
+            "no common cipher suite and way to authenticate",
+        ))
+}
+
+// 用戶端清單裡第一把認得、hash 有 suite 可以搭配的 PSK
+fn find_psk(
+    params: &TlsServerParams,
+    offer: Offer<'_>,
+    server_name: Option<&str>,
+    suites: &[&'static CipherSuiteInfo],
+) -> Option<SelectedPsk> {
+    let identities = offer.psks()?.identities.iter().take(MAX_IDENTITIES);
+    (0..).zip(identities).find_map(|(index, entry)| {
+        let ticket = params
+            .sessions()
+            .and_then(|sessions| sessions.get(&entry.identity))
+            .filter(|session| {
+                session.version == ProtocolVersion::TLS_1_3
+                    && session.server_name.as_deref() == server_name
+                    && still_trusted(params, session)
+            });
+        let source = match ticket {
+            Some(session) => PskSource::Ticket(session),
+            None => PskSource::External(
+                params
+                    .pre_shared_keys()?
+                    .find(&entry.identity)
+                    .filter(PreSharedKey::is_usable)?,
+            ),
+        };
+        suites
+            .iter()
+            .any(|suite| suite.hash == source.hash())
+            .then_some(SelectedPsk { index, source })
+    })
+}
+
+// 用戶端以 binder 證明持有 PSK；transcript 的最後一則就是帶著它的 ClientHello
+fn check_binder(
+    crypto: &TlsCrypto,
+    transcript: &[u8],
+    hello: &ClientHello,
+    psk: &SelectedPsk,
+) -> Result<(), TlsError> {
+    let offer = Offer::new(hello).psks().ok_or(MISSING_EXTENSION)?;
+    let (keys, proofs) = (offer.identities.len(), offer.binders.len());
+    if keys != proofs {
+        return Err(TlsError::illegal("PSK identities and binders do not match"));
+    }
+    let hash = psk.source.hash();
+    let covered = &transcript[..transcript.len() - offer.binders_len()];
+    let expected = psk_binder(
+        crypto,
+        hash,
+        psk.source.secret(),
+        matches!(psk.source, PskSource::External(_)),
+        &hash.digest(crypto, covered)?,
+    )?;
+    if tc_constant_time::fixed_time_eq(&offer.binders[usize::from(psk.index)], &expected) {
+        Ok(())
+    } else {
+        Err(TlsError::fatal(
+            AlertDescription::DECRYPT_ERROR,
+            "the client's PSK binder does not verify",
+        ))
+    }
+}
+
+// 排進佇列而不送出：用戶端可能送完資料就關閉，這時候多送只會引來 TCP 重設，害還沒讀的資料不見。
+// 下一次寫入時會一起送
+fn queue_ticket<S: Write>(
+    layer: &mut HandshakeLayer<S>,
+    params: &TlsServerParams,
+    suite: &'static CipherSuiteInfo,
+    resumption_master_secret: &[u8],
+    server_name: Option<String>,
+    peer: &Peer,
+) -> Result<(), TlsError> {
+    let Some(sessions) = params.sessions() else {
+        return Ok(());
+    };
+    let crypto = params.settings().crypto();
+    let [a, b, c, d, ..] = crypto.random()?;
+    let ticket = NewSessionTicket {
+        lifetime: sessions.lifetime().as_secs() as u32,
+        age_add: u32::from_be_bytes([a, b, c, d]),
+        // 每條連線只給一張，nonce 不會重複
+        nonce: vec![0],
+        ticket: crypto.random()?.to_vec(),
+    };
+    let secret = resumption_psk(crypto, suite.hash, resumption_master_secret, &ticket.nonce)?;
+    layer.queue_post_handshake(HandshakeType::NEW_SESSION_TICKET, &ticket.encode()?)?;
+    sessions.put(StoredSession {
+        version: ProtocolVersion::TLS_1_3,
+        suite,
+        secret,
+        id: ticket.ticket,
+        is_ticket: true,
+        age_add: ticket.age_add,
+        server_name,
+        peer_certificates: peer.certificates.clone(),
+        psk_identity: peer.psk_identity.clone(),
+        created: Instant::now(),
+        lifetime: sessions.lifetime(),
+    });
+    Ok(())
 }
 
 fn server_hello(

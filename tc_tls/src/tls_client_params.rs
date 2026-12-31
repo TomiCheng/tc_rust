@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
-use crate::{CertificateVerifier, TlsCredentials, TlsSettings};
+use crate::{CertificateVerifier, PreSharedKey, TlsClientSessions, TlsCredentials, TlsSettings};
 
 /// 用戶端握手的參數。
 #[derive(Clone)]
 pub struct TlsClientParams {
     settings: TlsSettings,
     server_name: String,
-    verifier: Arc<dyn CertificateVerifier>,
+    verifier: Option<Arc<dyn CertificateVerifier>>,
     credentials: Option<TlsCredentials>,
+    pre_shared_keys: Vec<PreSharedKey>,
+    sessions: Option<Arc<TlsClientSessions>>,
 }
 
 impl TlsClientParams {
@@ -17,11 +19,38 @@ impl TlsClientParams {
     /// `server_name` 是 ASCII 的 DNS 名稱或 IP 位址；IP 位址只用來比對憑證，不會放進 SNI。常數時間。
     pub fn new(server_name: impl Into<String>, verifier: Arc<dyn CertificateVerifier>) -> Self {
         Self {
+            verifier: Some(verifier),
+            ..Self::with_pre_shared_keys_only(server_name, Vec::new())
+        }
+    }
+
+    /// 只以預先共享金鑰互相驗證；伺服器改用憑證時握手失敗。
+    ///
+    /// TLS 1.3 會提出全部的金鑰，TLS 1.2 只能提出第一把。常數時間。
+    pub fn with_pre_shared_keys_only(
+        server_name: impl Into<String>,
+        pre_shared_keys: Vec<PreSharedKey>,
+    ) -> Self {
+        Self {
             settings: TlsSettings::default(),
             server_name: server_name.into(),
-            verifier,
+            verifier: None,
             credentials: None,
+            pre_shared_keys,
+            sessions: None,
         }
+    }
+
+    /// 除了憑證之外，也提出預先共享金鑰，由伺服器決定用哪一種。常數時間。
+    pub fn with_pre_shared_keys(mut self, pre_shared_keys: Vec<PreSharedKey>) -> Self {
+        self.pre_shared_keys = pre_shared_keys;
+        self
+    }
+
+    /// 記住 session 並在下次連線時恢復；沒有設定就每次都做完整的握手。常數時間。
+    pub fn with_sessions(mut self, sessions: Arc<TlsClientSessions>) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 
     /// 換掉協商設定。常數時間。
@@ -44,11 +73,19 @@ impl TlsClientParams {
         &self.server_name
     }
 
-    pub(crate) fn verifier(&self) -> &dyn CertificateVerifier {
-        &*self.verifier
+    pub(crate) fn verifier(&self) -> Option<&dyn CertificateVerifier> {
+        self.verifier.as_deref()
     }
 
     pub(crate) fn credentials(&self) -> Option<&TlsCredentials> {
         self.credentials.as_ref()
+    }
+
+    pub(crate) fn pre_shared_keys(&self) -> &[PreSharedKey] {
+        &self.pre_shared_keys
+    }
+
+    pub(crate) fn sessions(&self) -> Option<&Arc<TlsClientSessions>> {
+        self.sessions.as_ref()
     }
 }

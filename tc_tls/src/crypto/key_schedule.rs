@@ -38,7 +38,7 @@ pub(crate) fn derive_secret(
     expand_label(crypto, hash, secret, label, transcript_hash, hash.size())
 }
 
-// RFC 8446 第 7.1 節的金鑰排程；沒有 PSK，所以由全零的輸入開始
+// RFC 8446 第 7.1 節的金鑰排程；沒有 PSK 時由全零的輸入開始
 pub(crate) struct KeySchedule {
     crypto: TlsCrypto,
     hash: TlsHash,
@@ -46,12 +46,16 @@ pub(crate) struct KeySchedule {
 }
 
 impl KeySchedule {
-    pub(crate) fn early(crypto: &TlsCrypto, hash: TlsHash) -> Result<Self, TlsError> {
+    pub(crate) fn early(
+        crypto: &TlsCrypto,
+        hash: TlsHash,
+        psk: Option<&[u8]>,
+    ) -> Result<Self, TlsError> {
         let zeros = vec![0; hash.size()];
         Ok(Self {
             crypto: crypto.clone(),
             hash,
-            secret: hash.hmac(crypto, &zeros, &zeros)?,
+            secret: hash.hmac(crypto, &zeros, psk.unwrap_or(&zeros))?,
         })
     }
 
@@ -112,4 +116,39 @@ pub(crate) fn finished_verify_data(
 ) -> Result<Secret, TlsError> {
     let key = expand_label(crypto, hash, traffic_secret, b"finished", b"", hash.size())?;
     hash.hmac(crypto, &key, transcript_hash)
+}
+
+// RFC 8446 第 4.2.11.2 節：證明持有 PSK 的 MAC，涵蓋截到 binder 之前的 ClientHello
+pub(crate) fn psk_binder(
+    crypto: &TlsCrypto,
+    hash: TlsHash,
+    psk: &[u8],
+    external: bool,
+    transcript_hash: &[u8],
+) -> Result<Secret, TlsError> {
+    let label: &[u8] = if external {
+        b"ext binder"
+    } else {
+        b"res binder"
+    };
+    let empty = hash.digest(crypto, b"")?;
+    let key = KeySchedule::early(crypto, hash, Some(psk))?.derive(label, &empty)?;
+    finished_verify_data(crypto, hash, &key, transcript_hash)
+}
+
+// RFC 8446 第 4.6.1 節：每張 ticket 以自己的 nonce 得到不同的 PSK
+pub(crate) fn resumption_psk(
+    crypto: &TlsCrypto,
+    hash: TlsHash,
+    resumption_master_secret: &[u8],
+    nonce: &[u8],
+) -> Result<Secret, TlsError> {
+    expand_label(
+        crypto,
+        hash,
+        resumption_master_secret,
+        b"resumption",
+        nonce,
+        hash.size(),
+    )
 }

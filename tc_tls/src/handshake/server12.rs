@@ -1,20 +1,30 @@
 use std::io::{Read, Write};
+use std::sync::Arc;
+use std::time::Instant;
 
-use super::certificates::{check_finished, verify_signed};
+use super::certificates::verify_signed;
 use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
     DOWNGRADE_TO_TLS12, ServerHello, ServerKeyExchange, SignedData, decode_certificates,
     encode_certificates, encode_schemes, encode_selected_protocol,
 };
-use super::server::{Offer, Selection};
-use super::session::Session;
+use super::secrets12::Secrets12;
+use super::server::{Offer, still_trusted};
+use super::session::{Peer, Session};
 use crate::codec::{Reader, put_vec16};
 use crate::crypto::{
-    EphemeralKey, Exporter, KeyBlock, finished_verify_data_12, master_secret, sign,
+    CipherSuiteInfo, EphemeralKey, Secret, SuiteAuthentication, master_secret,
+    psk_pre_master_secret, sign,
 };
-use crate::protocol::{ClientHelloExtension, ExtensionType, HandshakeType, NamedGroup};
-use crate::{CipherSuite, ClientHello, ProtocolVersion, TlsError, TlsServerParams};
+use crate::protocol::{
+    ClientHelloExtension, ExtensionType, HandshakeType, NamedGroup, SignatureScheme,
+};
+use crate::sessions::{CachedSession, StoredSession};
+use crate::{
+    CipherSuite, ClientHello, PreSharedKey, PreSharedKeyStore, ProtocolVersion, TlsCredentials,
+    TlsError, TlsServerParams, TlsServerSessions,
+};
 
 // CertificateRequest 的憑證種類：ecdsa_sign（也代表 EdDSA）與 rsa_sign
 const CLIENT_CERTIFICATE_TYPES: [u8; 3] = [2, 64, 1];
@@ -43,15 +53,29 @@ pub(super) fn accept12<S: Read + Write>(
         ));
     }
     let server_name = offer.server_name()?;
-    let group = select_group(params, offer)?;
-    let Selection {
-        suite,
-        credentials,
-        scheme,
-    } = offer.select_suite(params, server_name.as_deref(), false)?;
-    let hash = suite.hash;
     let protocol = offer.select_protocol(params)?;
     let extended_master_secret = offer.has(ExtensionType::EXTENDED_MASTER_SECRET);
+    let resumed = find_session(params, hello, server_name.as_deref());
+    // 原本的 session 有 extended master secret，用戶端現在卻不提，必須中止（RFC 7627 第 5.3 節）
+    if resumed.is_some() && !extended_master_secret {
+        return Err(TlsError::failure(
+            "the resumed session lost its extended master secret",
+        ));
+    }
+    let (suite, authentication) = match &resumed {
+        Some(session) => (session.suite, None),
+        None => {
+            let (suite, authentication) = select_suite(params, offer, server_name.as_deref())?;
+            (suite, Some((authentication, select_group(params, offer)?)))
+        }
+    };
+    let hash = suite.hash;
+    let session_id = match (&resumed, params.sessions()) {
+        (Some(session), _) => session.id.clone(),
+        // 沒有 extended master secret 的 session 不恢復
+        (None, Some(_)) if extended_master_secret => crypto.random()?.to_vec(),
+        _ => Vec::new(),
+    };
 
     // ServerHello
     let client_random = hello.random;
@@ -79,23 +103,73 @@ pub(super) fn accept12<S: Read + Write>(
     let answer = ServerHello {
         legacy_version: ProtocolVersion::TLS_1_2,
         random: server_random,
-        // 不提供 session 恢復
-        session_id: Vec::new(),
+        session_id: session_id.clone(),
         cipher_suite: suite.suite,
         extensions,
     };
     layer.queue_message(HandshakeType::SERVER_HELLO, &answer.encode()?)?;
-    let body = encode_certificates(credentials.chain(), false)?;
-    layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
+    let cached = |sessions: &Arc<TlsServerSessions>| {
+        CachedSession::Server(sessions.clone(), session_id.clone())
+    };
 
-    // 簽過的 ECDHE 參數
+    let Some((authentication, group)) = authentication else {
+        // 恢復：直接由原本的 master secret 換上金鑰，伺服器先送 Finished
+        let session = resumed.ok_or(TlsError::internal("no session to resume"))?;
+        let secrets = Secrets12 {
+            crypto,
+            suite,
+            master_secret: Secret::new(session.secret.to_vec()),
+            client_random,
+            server_random,
+        };
+        let keys = secrets.keys()?;
+        secrets.send_finished(layer, false, keys.server_write)?;
+        secrets.read_finished(layer, true, keys.client_write)?;
+        layer.clear_transcript();
+        return Ok(Session {
+            version: ProtocolVersion::TLS_1_2,
+            suite,
+            group: None,
+            protocol,
+            server_name,
+            peer: Peer {
+                certificates: session.peer_certificates.clone(),
+                psk_identity: session.psk_identity.clone(),
+                resumed: true,
+            },
+            exporter: secrets.into_exporter(extended_master_secret),
+            traffic: None,
+            tickets: None,
+            cached: params.sessions().map(cached),
+            is_client: false,
+        });
+    };
+
+    // 簽過的 ECDHE 參數；PSK 的 suite 不簽，前面多一個空的提示
     let key = EphemeralKey::generate(crypto, group)?;
-    let mut body = ServerKeyExchange::encode_params(group, key.public())?;
-    let content = [&client_random[..], &server_random[..], &body].concat();
-    let signature = sign(crypto, scheme, credentials.private_key(), &content)?;
-    SignedData { scheme, signature }.encode(&mut body)?;
+    let exchange = ServerKeyExchange::encode_params(group, key.public())?;
+    let mut body = Vec::new();
+    match authentication {
+        Authentication::Certificate(credentials, scheme) => {
+            let chain = encode_certificates(credentials.chain(), false)?;
+            layer.queue_message(HandshakeType::CERTIFICATE, &chain)?;
+            let content = [&client_random[..], &server_random[..], &exchange].concat();
+            let signature = sign(crypto, scheme, credentials.private_key(), &content)?;
+            body.extend(exchange);
+            SignedData { scheme, signature }.encode(&mut body)?;
+        }
+        Authentication::PreSharedKey(_) => {
+            put_vec16(&mut body, &[])?;
+            body.extend(exchange);
+        }
+    }
     layer.queue_message(HandshakeType::SERVER_KEY_EXCHANGE, &body)?;
-    if params.client_verifier().is_some() {
+    // 以 PSK 驗證時不要求憑證（RFC 4279 第 2 節）
+    let verifier = match authentication {
+        Authentication::Certificate(..) => params.client_verifier(),
+        Authentication::PreSharedKey(_) => None,
+    };
+    if verifier.is_some() {
         let mut body = CLIENT_CERTIFICATE_TYPES.to_vec();
         body.extend(encode_schemes(settings.signature_schemes())?);
         put_vec16(&mut body, &[])?;
@@ -105,12 +179,12 @@ pub(super) fn accept12<S: Read + Write>(
     layer.flush()?;
 
     // 用戶端的憑證與金鑰交換
-    let mut peer_certificates = Vec::new();
-    if let Some(verifier) = params.client_verifier() {
+    let mut peer = Peer::default();
+    if let Some(verifier) = verifier {
         let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
-        peer_certificates = decode_certificates(message.body(), false)?;
-        if !peer_certificates.is_empty() {
-            verifier.verify_client_certificate(&peer_certificates)?;
+        peer.certificates = decode_certificates(message.body(), false)?;
+        if !peer.certificates.is_empty() {
+            verifier.verify_client_certificate(&peer.certificates)?;
         } else if params.is_client_certificate_required() {
             return Err(TlsError::failure("the client sent no certificate"));
         }
@@ -118,20 +192,39 @@ pub(super) fn accept12<S: Read + Write>(
     }
     let message = layer.expect_message(HandshakeType::CLIENT_KEY_EXCHANGE, false)?;
     let mut reader = Reader::new(message.body());
-    let peer = reader.vec8()?;
+    let identity = match authentication {
+        Authentication::Certificate(..) => None,
+        Authentication::PreSharedKey(_) => Some(reader.vec16()?),
+    };
+    let public = reader.vec8()?;
     reader.finish()?;
-    let pre_master_secret = key.agree(crypto, peer)?;
+    let mut pre_master_secret = key.agree(crypto, public)?;
+    if let (Authentication::PreSharedKey(keys), Some(identity)) = (authentication, identity) {
+        // 不認得的名稱用一把亂數金鑰繼續，讓它和金鑰錯誤一樣敗在 Finished，
+        // 對方就試不出有哪些名稱（RFC 4279 第 2 節）
+        let random = Secret::new(crypto.random()?.to_vec());
+        let known = keys.find(identity).filter(PreSharedKey::is_usable);
+        let psk = known.as_ref().map_or(&random, |known| known.key());
+        pre_master_secret = psk_pre_master_secret(&pre_master_secret, psk)?;
+        peer.psk_identity = Some(identity.to_vec());
+    }
     layer.record_message(&message);
     let session_hash = layer.transcript_hash(crypto, hash)?;
-    let master_secret = master_secret(
+    let secrets = Secrets12 {
         crypto,
-        hash,
-        &pre_master_secret,
-        extended_master_secret.then_some(session_hash.as_slice()),
-        &client_random,
-        &server_random,
-    )?;
-    if let Some(certificate) = peer_certificates.first() {
+        suite,
+        master_secret: master_secret(
+            crypto,
+            hash,
+            &pre_master_secret,
+            extended_master_secret.then_some(session_hash.as_slice()),
+            &client_random,
+            &server_random,
+        )?,
+        client_random,
+        server_random,
+    };
+    if let Some(certificate) = peer.certificates.first() {
         let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, false)?;
         let signed = SignedData::decode(message.body())?;
         verify_signed(settings, certificate, &signed, false, layer.transcript())?;
@@ -139,46 +232,90 @@ pub(super) fn accept12<S: Read + Write>(
     }
 
     // 換上金鑰，互換 Finished
-    let keys = KeyBlock::derive(
-        crypto,
-        suite,
-        &master_secret,
-        &client_random,
-        &server_random,
-    )?;
-    layer.expect_change_cipher_spec()?;
-    layer.set_read_cipher(keys.client_write)?;
-    let message = layer.expect_message(HandshakeType::FINISHED, false)?;
-    let transcript_hash = layer.transcript_hash(crypto, hash)?;
-    let expected = finished_verify_data_12(crypto, hash, &master_secret, true, &transcript_hash)?;
-    check_finished(&message, &expected)?;
-    layer.record_message(&message);
-
-    layer.queue_change_cipher_spec()?;
-    layer.records_mut().set_write_cipher(keys.server_write);
-    let transcript_hash = layer.transcript_hash(crypto, hash)?;
-    let verify_data =
-        finished_verify_data_12(crypto, hash, &master_secret, false, &transcript_hash)?;
-    layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
-    layer.flush()?;
+    let keys = secrets.keys()?;
+    secrets.read_finished(layer, true, keys.client_write)?;
+    let sessions = params.sessions().filter(|_| !session_id.is_empty());
+    // 用戶端一收到 Finished 就可能再連進來，所以先存
+    if let Some(sessions) = sessions {
+        sessions.put(StoredSession {
+            version: ProtocolVersion::TLS_1_2,
+            suite,
+            secret: secrets.copy_master_secret(),
+            id: session_id.clone(),
+            is_ticket: false,
+            age_add: 0,
+            server_name: server_name.clone(),
+            peer_certificates: peer.certificates.clone(),
+            psk_identity: peer.psk_identity.clone(),
+            created: Instant::now(),
+            lifetime: sessions.lifetime(),
+        });
+    }
+    secrets.send_finished(layer, false, keys.server_write)?;
     layer.clear_transcript();
 
     Ok(Session {
         version: ProtocolVersion::TLS_1_2,
         suite,
-        group,
+        group: Some(group),
         protocol,
         server_name,
-        peer_certificates,
-        exporter: Exporter::Tls12 {
-            master_secret,
-            client_random,
-            server_random,
-            extended_master_secret,
-        },
+        peer,
+        exporter: secrets.into_exporter(extended_master_secret),
         traffic: None,
+        tickets: None,
+        cached: sessions.map(cached),
         is_client: false,
     })
+}
+
+// 用戶端的 session ID 對應的 session，而且這次的條件也容許恢復；否則做完整的握手
+fn find_session(
+    params: &TlsServerParams,
+    hello: &ClientHello,
+    server_name: Option<&str>,
+) -> Option<Arc<StoredSession>> {
+    params
+        .sessions()?
+        .get(&hello.legacy_session_id)
+        .filter(|session| {
+            session.version == ProtocolVersion::TLS_1_2
+                && session.server_name.as_deref() == server_name
+                && Offer::new(hello)
+                    .common_suites(params, false)
+                    .iter()
+                    .any(|suite| suite.suite == session.suite.suite)
+                && still_trusted(params, session)
+        })
+}
+
+// 伺服器證明身分的方式，由 cipher suite 決定
+#[derive(Clone, Copy)]
+enum Authentication<'p> {
+    Certificate(&'p TlsCredentials, SignatureScheme),
+    PreSharedKey(&'p dyn PreSharedKeyStore),
+}
+
+fn select_suite<'p>(
+    params: &'p TlsServerParams,
+    offer: Offer<'_>,
+    server_name: Option<&str>,
+) -> Result<(&'static CipherSuiteInfo, Authentication<'p>), TlsError> {
+    offer
+        .common_suites(params, false)
+        .into_iter()
+        .find_map(|suite| {
+            let authentication = if suite.authentication == SuiteAuthentication::Psk {
+                Authentication::PreSharedKey(params.pre_shared_keys()?)
+            } else {
+                let (credentials, scheme) = offer.select_credentials(params, server_name, suite)?;
+                Authentication::Certificate(credentials, scheme)
+            };
+            Some((suite, authentication))
+        })
+        .ok_or(TlsError::failure(
+            "no common cipher suite and signature algorithm",
+        ))
 }
 
 // 用戶端以擴充或 SCSV 表示支援 RFC 5746；兩者皆無就拒絕，和 Bouncy Castle 的預設相同

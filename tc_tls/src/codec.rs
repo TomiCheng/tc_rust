@@ -43,6 +43,10 @@ impl<'a> Reader<'a> {
         self.array().map(u16::from_be_bytes)
     }
 
+    pub(crate) fn u32(&mut self) -> Result<u32, TlsError> {
+        self.array().map(u32::from_be_bytes)
+    }
+
     fn u24(&mut self) -> Result<usize, TlsError> {
         let [a, b, c] = self.array()?;
         Ok(u32::from_be_bytes([0, a, b, c]) as usize)

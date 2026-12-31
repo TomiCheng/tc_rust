@@ -60,7 +60,7 @@ fn transcript(messages: &[&str]) -> Vec<u8> {
 
 fn handshake_schedule(crypto: &TlsCrypto) -> KeySchedule {
     let shared = hex("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d");
-    KeySchedule::early(crypto, HASH)
+    KeySchedule::early(crypto, HASH, None)
         .and_then(|schedule| schedule.into_handshake(&shared))
         .unwrap()
 }
@@ -280,7 +280,7 @@ fn every_suite_opens_what_it_sealed_and_rejects_any_change() {
     let pairs: Vec<_> = (0..=u16::MAX)
         .filter_map(|id| find_suite(CipherSuite::from_be_bytes(id.to_be_bytes())))
         .collect();
-    assert_eq!(pairs.len(), 15);
+    assert_eq!(pairs.len(), 20);
     for suite in pairs {
         let cipher = || {
             if suite.is_tls13() {
@@ -326,4 +326,31 @@ fn every_suite_opens_what_it_sealed_and_rejects_any_change() {
         assert!(reader.open(*header, body).is_ok());
         assert!(reader.open(*header, body).is_err());
     }
+}
+
+#[test]
+fn a_session_ticket_of_rfc_8448_resumes_with_the_recorded_binder() {
+    let crypto = TlsCrypto::default();
+    let schedule = handshake_schedule(&crypto).into_master().unwrap();
+    let finished = transcript(&[
+        CLIENT_HELLO,
+        SERVER_HELLO,
+        ENCRYPTED_EXTENSIONS,
+        CERTIFICATE,
+        CERTIFICATE_VERIFY,
+        SERVER_FINISHED,
+        CLIENT_FINISHED,
+    ]);
+    let secret = schedule.derive(b"res master", &finished).unwrap();
+    let psk = resumption_psk(&crypto, HASH, &secret, &[0, 0]).unwrap();
+    assert_eq!(
+        *psk,
+        hex("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3")
+    );
+    // 第 4 節：截到 binder 之前的 ClientHello 的 hash 與它的 binder
+    let hash = hex("63224b2e4573f2d3454ca84b9d009a04f6be9e05711a8396473aefa01e924a14");
+    assert_eq!(
+        *psk_binder(&crypto, HASH, &psk, false, &hash).unwrap(),
+        hex("3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d")
+    );
 }

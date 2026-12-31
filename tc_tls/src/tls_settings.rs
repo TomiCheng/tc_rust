@@ -1,6 +1,8 @@
 use std::io;
 
-use crate::crypto::{TlsCrypto, find_suite, is_supported_group, is_supported_scheme};
+use crate::crypto::{
+    SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
+};
 use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme};
 use crate::{CipherSuite, ProtocolVersion, TlsError};
 
@@ -33,6 +35,9 @@ impl Default for TlsSettings {
                 CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
                 CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
                 CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+                CipherSuite::TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256,
+                CipherSuite::TLS_ECDHE_PSK_WITH_AES_256_GCM_SHA384,
+                CipherSuite::TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256,
             ],
             groups: vec![
                 NamedGroup::X25519,
@@ -123,15 +128,14 @@ impl TlsSettings {
         self.versions.contains(&version)
     }
 
-    // 允許的版本用得到的 cipher suite
-    pub(crate) fn usable_cipher_suites(&self) -> Vec<CipherSuite> {
+    // 允許的版本用得到的 cipher suite。TLS 1.2 的 suite 決定了身分驗證的方式，兩邊都要有對應的東西才行；
+    // TLS 1.3 的不決定
+    pub(crate) fn usable_cipher_suites(&self, certificates: bool, psk: bool) -> Vec<CipherSuite> {
         let usable = |suite: &CipherSuite| {
-            find_suite(*suite).is_some_and(|info| {
-                self.allows(if info.is_tls13() {
-                    ProtocolVersion::TLS_1_3
-                } else {
-                    ProtocolVersion::TLS_1_2
-                })
+            find_suite(*suite).is_some_and(|info| match info.authentication {
+                SuiteAuthentication::Any => self.allows(ProtocolVersion::TLS_1_3),
+                SuiteAuthentication::Psk => psk && self.allows(ProtocolVersion::TLS_1_2),
+                _ => certificates && self.allows(ProtocolVersion::TLS_1_2),
             })
         };
         self.cipher_suites.iter().copied().filter(usable).collect()

@@ -1,23 +1,25 @@
 use std::io::{Read, Write};
 
+use tc_x509::cert::X509Certificate;
+
 use super::certificates::{check_finished, queue_authentication_13, select_scheme, verify_signed};
-use super::client::ClientState;
+use super::client::{ClientPsk, ClientState};
 use super::extensions::Extensions;
 use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{
     ServerHello, SignedData, decode_certificates, decode_schemes, decode_selected_protocol,
     encode_certificates,
 };
-use super::session::{Session, TrafficSecrets};
+use super::session::{Peer, Session, TicketReceiver, TrafficSecrets};
 use crate::codec::Reader;
 use crate::crypto::{
-    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, certificate_verify_content,
+    CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsHash, certificate_verify_content,
     finished_verify_data, traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ExtensionType, HandshakeType, NamedGroup, ProtocolName, SignatureScheme,
 };
-use crate::{ProtocolVersion, TlsError, TlsSettings};
+use crate::{ProtocolVersion, TlsClientParams, TlsError, TlsSettings};
 
 pub(super) fn connect13<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
@@ -32,8 +34,18 @@ pub(super) fn connect13<S: Read + Write>(
     let offered = state.offered_extensions();
     hello.extensions.check(
         &offered,
-        &[ExtensionType::SUPPORTED_VERSIONS, ExtensionType::KEY_SHARE],
+        &[
+            ExtensionType::SUPPORTED_VERSIONS,
+            ExtensionType::KEY_SHARE,
+            ExtensionType::PRE_SHARED_KEY,
+        ],
     )?;
+    let psk = selected_psk(&state.psks, hello, suite)?;
+    if psk.is_none() && state.params.verifier().is_none() {
+        return Err(TlsError::failure(
+            "the server did not accept any pre-shared key",
+        ));
+    }
 
     // 協商金鑰，換上握手金鑰
     let share = hello
@@ -54,7 +66,8 @@ pub(super) fn connect13<S: Read + Write>(
             "the server chose a group without a key share",
         ))?;
     let shared_secret = key.agree(crypto, peer)?;
-    let schedule = KeySchedule::early(crypto, hash)?.into_handshake(&shared_secret)?;
+    let schedule = KeySchedule::early(crypto, hash, psk.map(ClientPsk::secret))?
+        .into_handshake(&shared_secret)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let client_secret = schedule.derive(b"c hs traffic", &transcript_hash)?;
     let server_secret = schedule.derive(b"s hs traffic", &transcript_hash)?;
@@ -71,31 +84,32 @@ pub(super) fn connect13<S: Read + Write>(
     let protocol = read_encrypted_extensions(message.body(), &offered, settings)?;
     layer.record_message(&message);
 
-    let mut message = layer.next_message(true)?;
-    let mut requested = None;
-    if message.kind() == HandshakeType::CERTIFICATE_REQUEST {
-        requested = Some(read_certificate_request(message.body())?);
-        layer.record_message(&message);
-        message = layer.next_message(true)?;
-    }
-    expect(&message, HandshakeType::CERTIFICATE)?;
-    let chain = decode_certificates(message.body(), true)?;
-    // 伺服器的憑證鏈不可以是空的（RFC 8446 第 4.4.2.4 節）
-    let certificate = chain
-        .first()
-        .ok_or(TlsError::decode("the server sent no certificate"))?;
-    state
-        .params
-        .verifier()
-        .verify_server_certificate(&chain, state.params.server_name())?;
-    layer.record_message(&message);
-
-    let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
-    let content =
-        certificate_verify_content(SignedBy::Server, &layer.transcript_hash(crypto, hash)?);
-    let signed = SignedData::decode(message.body())?;
-    verify_signed(settings, certificate, &signed, true, &content)?;
-    layer.record_message(&message);
+    let (peer, requested) = match psk {
+        // PSK 本身就證明了身分，後面直接是 Finished
+        Some(ClientPsk::External(key)) => (
+            Peer {
+                psk_identity: Some(key.identity().to_vec()),
+                ..Peer::default()
+            },
+            None,
+        ),
+        Some(ClientPsk::Ticket(session)) => (
+            Peer {
+                certificates: session.peer_certificates.clone(),
+                psk_identity: session.psk_identity.clone(),
+                resumed: true,
+            },
+            None,
+        ),
+        None => {
+            let (certificates, requested) = read_server_authentication(layer, state.params, hash)?;
+            let peer = Peer {
+                certificates,
+                ..Peer::default()
+            };
+            (peer, requested)
+        }
+    };
 
     let message = layer.expect_message(HandshakeType::FINISHED, true)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
@@ -132,6 +146,15 @@ pub(super) fn connect13<S: Read + Write>(
     let verify_data = finished_verify_data(crypto, hash, &client_secret, &transcript_hash)?;
     layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
     layer.flush()?;
+    let mut tickets = None;
+    if let Some(sessions) = state.params.sessions() {
+        let transcript_hash = layer.transcript_hash(crypto, hash)?;
+        tickets = Some(TicketReceiver {
+            sessions: sessions.clone(),
+            key: state.session_key,
+            resumption_master_secret: schedule.derive(b"res master", &transcript_hash)?,
+        });
+    }
     layer
         .records_mut()
         .set_write_cipher(traffic_cipher(crypto, suite, &write)?);
@@ -140,14 +163,75 @@ pub(super) fn connect13<S: Read + Write>(
     Ok(Session {
         version: ProtocolVersion::TLS_1_3,
         suite,
-        group,
+        group: Some(group),
         protocol,
         server_name: None,
-        peer_certificates: chain,
+        peer,
         exporter: Exporter::Tls13(exporter),
         traffic: Some(TrafficSecrets { read, write }),
+        tickets,
+        cached: None,
         is_client: true,
     })
+}
+
+// 伺服器選的 PSK；沒有這個擴充就是改用憑證
+fn selected_psk<'a>(
+    psks: &'a [ClientPsk],
+    hello: &ServerHello,
+    suite: &CipherSuiteInfo,
+) -> Result<Option<&'a ClientPsk>, TlsError> {
+    let Some(data) = hello.extensions.get(ExtensionType::PRE_SHARED_KEY) else {
+        return Ok(None);
+    };
+    let mut reader = Reader::new(data);
+    let index = reader.u16()?;
+    reader.finish()?;
+    psks.get(usize::from(index))
+        .filter(|psk| psk.hash() == suite.hash)
+        .map(Some)
+        .ok_or(TlsError::illegal(
+            "the server chose an unsuitable pre-shared key",
+        ))
+}
+
+// 伺服器的憑證鏈，與它要求用戶端憑證時接受的簽章演算法
+type ServerAuthentication = (Vec<X509Certificate>, Option<Vec<SignatureScheme>>);
+
+fn read_server_authentication<S: Read>(
+    layer: &mut HandshakeLayer<S>,
+    params: &TlsClientParams,
+    hash: TlsHash,
+) -> Result<ServerAuthentication, TlsError> {
+    let settings = params.settings();
+    let verifier = params
+        .verifier()
+        .ok_or(TlsError::internal("no certificate verifier"))?;
+    let mut message = layer.next_message(true)?;
+    let mut requested = None;
+    if message.kind() == HandshakeType::CERTIFICATE_REQUEST {
+        requested = Some(read_certificate_request(message.body())?);
+        layer.record_message(&message);
+        message = layer.next_message(true)?;
+    }
+    expect(&message, HandshakeType::CERTIFICATE)?;
+    let chain = decode_certificates(message.body(), true)?;
+    // 伺服器的憑證鏈不可以是空的（RFC 8446 第 4.4.2.4 節）
+    let certificate = chain
+        .first()
+        .ok_or(TlsError::decode("the server sent no certificate"))?;
+    verifier.verify_server_certificate(&chain, params.server_name())?;
+    layer.record_message(&message);
+
+    let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
+    let content = certificate_verify_content(
+        SignedBy::Server,
+        &layer.transcript_hash(settings.crypto(), hash)?,
+    );
+    let signed = SignedData::decode(message.body())?;
+    verify_signed(settings, certificate, &signed, true, &content)?;
+    layer.record_message(&message);
+    Ok((chain, requested))
 }
 
 pub(super) fn expect(message: &Message, kind: HandshakeType) -> Result<(), TlsError> {

@@ -8,17 +8,23 @@
 //! # 支援範圍
 //!
 //! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 TLS 1.2 以 ECDHE 搭配 ECDSA、
-//! EdDSA 或 RSA 簽章的 GCM、CCM 與 ChaCha20-Poly1305。群組有 X25519、X448 與 P-256、P-384、P-521。
+//! EdDSA、RSA 簽章或預先共享金鑰的 GCM、CCM 與 ChaCha20-Poly1305。群組有 X25519、X448 與 P-256、
+//! P-384、P-521。
 //!
-//! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、PSK、SRP、session 恢復與 0-RTT、
+//! 身分以憑證或 [`PreSharedKey`] 證明。[`TlsClientSessions`] 與 [`TlsServerSessions`] 讓之後的連線
+//! 恢復 session：TLS 1.3 用 ticket，TLS 1.2 用 session ID，用戶端另外支援 RFC 5077 的 ticket。
+//! TLS 1.3 恢復時一律再做一次 ECDHE；TLS 1.2 的恢復沿用原本的 master secret，沒有新的前向保密。
+//!
+//! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、0-RTT、
 //! 重新協商、握手後的用戶端驗證、OCSP stapling，以及後量子的群組。
 //!
 //! # 側通道
 //!
-//! 秘密的運算都交給 `tc_algo`，Finished 以常數時間比對。下面幾項攔不住：
+//! 秘密的運算都交給 `tc_algo`，Finished 與 PSK 的 binder 以常數時間比對。下面幾項攔不住：
 //!
 //! - 記錄的長度與時間點看得出應用資料的長度與節奏；送出的記錄不補零。
 //! - 收到 TLS 1.3 記錄時，去掉補零的時間隨補零的長度而變。
+//! - 查 session 與預先共享金鑰的時間，看得出名稱是否存在；TLS 1.3 的警示也看得出來。
 //! - 協商、憑證與簽章驗證的時間隨公開的內容而變。
 //! - 演算法工廠取得的參數與輸出有些是一般的 `Vec`，不保證清除。
 
@@ -28,9 +34,11 @@ mod codec;
 mod crypto;
 mod error;
 mod handshake;
+mod pre_shared_key;
 pub mod protocol;
 mod protocol_version;
 mod record_stream;
+mod sessions;
 mod tls_client_params;
 mod tls_credentials;
 mod tls_server_params;
@@ -43,7 +51,9 @@ pub use cipher_suite::CipherSuite;
 pub use client_hello::ClientHello;
 pub use crypto::TlsCrypto;
 pub use error::TlsError;
+pub use pre_shared_key::{PreSharedKey, PreSharedKeyStore};
 pub use protocol_version::ProtocolVersion;
+pub use sessions::{TlsClientSessions, TlsServerSessions};
 pub use tls_client_params::TlsClientParams;
 pub use tls_credentials::TlsCredentials;
 pub use tls_server_params::TlsServerParams;

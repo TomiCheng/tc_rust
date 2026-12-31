@@ -93,8 +93,8 @@ fn every_group_agrees_on_a_secret_in_both_versions() {
                 &client_params().with_settings(settings.clone()),
                 &server_params(Key::Ed25519).with_settings(settings),
             );
-            assert_eq!(client.named_group(), group);
-            assert_eq!(server.named_group(), group);
+            assert_eq!(client.named_group(), Some(group));
+            assert_eq!(server.named_group(), Some(group));
             exchange(&mut client, &mut server);
         }
     }
@@ -158,7 +158,7 @@ fn a_missing_key_share_is_recovered_with_hello_retry_request() {
         .with_settings(TlsSettings::default().with_groups(vec![NamedGroup::SECP384R1]));
     let (mut client, mut server) = connected(&client, &server);
     assert_eq!(client.protocol_version(), ProtocolVersion::TLS_1_3);
-    assert_eq!(client.named_group(), NamedGroup::SECP384R1);
+    assert_eq!(client.named_group(), Some(NamedGroup::SECP384R1));
     exchange(&mut client, &mut server);
 }
 

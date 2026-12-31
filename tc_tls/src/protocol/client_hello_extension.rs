@@ -1,8 +1,8 @@
 use std::io::{self, Read, Write};
 
 use super::{
-    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, ProtocolNameList, ServerNameList,
-    SignatureScheme,
+    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, OfferedPsks, ProtocolNameList,
+    PskIdentity, ServerNameList, SignatureScheme,
 };
 use crate::codec::{Reader, put_vec8, put_vec16};
 use crate::{ProtocolVersion, TlsError, TlsRead, TlsWrite};
@@ -34,6 +34,12 @@ pub enum ClientHelloExtension {
     KeyShare(Vec<KeyShareEntry>),
     /// 安全重新協商的資料，第一次握手是空的（RFC 5746）。
     RenegotiationInfo(Vec<u8>),
+    /// 要恢復的 TLS 1.2 ticket；空的表示支援但還沒有（RFC 5077）。
+    SessionTicket(Vec<u8>),
+    /// 用戶端接受的 PSK 用法；1 是 `psk_dhe_ke`（RFC 8446 第 4.2.9 節）。
+    PskKeyExchangeModes(Vec<u8>),
+    /// 預先共享金鑰，必須是最後一個擴充（RFC 8446 第 4.2.11 節）。
+    PreSharedKey(OfferedPsks),
     /// An extension with an opaque payload.
     Raw {
         extension_type: ExtensionType,
@@ -59,6 +65,9 @@ impl ClientHelloExtension {
             Self::Cookie(_) => ExtensionType::COOKIE,
             Self::KeyShare(_) => ExtensionType::KEY_SHARE,
             Self::RenegotiationInfo(_) => ExtensionType::RENEGOTIATION_INFO,
+            Self::SessionTicket(_) => ExtensionType::SESSION_TICKET,
+            Self::PskKeyExchangeModes(_) => ExtensionType::PSK_KEY_EXCHANGE_MODES,
+            Self::PreSharedKey(_) => ExtensionType::PRE_SHARED_KEY,
             Self::Raw { extension_type, .. } => *extension_type,
         }
     }
@@ -79,6 +88,9 @@ impl ClientHelloExtension {
                 2 + entries.sum::<usize>()
             }
             Self::RenegotiationInfo(data) => 1 + data.len(),
+            Self::SessionTicket(ticket) => ticket.len(),
+            Self::PskKeyExchangeModes(modes) => 1 + modes.len(),
+            Self::PreSharedKey(offer) => offer.encoded_len(),
             Self::Raw { data, .. } => data.len(),
         }
     }
@@ -112,6 +124,13 @@ impl ClientHelloExtension {
                     .and_then(|()| put_vec16(&mut payload, &list))
             }
             Self::RenegotiationInfo(data) => put_vec8(&mut payload, data),
+            // ticket 就是整個內容，沒有長度前綴（RFC 5077 第 3.2 節）
+            Self::SessionTicket(ticket) => {
+                payload.extend_from_slice(ticket);
+                Ok(())
+            }
+            Self::PskKeyExchangeModes(modes) => put_vec8(&mut payload, modes),
+            Self::PreSharedKey(offer) => encode_psks(&mut payload, offer),
             _ => return None,
         };
         Some(result.map(|()| payload))
@@ -150,11 +169,56 @@ impl ClientHelloExtension {
                 Self::KeyShare(entries)
             }
             ExtensionType::RENEGOTIATION_INFO => Self::RenegotiationInfo(reader.vec8()?.to_vec()),
+            ExtensionType::SESSION_TICKET => {
+                Self::SessionTicket(reader.take(payload.len())?.to_vec())
+            }
+            ExtensionType::PSK_KEY_EXCHANGE_MODES => {
+                Self::PskKeyExchangeModes(nonempty(reader.vec8()?)?.to_vec())
+            }
+            ExtensionType::PRE_SHARED_KEY => Self::PreSharedKey(decode_psks(&mut reader)?),
             _ => return Ok(None),
         };
         reader.finish()?;
         Ok(Some(extension))
     }
+}
+
+fn encode_psks(out: &mut Vec<u8>, offer: &OfferedPsks) -> Result<(), TlsError> {
+    let mut identities = Vec::new();
+    for entry in &offer.identities {
+        put_vec16(&mut identities, &entry.identity)?;
+        identities.extend(entry.obfuscated_ticket_age.to_be_bytes());
+    }
+    put_vec16(out, &identities)?;
+    let mut binders = Vec::new();
+    for binder in &offer.binders {
+        put_vec8(&mut binders, binder)?;
+    }
+    put_vec16(out, &binders)
+}
+
+fn decode_psks(reader: &mut Reader<'_>) -> Result<OfferedPsks, TlsError> {
+    let mut list = Reader::new(nonempty(reader.vec16()?)?);
+    let mut identities = Vec::new();
+    while !list.is_empty() {
+        identities.push(PskIdentity {
+            identity: nonempty(list.vec16()?)?.to_vec(),
+            obfuscated_ticket_age: list.u32()?,
+        });
+    }
+    let mut list = Reader::new(nonempty(reader.vec16()?)?);
+    let mut binders = Vec::new();
+    while !list.is_empty() {
+        let binder = list.vec8()?;
+        if binder.len() < 32 {
+            return Err(TlsError::decode("PSK binder is too short"));
+        }
+        binders.push(binder.to_vec());
+    }
+    Ok(OfferedPsks {
+        identities,
+        binders,
+    })
 }
 
 fn nonempty(bytes: &[u8]) -> Result<&[u8], TlsError> {
@@ -328,6 +392,26 @@ mod tests {
                 ClientHelloExtension::RenegotiationInfo(Vec::new()),
                 b"\xFF\x01\x00\x01\x00",
             ),
+            (
+                ClientHelloExtension::SessionTicket(vec![5, 6]),
+                b"\x00\x23\x00\x02\x05\x06",
+            ),
+            (
+                ClientHelloExtension::PskKeyExchangeModes(vec![1]),
+                b"\x00\x2D\x00\x02\x01\x01",
+            ),
+            (
+                ClientHelloExtension::PreSharedKey(OfferedPsks {
+                    identities: vec![PskIdentity {
+                        identity: vec![7],
+                        obfuscated_ticket_age: 0x01020304,
+                    }],
+                    binders: vec![vec![9; 32]],
+                }),
+                b"\x00\x29\x00\x2C\x00\x07\x00\x01\x07\x01\x02\x03\x04\x00\x21\x20\
+                  \x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\
+                  \x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09",
+            ),
         ] {
             let mut encoded = Vec::new();
             extension.encode(&mut encoded)?;
@@ -348,6 +432,9 @@ mod tests {
             b"\x00\x2B\x00\x04\x02\x03\x04\x00",
             b"\x00\x33\x00\x06\x00\x04\x00\x1D\x00\x00",
             b"\x00\x17\x00\x01\x00",
+            b"\x00\x2D\x00\x01\x00",
+            b"\x00\x29\x00\x04\x00\x00\x00\x00",
+            b"\x00\x29\x00\x0D\x00\x07\x00\x01\x07\x01\x02\x03\x04\x00\x02\x01\x09",
         ] {
             assert_eq!(
                 ClientHelloExtension::decode(&mut input).unwrap_err().kind(),

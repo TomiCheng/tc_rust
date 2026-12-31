@@ -12,9 +12,10 @@ pub(crate) use cipher_suite_info::{CipherSuiteInfo, SuiteAuthentication, find_su
 pub(crate) use exporter::Exporter;
 pub(crate) use key_exchange::{EphemeralKey, is_supported_group};
 pub(crate) use key_schedule::{
-    KeySchedule, finished_verify_data, next_traffic_secret, traffic_cipher,
+    KeySchedule, finished_verify_data, next_traffic_secret, psk_binder, resumption_psk,
+    traffic_cipher,
 };
-pub(crate) use prf::{KeyBlock, finished_verify_data_12, master_secret};
+pub(crate) use prf::{KeyBlock, finished_verify_data_12, master_secret, psk_pre_master_secret};
 pub(crate) use record_cipher::RecordCipher;
 pub(crate) use signatures::{
     KeyKind, SignedBy, certificate_verify_content, is_supported_scheme, sign, verify,

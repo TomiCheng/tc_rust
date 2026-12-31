@@ -1,27 +1,73 @@
 use std::io::{Read, Write};
 use std::net::IpAddr;
+use std::sync::Arc;
 
-use super::client12::connect12;
+use tc_x509::cert::X509Certificate;
+
+use super::client12::{connect12, resume12};
 use super::client13::connect13;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
-    DOWNGRADE_BELOW_TLS12, DOWNGRADE_TO_TLS12, HELLO_RETRY_REQUEST_RANDOM, ServerHello,
+    DOWNGRADE_BELOW_TLS12, DOWNGRADE_TO_TLS12, HELLO_RETRY_REQUEST_RANDOM, PSK_DHE_KE, ServerHello,
 };
 use super::session::Session;
-use crate::codec::Reader;
-use crate::crypto::{CipherSuiteInfo, EphemeralKey, find_suite};
+use crate::codec::{Reader, put_vec24};
+use crate::crypto::{CipherSuiteInfo, EphemeralKey, TlsHash, find_suite, psk_binder};
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
-    NamedGroup, ServerName, ServerNameList,
+    NamedGroup, OfferedPsks, PskIdentity, ServerName, ServerNameList,
 };
+use crate::sessions::{ClientSessionKey, StoredSession};
 use crate::tls_settings::invalid_settings;
-use crate::{ClientHello, ProtocolVersion, TlsClientParams, TlsError, TlsWrite};
+use crate::{ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams, TlsError, TlsWrite};
 
 // 送出 ClientHello 之後的狀態，兩個版本的後續流程共用
 pub(super) struct ClientState<'a> {
     pub(super) params: &'a TlsClientParams,
     pub(super) hello: ClientHello,
     pub(super) key_share: Option<EphemeralKey>,
+    pub(super) session_key: ClientSessionKey,
+    // 依序是 pre_shared_key 擴充裡的每一把
+    pub(super) psks: Vec<ClientPsk>,
+    // ClientHello 提出要恢復的 TLS 1.2 session
+    pub(super) session12: Option<Arc<StoredSession>>,
+}
+
+// 用戶端在 TLS 1.3 提出的一把 PSK
+pub(super) enum ClientPsk {
+    External(PreSharedKey),
+    Ticket(Arc<StoredSession>),
+}
+
+impl ClientPsk {
+    pub(super) fn hash(&self) -> TlsHash {
+        match self {
+            Self::External(key) => key.hash(),
+            Self::Ticket(session) => session.suite.hash,
+        }
+    }
+
+    pub(super) fn secret(&self) -> &[u8] {
+        match self {
+            Self::External(key) => key.key(),
+            Self::Ticket(session) => &session.secret,
+        }
+    }
+
+    fn is_external(&self) -> bool {
+        matches!(self, Self::External(_))
+    }
+
+    fn identity(&self) -> PskIdentity {
+        let (identity, obfuscated_ticket_age) = match self {
+            Self::External(key) => (key.identity(), 0),
+            Self::Ticket(session) => (session.id.as_slice(), session.obfuscated_age()),
+        };
+        PskIdentity {
+            identity: identity.to_vec(),
+            obfuscated_ticket_age,
+        }
+    }
 }
 
 impl ClientState<'_> {
@@ -34,8 +80,47 @@ impl ClientState<'_> {
             .collect()
     }
 
-    fn encode_hello(&self) -> Result<Vec<u8>, TlsError> {
+    // 編碼 ClientHello。有 PSK 時加上 pre_shared_key，它的 binder 涵蓋先前的 transcript 與這則訊息到
+    // binder 之前的部分，所以要先以等長的零編碼一次
+    fn encode_hello(&mut self, transcript: &[u8]) -> Result<Vec<u8>, TlsError> {
+        let crypto = self.params.settings().crypto();
+        let extensions = self.hello.extensions.get_or_insert_default();
+        extensions.retain(|extension| extension.extension_type() != ExtensionType::PRE_SHARED_KEY);
         let mut body = Vec::new();
+        if self.psks.is_empty() {
+            self.hello.encode(&mut body)?;
+            return Ok(body);
+        }
+
+        let mut offer = OfferedPsks {
+            identities: self.psks.iter().map(ClientPsk::identity).collect(),
+            binders: self
+                .psks
+                .iter()
+                .map(|psk| vec![0; psk.hash().size()])
+                .collect(),
+        };
+        extensions.push(ClientHelloExtension::PreSharedKey(offer.clone()));
+        self.hello.encode(&mut body)?;
+        let mut covered = transcript.to_vec();
+        covered.push(HandshakeType::CLIENT_HELLO.as_u8());
+        put_vec24(&mut covered, &body)?;
+        covered.truncate(covered.len() - offer.binders_len());
+        for (psk, binder) in self.psks.iter().zip(&mut offer.binders) {
+            let transcript_hash = psk.hash().digest(crypto, &covered)?;
+            *binder = psk_binder(
+                crypto,
+                psk.hash(),
+                psk.secret(),
+                psk.is_external(),
+                &transcript_hash,
+            )?
+            .to_vec();
+        }
+        if let Some(last) = self.hello.extensions.iter_mut().flatten().last() {
+            *last = ClientHelloExtension::PreSharedKey(offer);
+        }
+        body.clear();
         self.hello.encode(&mut body)?;
         Ok(body)
     }
@@ -61,7 +146,7 @@ pub(crate) fn connect<S: Read + Write>(
     params: &TlsClientParams,
 ) -> Result<Session, TlsError> {
     let mut state = start(params)?;
-    let body = state.encode_hello()?;
+    let body = state.encode_hello(&[])?;
     layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
     layer.flush()?;
 
@@ -70,7 +155,14 @@ pub(crate) fn connect<S: Read + Write>(
     if selected_version(&state, &hello)? != ProtocolVersion::TLS_1_3 {
         let suite = state.check_suite(&hello, false)?;
         layer.record_message(&message);
-        return connect12(layer, state, &hello, suite);
+        // 伺服器以送回同樣的 session ID 表示恢復
+        let resumed =
+            !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id;
+        return if resumed {
+            resume12(layer, state, &hello, suite)
+        } else {
+            connect12(layer, state, &hello, suite)
+        };
     }
 
     // 從這裡起，伺服器可能為了相容送 change_cipher_spec
@@ -84,7 +176,9 @@ pub(crate) fn connect<S: Read + Write>(
     layer.replace_with_message_hash(state.params.settings().crypto(), suite.hash)?;
     layer.record_message(&message);
     retry(&mut state, &hello)?;
-    let body = state.encode_hello()?;
+    // 選定的 suite 用不到的 PSK 就不再提（RFC 8446 第 4.1.4 節）
+    state.psks.retain(|psk| psk.hash() == suite.hash);
+    let body = state.encode_hello(layer.transcript())?;
     let compatible = !state.hello.legacy_session_id.is_empty();
     if compatible {
         layer.queue_change_cipher_spec()?;
@@ -115,6 +209,53 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
     let crypto = settings.crypto();
     let tls13 = settings.allows(ProtocolVersion::TLS_1_3);
     let tls12 = settings.allows(ProtocolVersion::TLS_1_2);
+    let external = params.pre_shared_keys();
+    if !external.iter().all(PreSharedKey::is_usable) {
+        return Err(invalid_settings(
+            "a pre-shared key has an empty or oversized identity or key",
+        ));
+    }
+    if params.verifier().is_none() && external.is_empty() {
+        return Err(invalid_settings(
+            "the client has no way to authenticate the server",
+        ));
+    }
+    let cipher_suites =
+        settings.usable_cipher_suites(params.verifier().is_some(), !external.is_empty());
+    if cipher_suites.is_empty() {
+        return Err(invalid_settings(
+            "no cipher suite fits the way the server is authenticated",
+        ));
+    }
+    let session_key = session_key(params)?;
+    let mut psks = Vec::new();
+    let mut session12 = None;
+    if let Some(sessions) = params.sessions() {
+        if tls13 {
+            let ticket = sessions.take_tls13(&session_key);
+            psks.extend(ticket.map(ClientPsk::Ticket));
+        }
+        if tls12 {
+            session12 = sessions.take_tls12(&session_key);
+        }
+    }
+    if tls13 {
+        psks.extend(external.iter().cloned().map(ClientPsk::External));
+    }
+    // 沒有 suite 可以搭配的 PSK 提了也沒用；過去的 session 要以現在的設定來看仍然可信
+    psks.retain(|psk| {
+        let fits = cipher_suites
+            .iter()
+            .filter_map(|&suite| find_suite(suite))
+            .any(|suite| suite.is_tls13() && suite.hash == psk.hash());
+        fits && match psk {
+            ClientPsk::External(_) => true,
+            ClientPsk::Ticket(session) => still_trusted(params, session),
+        }
+    });
+    let session12 = session12.filter(|session| {
+        cipher_suites.contains(&session.suite.suite) && still_trusted(params, session)
+    });
 
     let mut extensions = Vec::new();
     let name = params.server_name();
@@ -128,6 +269,12 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
         extensions.push(E::ExtendedMasterSecret);
         extensions.push(E::RenegotiationInfo(Vec::new()));
         extensions.push(E::EcPointFormats(vec![0]));
+        if params.sessions().is_some() {
+            let ticket = session12.as_ref().filter(|session| session.is_ticket);
+            extensions.push(E::SessionTicket(
+                ticket.map(|session| session.id.clone()).unwrap_or_default(),
+            ));
+        }
     }
     extensions.push(E::SupportedGroups(settings.groups().to_vec()));
     extensions.push(E::SignatureAlgorithms(
@@ -142,18 +289,24 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
         let key = EphemeralKey::generate(crypto, settings.groups()[0])?;
         extensions.push(E::KeyShare(vec![entry(&key)]));
         key_share = Some(key);
+        // 只做同時有 ECDHE 的 PSK；沒有要用 PSK 就不說，伺服器才不會白送 ticket
+        if params.sessions().is_some() || !psks.is_empty() {
+            extensions.push(E::PskKeyExchangeModes(vec![PSK_DHE_KE]));
+        }
     }
 
     let hello = ClientHello {
         legacy_version: ProtocolVersion::TLS_1_2,
         random: crypto.random()?,
-        // 相容模式：看起來像在恢復 TLS 1.2 的 session（RFC 8446 附錄 D.4）
-        legacy_session_id: if tls13 {
-            crypto.random()?.to_vec()
-        } else {
-            Vec::new()
+        legacy_session_id: match &session12 {
+            Some(session) if !session.is_ticket => session.id.clone(),
+            // 以 ticket 恢復時，伺服器送回這個 ID 表示接受（RFC 5077 第 3.4 節）；TLS 1.3 的相容模式
+            // 則要看起來像在恢復 TLS 1.2 的 session（RFC 8446 附錄 D.4）
+            Some(_) => crypto.random()?.to_vec(),
+            None if tls13 => crypto.random()?.to_vec(),
+            None => Vec::new(),
         },
-        cipher_suites: settings.usable_cipher_suites(),
+        cipher_suites,
         legacy_compression_methods: vec![0],
         extensions: Some(extensions),
     };
@@ -161,7 +314,41 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
         params,
         hello,
         key_share,
+        session_key,
+        psks,
+        session12,
     })
+}
+
+fn session_key(params: &TlsClientParams) -> Result<ClientSessionKey, TlsError> {
+    let certificate = params
+        .credentials()
+        .and_then(|credentials| credentials.chain().first());
+    Ok(ClientSessionKey {
+        server_name: params.server_name().to_ascii_lowercase(),
+        client_certificate: certificate
+            .map(X509Certificate::encode)
+            .transpose()
+            .map_err(|_| invalid_settings("the client's certificate cannot be encoded"))?,
+    })
+}
+
+// 憑證可能過期、信任錨與金鑰可能換過，所以照現在的設定重新判斷
+fn still_trusted(params: &TlsClientParams, session: &StoredSession) -> bool {
+    match &session.psk_identity {
+        Some(identity) => params
+            .pre_shared_keys()
+            .iter()
+            .any(|key| key.identity() == identity),
+        None => {
+            !session.peer_certificates.is_empty()
+                && params.verifier().is_some_and(|verifier| {
+                    verifier
+                        .verify_server_certificate(&session.peer_certificates, params.server_name())
+                        .is_ok()
+                })
+        }
+    }
 }
 
 fn entry(key: &EphemeralKey) -> KeyShareEntry {
@@ -207,12 +394,6 @@ fn selected_version(
         && (sentinel == DOWNGRADE_TO_TLS12 || sentinel == DOWNGRADE_BELOW_TLS12)
     {
         return Err(TlsError::illegal("the connection was downgraded"));
-    }
-    // 沒有 session 可以恢復，那個 ID 只是相容模式的亂數
-    if !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id {
-        return Err(TlsError::illegal(
-            "the server resumed a session that does not exist",
-        ));
     }
     Ok(ProtocolVersion::TLS_1_2)
 }

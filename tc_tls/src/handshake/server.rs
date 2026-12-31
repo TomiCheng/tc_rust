@@ -9,8 +9,9 @@ use super::session::Session;
 use crate::crypto::{CipherSuiteInfo, KeyKind, SuiteAuthentication, find_suite};
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, NameType, NamedGroup,
-    ProtocolName, SignatureScheme,
+    OfferedPsks, ProtocolName, SignatureScheme,
 };
+use crate::sessions::StoredSession;
 use crate::tls_settings::invalid_settings;
 use crate::verifier::matches_host;
 use crate::{
@@ -27,10 +28,14 @@ pub(crate) fn accept<S: Read + Write>(
         .credentials()
         .iter()
         .any(|credentials| key_kind(credentials).is_none())
-        || params.credentials().is_empty()
     {
         return Err(invalid_settings(
-            "the server needs credentials with a supported key",
+            "the server has credentials with an unsupported key",
+        ));
+    }
+    if params.credentials().is_empty() && params.pre_shared_keys().is_none() {
+        return Err(invalid_settings(
+            "the server needs credentials or pre-shared keys",
         ));
     }
 
@@ -61,6 +66,14 @@ pub(super) fn read_client_hello(body: &[u8]) -> Result<ClientHello, TlsError> {
             return Err(TlsError::illegal("duplicate extension"));
         }
         seen.push(extension_type);
+    }
+    // binder 涵蓋它之前的全部，所以它必須在最後（RFC 8446 第 4.2.11 節）
+    if seen.contains(&ExtensionType::PRE_SHARED_KEY)
+        && seen.last() != Some(&ExtensionType::PRE_SHARED_KEY)
+    {
+        return Err(TlsError::illegal(
+            "pre_shared_key is not the last extension",
+        ));
     }
     Ok(hello)
 }
@@ -224,36 +237,53 @@ impl<'a> Offer<'a> {
         }
     }
 
-    // 依伺服器的偏好選 cipher suite 與身分
-    pub(super) fn select_suite<'p>(
+    pub(super) fn psks(self) -> Option<&'a OfferedPsks> {
+        self.find(|extension| match extension {
+            ClientHelloExtension::PreSharedKey(offer) => Some(offer),
+            _ => None,
+        })
+    }
+
+    pub(super) fn psk_modes(self) -> Option<&'a [u8]> {
+        self.find(|extension| match extension {
+            ClientHelloExtension::PskKeyExchangeModes(modes) => Some(modes.as_slice()),
+            _ => None,
+        })
+    }
+
+    // 兩邊都支援的 cipher suite，依伺服器的偏好
+    pub(super) fn common_suites(
         self,
-        params: &'p TlsServerParams,
-        server_name: Option<&str>,
+        params: &TlsServerParams,
         tls13: bool,
-    ) -> Result<Selection<'p>, TlsError> {
+    ) -> Vec<&'static CipherSuiteInfo> {
         params
             .settings()
-            .usable_cipher_suites()
+            .usable_cipher_suites(
+                !params.credentials().is_empty(),
+                params.pre_shared_keys().is_some(),
+            )
             .into_iter()
             .filter(|suite| self.0.cipher_suites.contains(suite))
             .filter_map(find_suite)
             .filter(|suite| suite.is_tls13() == tls13)
-            .find_map(|suite| {
-                let (credentials, scheme) = self.select_credentials(params, server_name, suite)?;
-                Some(Selection {
-                    suite,
-                    credentials,
-                    scheme,
-                })
-            })
-            .ok_or(TlsError::failure(
-                "no common cipher suite and signature algorithm",
-            ))
+            .collect()
     }
 }
 
-pub(super) struct Selection<'p> {
-    pub(super) suite: &'static CipherSuiteInfo,
-    pub(super) credentials: &'p TlsCredentials,
-    pub(super) scheme: SignatureScheme,
+// 恢復之前以現在的設定重新檢查用戶端的身分：憑證可能過期、金鑰可能撤掉、設定可能變嚴
+pub(super) fn still_trusted(params: &TlsServerParams, session: &StoredSession) -> bool {
+    if let Some(identity) = &session.psk_identity {
+        return params
+            .pre_shared_keys()
+            .is_some_and(|keys| keys.find(identity).is_some());
+    }
+    if session.peer_certificates.is_empty() {
+        return !params.is_client_certificate_required();
+    }
+    params.client_verifier().is_some_and(|verifier| {
+        verifier
+            .verify_client_certificate(&session.peer_certificates)
+            .is_ok()
+    })
 }

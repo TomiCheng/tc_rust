@@ -8,6 +8,8 @@ pub(crate) enum SuiteAuthentication {
     // RFC 8422 起也包含 EdDSA
     Ecdsa,
     Rsa,
+    // ECDHE 加預先共享金鑰，沒有憑證（RFC 5489 與 8442）
+    Psk,
 }
 
 #[derive(Debug)]
@@ -59,7 +61,7 @@ pub(crate) fn find_suite(suite: CipherSuite) -> Option<&'static CipherSuiteInfo>
     SUITES.iter().find(|info| info.suite == suite)
 }
 
-use SuiteAuthentication::{Any, Ecdsa, Rsa};
+use SuiteAuthentication::{Any, Ecdsa, Psk, Rsa};
 use TlsHash::{Sha256, Sha384};
 
 type S = CipherSuite;
@@ -150,5 +152,45 @@ static SUITES: &[CipherSuiteInfo] = &[
         CHACHA,
         32,
         16,
+    ),
+    row(
+        S::TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256,
+        Psk,
+        Sha256,
+        GCM,
+        16,
+        16,
+    ),
+    row(
+        S::TLS_ECDHE_PSK_WITH_AES_256_GCM_SHA384,
+        Psk,
+        Sha384,
+        GCM,
+        32,
+        16,
+    ),
+    row(
+        S::TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256,
+        Psk,
+        Sha256,
+        CHACHA,
+        32,
+        16,
+    ),
+    row(
+        S::TLS_ECDHE_PSK_WITH_AES_128_CCM_SHA256,
+        Psk,
+        Sha256,
+        CCM,
+        16,
+        16,
+    ),
+    row(
+        S::TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256,
+        Psk,
+        Sha256,
+        CCM,
+        16,
+        8,
     ),
 ];

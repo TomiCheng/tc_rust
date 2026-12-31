@@ -1,5 +1,6 @@
 use super::{CipherSuiteInfo, RecordCipher, Secret, TlsCrypto, TlsHash};
 use crate::TlsError;
+use crate::codec::put_vec16;
 
 const MASTER_SECRET_LEN: usize = 48;
 const VERIFY_DATA_LEN: usize = 12;
@@ -51,6 +52,14 @@ pub(crate) fn master_secret(
         seed,
         MASTER_SECRET_LEN,
     )
+}
+
+// RFC 5489 第 2 節：ECDHE 的秘密與 PSK 各帶 16 位元長度串接
+pub(crate) fn psk_pre_master_secret(shared_secret: &[u8], psk: &[u8]) -> Result<Secret, TlsError> {
+    let mut output = Secret::new(Vec::with_capacity(4 + shared_secret.len() + psk.len()));
+    put_vec16(&mut output, shared_secret)?;
+    put_vec16(&mut output, psk)?;
+    Ok(output)
 }
 
 pub(crate) fn finished_verify_data_12(

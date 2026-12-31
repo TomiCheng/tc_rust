@@ -7,6 +7,9 @@ use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
 
 const NAMED_CURVE: u8 = 3;
 
+// PSK 加 ECDHE；不支援沒有前向保密的 psk_ke（RFC 8446 第 4.2.9 節）
+pub(super) const PSK_DHE_KE: u8 = 1;
+
 // SHA-256("HelloRetryRequest")：random 是它的 ServerHello 就是 HelloRetryRequest
 // （RFC 8446 第 4.1.3 節）
 pub(super) const HELLO_RETRY_REQUEST_RANDOM: [u8; 32] = [
@@ -208,7 +211,8 @@ pub(super) struct ServerKeyExchange {
     pub(super) public: Vec<u8>,
     // 被簽的參數原文
     pub(super) params: Vec<u8>,
-    pub(super) signed: SignedData,
+    // PSK 的 suite 不簽章
+    pub(super) signed: Option<SignedData>,
 }
 
 impl ServerKeyExchange {
@@ -219,15 +223,23 @@ impl ServerKeyExchange {
         Ok(params)
     }
 
-    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+    // PSK 的 suite 開頭多了提示（RFC 5489 第 2 節）；用戶端自己知道要用哪一把，所以忽略
+    pub(super) fn decode(body: &[u8], psk: bool) -> Result<Self, TlsError> {
         let mut reader = Reader::new(body);
+        if psk {
+            reader.vec16()?;
+        }
         if reader.u8()? != NAMED_CURVE {
             return Err(TlsError::illegal("explicit curves are not supported"));
         }
         let group = NamedGroup::from_be_bytes(reader.array()?);
         let public = reader.vec8()?.to_vec();
         let params = Self::encode_params(group, &public)?;
-        let signed = SignedData::read(&mut reader)?;
+        let signed = if psk {
+            None
+        } else {
+            Some(SignedData::read(&mut reader)?)
+        };
         reader.finish()?;
         Ok(Self {
             group,
@@ -235,5 +247,40 @@ impl ServerKeyExchange {
             params,
             signed,
         })
+    }
+}
+
+// TLS 1.3 的 NewSessionTicket（RFC 8446 第 4.6.1 節）；擴充只有 0-RTT 用得到，忽略
+pub(crate) struct NewSessionTicket {
+    pub(crate) lifetime: u32,
+    pub(crate) age_add: u32,
+    pub(crate) nonce: Vec<u8>,
+    pub(crate) ticket: Vec<u8>,
+}
+
+impl NewSessionTicket {
+    pub(crate) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+        let mut reader = Reader::new(body);
+        let ticket = Self {
+            lifetime: reader.u32()?,
+            age_add: reader.u32()?,
+            nonce: reader.vec8()?.to_vec(),
+            ticket: reader.vec16()?.to_vec(),
+        };
+        Extensions::decode(&mut reader)?;
+        reader.finish()?;
+        if ticket.ticket.is_empty() {
+            return Err(TlsError::decode("empty session ticket"));
+        }
+        Ok(ticket)
+    }
+
+    pub(super) fn encode(&self) -> Result<Vec<u8>, TlsError> {
+        let mut out = self.lifetime.to_be_bytes().to_vec();
+        out.extend(self.age_add.to_be_bytes());
+        put_vec8(&mut out, &self.nonce)?;
+        put_vec16(&mut out, &self.ticket)?;
+        put_vec16(&mut out, &[])?;
+        Ok(out)
     }
 }

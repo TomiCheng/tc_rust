@@ -8,8 +8,8 @@ use tc_tls::protocol::{
     AlertDescription, NamedGroup, ProtocolName, ProtocolNameList, SignatureScheme,
 };
 use tc_tls::{
-    CipherSuite, ProtocolVersion, TlsClientParams, TlsCredentials, TlsError, TlsServerParams,
-    TlsSettings, TlsStream,
+    CipherSuite, PreSharedKey, ProtocolVersion, TlsClientParams, TlsCredentials, TlsError,
+    TlsServerParams, TlsSettings, TlsStream,
 };
 
 use crate::support::{
@@ -192,7 +192,11 @@ fn an_attacker_who_strips_tls13_from_the_client_hello_is_noticed() {
 }
 
 // 翻轉一方送出的第 index 個位元組；回傳兩邊是否都完成握手，並且第一筆資料也送到
-fn survives_a_flipped_byte(version: ProtocolVersion, from_client: bool, index: usize) -> bool {
+fn survives_a_flipped_byte(
+    params: &(TlsClientParams, TlsServerParams),
+    from_client: bool,
+    index: usize,
+) -> bool {
     let (mut left, mut right) = Pipe::pair();
     left.timeout = Duration::from_secs(1);
     right.timeout = Duration::from_secs(1);
@@ -212,21 +216,17 @@ fn survives_a_flipped_byte(version: ProtocolVersion, from_client: bool, index: u
     } else {
         (left, right.tamper(flip))
     };
-    static SERVER: std::sync::LazyLock<TlsCredentials> =
-        std::sync::LazyLock::new(|| CA.server(Key::Ed25519));
-    let server = TlsServerParams::new(vec![SERVER.clone()]).with_settings(only(version));
-    let client = client_params().with_settings(only(version));
-
+    let (client, server) = params;
     let (left, right) = pipes;
     thread::scope(|scope| {
         let server = scope.spawn(move || {
-            let mut stream = TlsStream::accept(right, &server).ok()?;
+            let mut stream = TlsStream::accept(right, server).ok()?;
             stream.write_all(b"ok").ok()?;
             let mut buffer = [0; 2];
             stream.read_exact(&mut buffer).ok()
         });
         let client = (|| {
-            let mut stream = TlsStream::connect(left, &client).ok()?;
+            let mut stream = TlsStream::connect(left, client).ok()?;
             stream.write_all(b"ok").ok()?;
             let mut buffer = [0; 2];
             stream.read_exact(&mut buffer).ok()
@@ -236,7 +236,7 @@ fn survives_a_flipped_byte(version: ProtocolVersion, from_client: bool, index: u
 }
 
 // 翻轉握手中的每個位元組；步伐讓測試在合理時間內跑完，開頭的則全部都試
-fn check_flipped_bytes(version: ProtocolVersion, from_client: bool) {
+fn check_flipped_bytes(params: (TlsClientParams, TlsServerParams), from_client: bool) {
     // 先記下沒有竄改時送出的量
     let sent = Arc::new(Mutex::new(Vec::new()));
     let (left, right) = Pipe::pair();
@@ -250,11 +250,7 @@ fn check_flipped_bytes(version: ProtocolVersion, from_client: bool) {
     } else {
         (left, right.tamper(record))
     };
-    let (client, server) = handshake_over(
-        pipes,
-        &client_params().with_settings(only(version)),
-        &server_params(Key::Ed25519).with_settings(only(version)),
-    );
+    let (client, server) = handshake_over(pipes, &params.0, &params.1);
     assert!(client.is_ok() && server.is_ok());
     let sent = sent.lock().unwrap().clone();
 
@@ -269,13 +265,14 @@ fn check_flipped_bytes(version: ProtocolVersion, from_client: bool) {
         .filter(|index| *index < 48 || index % 7 == 0)
         .filter(|index| !minor_versions.contains(index))
         .collect();
+    let params = &params;
     thread::scope(|scope| {
         for part in indices.chunks(indices.len().div_ceil(8)) {
             scope.spawn(move || {
                 for &index in part {
                     assert!(
-                        !survives_a_flipped_byte(version, from_client, index),
-                        "{version:?} from_client={from_client} byte {index}"
+                        !survives_a_flipped_byte(params, from_client, index),
+                        "from_client={from_client} byte {index}"
                     );
                 }
             });
@@ -283,24 +280,61 @@ fn check_flipped_bytes(version: ProtocolVersion, from_client: bool) {
     });
 }
 
+fn with_certificates(version: ProtocolVersion) -> (TlsClientParams, TlsServerParams) {
+    (
+        client_params().with_settings(only(version)),
+        server_params(Key::Ed25519).with_settings(only(version)),
+    )
+}
+
+fn with_pre_shared_key(version: ProtocolVersion) -> (TlsClientParams, TlsServerParams) {
+    let keys = vec![PreSharedKey::new("name", [7; 32])];
+    (
+        TlsClientParams::with_pre_shared_keys_only(HOST, keys.clone()).with_settings(only(version)),
+        TlsServerParams::new(Vec::new())
+            .with_pre_shared_keys(Arc::new(keys))
+            .with_settings(only(version)),
+    )
+}
+
 #[test]
 fn no_flipped_byte_from_the_client_goes_unnoticed_in_tls13() {
-    check_flipped_bytes(ProtocolVersion::TLS_1_3, true);
+    check_flipped_bytes(with_certificates(ProtocolVersion::TLS_1_3), true);
+}
+
+#[test]
+fn no_flipped_byte_from_the_client_goes_unnoticed_in_tls13_with_a_pre_shared_key() {
+    check_flipped_bytes(with_pre_shared_key(ProtocolVersion::TLS_1_3), true);
 }
 
 #[test]
 fn no_flipped_byte_from_the_server_goes_unnoticed_in_tls13() {
-    check_flipped_bytes(ProtocolVersion::TLS_1_3, false);
+    check_flipped_bytes(with_certificates(ProtocolVersion::TLS_1_3), false);
+}
+
+#[test]
+fn no_flipped_byte_from_the_server_goes_unnoticed_in_tls13_with_a_pre_shared_key() {
+    check_flipped_bytes(with_pre_shared_key(ProtocolVersion::TLS_1_3), false);
 }
 
 #[test]
 fn no_flipped_byte_from_the_client_goes_unnoticed_in_tls12() {
-    check_flipped_bytes(ProtocolVersion::TLS_1_2, true);
+    check_flipped_bytes(with_certificates(ProtocolVersion::TLS_1_2), true);
+}
+
+#[test]
+fn no_flipped_byte_from_the_client_goes_unnoticed_in_tls12_with_a_pre_shared_key() {
+    check_flipped_bytes(with_pre_shared_key(ProtocolVersion::TLS_1_2), true);
 }
 
 #[test]
 fn no_flipped_byte_from_the_server_goes_unnoticed_in_tls12() {
-    check_flipped_bytes(ProtocolVersion::TLS_1_2, false);
+    check_flipped_bytes(with_certificates(ProtocolVersion::TLS_1_2), false);
+}
+
+#[test]
+fn no_flipped_byte_from_the_server_goes_unnoticed_in_tls12_with_a_pre_shared_key() {
+    check_flipped_bytes(with_pre_shared_key(ProtocolVersion::TLS_1_2), false);
 }
 
 #[test]

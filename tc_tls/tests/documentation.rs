@@ -69,7 +69,7 @@ fn every_public_function_states_constant_or_variable_time() {
 }
 
 #[test]
-fn finished_messages_are_only_compared_in_constant_time() {
+fn finished_messages_and_binders_are_only_compared_in_constant_time() {
     let mut calls = 0;
     for (name, source) in source_files() {
         for line in production(&source).lines().map(str::trim) {
@@ -80,7 +80,7 @@ fn finished_messages_are_only_compared_in_constant_time() {
                 calls += 1;
             }
             let compares = line.contains("==") || line.contains("!=");
-            for secret in ["verify_data", "expected", "secret", "key_block"] {
+            for secret in ["verify_data", "expected", "secret", "key_block", "binder"] {
                 assert!(
                     !(compares && line.contains(secret)),
                     "{name} compares {secret} in variable time: {line}"
@@ -88,5 +88,6 @@ fn finished_messages_are_only_compared_in_constant_time() {
             }
         }
     }
-    assert_eq!(calls, 1);
+    // 只有 Finished 與 PSK 的 binder
+    assert_eq!(calls, 2);
 }
