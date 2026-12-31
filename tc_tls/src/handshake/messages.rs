@@ -274,6 +274,7 @@ impl CertificateRequest13 {
         Ok(Self { context, schemes })
     }
 
+    // 不以 status_request 要求用戶端的 OCSP 回應，因為驗證用戶端的介面還不收它
     pub(super) fn encode(context: &[u8], schemes: &[SignatureScheme]) -> Result<Vec<u8>, TlsError> {
         let mut extensions = Extensions::default();
         extensions.push(
