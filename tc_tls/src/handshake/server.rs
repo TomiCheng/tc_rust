@@ -6,6 +6,7 @@ use super::handshake_layer::HandshakeLayer;
 use super::server12::accept12;
 use super::server13::accept13;
 use super::session::Session;
+use super::unfinished::Unfinished;
 use crate::crypto::{CipherSuiteInfo, KeyKind, SuiteAuthentication, find_suite};
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, NameType, NamedGroup,
@@ -21,7 +22,7 @@ use crate::{
 pub(crate) fn accept<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
-) -> Result<Session, TlsError> {
+) -> Result<(Session, Option<Unfinished>), TlsError> {
     let settings = params.settings();
     settings.validate()?;
     if params
@@ -44,9 +45,10 @@ pub(crate) fn accept<S: Read + Write>(
     let version = select_version(params, &hello)?;
     layer.record_message(&message);
     if version == ProtocolVersion::TLS_1_3 {
-        accept13(layer, params, hello)
+        let (session, unfinished) = accept13(layer, params, hello)?;
+        Ok((session, Some(unfinished)))
     } else {
-        accept12(layer, params, &hello)
+        Ok((accept12(layer, params, &hello)?, None))
     }
 }
 

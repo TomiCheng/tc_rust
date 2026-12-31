@@ -11,6 +11,7 @@ mod server;
 mod server12;
 mod server13;
 mod session;
+mod unfinished;
 
 pub(crate) use client::connect;
 pub(crate) use handshake_layer::{Event, HandshakeLayer, Message};
@@ -18,3 +19,4 @@ pub(crate) use messages::NewSessionTicket;
 pub(crate) use post_handshake::PostHandshake;
 pub(crate) use server::accept;
 pub(crate) use session::Session;
+pub(crate) use unfinished::Unfinished;

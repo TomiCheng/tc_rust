@@ -14,6 +14,7 @@ pub struct TlsServerParams {
     post_handshake_verifier: Option<Arc<dyn CertificateVerifier>>,
     pre_shared_keys: Option<Arc<dyn PreSharedKeyStore>>,
     sessions: Option<Arc<TlsServerSessions>>,
+    max_early_data: u32,
 }
 
 impl TlsServerParams {
@@ -30,6 +31,7 @@ impl TlsServerParams {
             post_handshake_verifier: None,
             pre_shared_keys: None,
             sessions: None,
+            max_early_data: 0,
         }
     }
 
@@ -51,6 +53,17 @@ impl TlsServerParams {
     /// 讓用戶端可以恢復 session；沒有設定就每次都做完整的握手。常數時間。
     pub fn with_sessions(mut self, sessions: Arc<TlsServerSessions>) -> Self {
         self.sessions = Some(sessions);
+        self
+    }
+
+    /// 讓恢復 TLS 1.3 session 的用戶端在握手完成之前就送資料（0-RTT），最多 `max_size` 位元組。
+    ///
+    /// 預設是 0，也就是不接受。還要設定 [`with_sessions`](Self::with_sessions) 才有作用，而且只對之後發出的
+    /// ticket 有效。`TlsStream::accept` 會把早期資料留到握手完成才交出來，
+    /// [`TlsStream::accept_early`](crate::TlsStream::accept_early) 才能提早處理；後者的風險見
+    /// [`TlsEarlyStream`](crate::TlsEarlyStream)。常數時間。
+    pub fn with_early_data(mut self, max_size: u32) -> Self {
+        self.max_early_data = max_size;
         self
     }
 
@@ -112,6 +125,10 @@ impl TlsServerParams {
         self.pre_shared_keys
             .as_deref()
             .filter(|_| !self.client_certificate_required)
+    }
+
+    pub(crate) fn max_early_data(&self) -> u32 {
+        self.max_early_data
     }
 
     pub(crate) fn sessions(&self) -> Option<&Arc<TlsServerSessions>> {

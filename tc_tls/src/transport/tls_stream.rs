@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use tc_x509::cert::X509Certificate;
 use tc_zeroize::Zeroizing;
 
+use super::TlsEarlyStream;
 use crate::crypto::{Secret, TlsCrypto, next_traffic_secret, resumption_psk, traffic_cipher};
 use crate::handshake::{
     self, Event, HandshakeLayer, Message, NewSessionTicket, PostHandshake, Session,
@@ -26,9 +27,9 @@ const MAX_TICKET_LIFETIME: u32 = 7 * 24 * 60 * 60;
 /// 丟棄時**不會**送出 `close_notify`；結束前要自己呼叫 [`close`](Self::close)，否則對方分不出是正常
 /// 結束還是被截斷。
 pub struct TlsStream<S> {
-    layer: HandshakeLayer<S>,
+    pub(super) layer: HandshakeLayer<S>,
     crypto: TlsCrypto,
-    session: Session,
+    pub(super) session: Session,
     // 解開了還沒被讀走的應用資料
     pending: Secret,
     consumed: usize,
@@ -44,18 +45,54 @@ impl<S: Read + Write> TlsStream<S> {
     ///
     /// 失敗時會盡力把警示送給對方，並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的協商內容而變。
     pub fn connect(transport: S, params: &TlsClientParams) -> Result<Self, TlsError> {
+        Self::connect_with_early_data(transport, params, &[])
+    }
+
+    /// 同 [`connect`](Self::connect)，並盡量讓 `early_data` 跟著第一則訊息送出，省一次往返
+    /// （0-RTT，RFC 8446 第 2.3 節）。
+    ///
+    /// 要恢復一個 TLS 1.3 的 session、它的 ticket 允許，而且整份放得下，才會送。**成功之後必須看
+    /// [`is_early_data_accepted`](Self::is_early_data_accepted)**：`false` 表示沒送或伺服器沒收，要自己再寫
+    /// 一次；`true` 就不能再寫。
+    ///
+    /// 早期資料沒有前向保密，也可能被處理不只一次，例如連線中斷、換一條連線重送之後，所以只該放重複執行
+    /// 也無妨的要求。連線失敗時，伺服器可能已經處理過它。以常數時間處理秘密；整體時間隨公開的協商內容
+    /// 而變。
+    pub fn connect_with_early_data(
+        transport: S,
+        params: &TlsClientParams,
+        early_data: &[u8],
+    ) -> Result<Self, TlsError> {
         let mut layer = HandshakeLayer::new(transport, true);
-        let result = handshake::connect(&mut layer, params);
+        let result = handshake::connect(&mut layer, params, early_data);
         Self::finish(layer, params.settings().crypto(), result)
     }
 
     /// 以伺服器的身分握手。
     ///
-    /// 失敗時會盡力把警示送給對方，並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的協商內容而變。
+    /// 用戶端送了早期資料，伺服器也接受時，它就是之後讀到的第一批資料；這時握手已經完成，和一般的資料
+    /// 一樣可信。失敗時會盡力把警示送給對方，並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的協商內容
+    /// 而變。
     pub fn accept(transport: S, params: &TlsServerParams) -> Result<Self, TlsError> {
+        Self::accept_early(transport, params)?.finish()
+    }
+
+    /// 以伺服器的身分握手，但送出自己的訊息之後就先回來，讓呼叫者提早處理早期資料。
+    ///
+    /// 沒有早期資料也會成功，只是讀不到東西；接著呼叫 [`TlsEarlyStream::finish`] 即可。提早處理的風險見
+    /// [`TlsEarlyStream`]。失敗時會盡力把警示送給對方，並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的
+    /// 協商內容而變。
+    pub fn accept_early(
+        transport: S,
+        params: &TlsServerParams,
+    ) -> Result<TlsEarlyStream<'_, S>, TlsError> {
         let mut layer = HandshakeLayer::new(transport, false);
-        let result = handshake::accept(&mut layer, params);
-        Self::finish(layer, params.settings().crypto(), result)
+        let (result, unfinished) = match handshake::accept(&mut layer, params) {
+            Ok((session, unfinished)) => (Ok(session), unfinished),
+            Err(error) => (Err(error), None),
+        };
+        let stream = Self::finish(layer, params.settings().crypto(), result)?;
+        Ok(TlsEarlyStream::new(stream, unfinished, params))
     }
 
     fn finish(
@@ -97,8 +134,7 @@ impl<S: Read + Write> TlsStream<S> {
                 }
                 Event::ApplicationData(data) if data.is_empty() => {}
                 Event::ApplicationData(data) => {
-                    self.pending = data;
-                    self.consumed = 0;
+                    self.put_pending(data);
                     return Ok(true);
                 }
                 Event::Message(message) => self.post_handshake(&message)?,
@@ -216,6 +252,8 @@ impl<S: Read + Write> TlsStream<S> {
             id: ticket.ticket.clone(),
             is_ticket: true,
             age_add: ticket.age_add,
+            max_early_data: ticket.max_early_data,
+            protocol: session.protocol.clone(),
             server_name: None,
             peer_certificates: session.peer.certificates.clone(),
             ocsp_response: session.peer.ocsp_response.clone(),
@@ -251,7 +289,7 @@ impl<S: Read + Write> TlsStream<S> {
         Ok(())
     }
 
-    fn check_failed(&self) -> io::Result<()> {
+    pub(super) fn check_failed(&self) -> io::Result<()> {
         if self.failed {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -262,7 +300,7 @@ impl<S: Read + Write> TlsStream<S> {
     }
 
     // 逾時之類的傳輸錯誤可以重試；其餘的錯誤讓連線作廢，並通知對方
-    fn fail(&mut self, error: TlsError) -> TlsError {
+    pub(super) fn fail(&mut self, error: TlsError) -> TlsError {
         let retry = matches!(&error, TlsError::Io(error) if matches!(
             error.kind(),
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
@@ -334,6 +372,34 @@ impl<S: Read + Write> TlsStream<S> {
 }
 
 impl<S> TlsStream<S> {
+    pub(super) fn has_pending(&self) -> bool {
+        self.consumed < self.pending.len()
+    }
+
+    pub(super) fn put_pending(&mut self, data: Secret) {
+        self.pending = data;
+        self.consumed = 0;
+    }
+
+    pub(super) fn take_pending(&mut self) -> Secret {
+        let rest = Secret::new(self.pending[self.consumed..].to_vec());
+        self.put_pending(Secret::new(Vec::new()));
+        rest
+    }
+
+    // 盡量讀出已經解開的資料
+    pub(super) fn read_pending(&mut self, buf: &mut [u8]) -> usize {
+        let available = &self.pending[self.consumed..];
+        let len = available.len().min(buf.len());
+        buf[..len].copy_from_slice(&available[..len]);
+        self.consumed += len;
+        if !self.has_pending() {
+            // 換掉時舊的內容會被清除
+            self.put_pending(Secret::new(Vec::new()));
+        }
+        len
+    }
+
     /// 協商出來的版本。常數時間。
     pub fn protocol_version(&self) -> ProtocolVersion {
         self.session.version
@@ -376,6 +442,11 @@ impl<S> TlsStream<S> {
     /// 恢復的連線沿用當初的名稱。常數時間。
     pub fn psk_identity(&self) -> Option<&[u8]> {
         self.session.peer.psk_identity.as_deref()
+    }
+
+    /// 伺服器是否接受了早期資料；用戶端看到 `false` 時要自己再寫一次。常數時間。
+    pub fn is_early_data_accepted(&self) -> bool {
+        self.session.early_data_accepted
     }
 
     /// 這條連線是否恢復自先前的 session。常數時間。
@@ -421,7 +492,7 @@ impl<S: Read + Write> Read for TlsStream<S> {
         if buf.is_empty() {
             return Ok(0);
         }
-        if self.consumed == self.pending.len() {
+        if !self.has_pending() {
             if self.read_closed {
                 return Ok(0);
             }
@@ -432,16 +503,7 @@ impl<S: Read + Write> Read for TlsStream<S> {
                 Err(error) => return Err(self.fail(error).into()),
             }
         }
-        let available = &self.pending[self.consumed..];
-        let len = available.len().min(buf.len());
-        buf[..len].copy_from_slice(&available[..len]);
-        self.consumed += len;
-        if self.consumed == self.pending.len() {
-            // 換掉時舊的內容會被清除
-            self.pending = Secret::new(Vec::new());
-            self.consumed = 0;
-        }
-        Ok(len)
+        Ok(self.read_pending(buf))
     }
 }
 

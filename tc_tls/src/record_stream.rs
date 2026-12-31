@@ -9,6 +9,8 @@ const HEADER_LEN: usize = 5;
 // RFC 5246 第 6.2.3 節與 RFC 8446 第 5.2 節各自的密文上限
 const MAX_EXPANSION_12: usize = 2048;
 const MAX_EXPANSION_13: usize = 256;
+// 內層的類型與最短的 AEAD 標籤
+const MIN_EXPANSION_13: usize = 1 + 8;
 
 pub(crate) struct Record {
     pub(crate) content_type: ContentType,
@@ -28,6 +30,8 @@ pub(crate) struct RecordStream<S> {
     initial: bool,
     // TLS 1.3 握手期間丟棄對方為了相容送的 change_cipher_spec
     ignore_change_cipher_spec: bool,
+    // 伺服器拒絕早期資料之後，還可以略過多少位元組解不開的記錄
+    skippable: usize,
 }
 
 impl<S> RecordStream<S> {
@@ -40,6 +44,7 @@ impl<S> RecordStream<S> {
             write_cipher: None,
             initial: is_client,
             ignore_change_cipher_spec: false,
+            skippable: 0,
         }
     }
 
@@ -61,6 +66,25 @@ impl<S> RecordStream<S> {
 
     pub(crate) fn set_write_cipher(&mut self, cipher: RecordCipher) {
         self.write_cipher = Some(cipher);
+    }
+
+    // 用戶端的早期資料被拒絕，回到明文
+    pub(crate) fn clear_write_cipher(&mut self) {
+        self.write_cipher = None;
+    }
+
+    // 用戶端送早期資料時還不知道會被拒絕，所以已經送出的要略過（RFC 8446 第 4.2.10 節）。
+    // 還沒有讀取金鑰時略過應用資料，有了之後略過解不開的，解開第一筆就停止
+    pub(crate) fn set_skippable(&mut self, len: usize) {
+        self.skippable = len;
+    }
+
+    fn skip(&mut self, len: usize) -> Result<Option<Record>, TlsError> {
+        self.skippable = self
+            .skippable
+            .checked_sub(len.saturating_sub(MIN_EXPANSION_13).max(1))
+            .ok_or(TlsError::unexpected("too much rejected early data"))?;
+        Ok(None)
     }
 
     pub(crate) fn set_ignore_change_cipher_spec(&mut self, ignore: bool) {
@@ -89,7 +113,8 @@ impl<S: Write> RecordStream<S> {
                     cipher.seal(content_type, fragment, &mut self.outgoing)?;
                 }
                 _ => {
-                    let minor = if self.initial { 1 } else { 3 };
+                    let hello = self.initial && content_type == ContentType::HANDSHAKE;
+                    let minor = if hello { 1 } else { 3 };
                     self.outgoing.extend([content_type.as_u8(), 3, minor]);
                     self.outgoing.extend((fragment.len() as u16).to_be_bytes());
                     self.outgoing.extend_from_slice(fragment);
@@ -178,7 +203,8 @@ impl<S: Read> RecordStream<S> {
         }
         let len = usize::from(u16::from_be_bytes([header[3], header[4]]));
         let max = match &self.read_cipher {
-            None => MAX_PLAINTEXT,
+            None if self.skippable == 0 => MAX_PLAINTEXT,
+            None => MAX_PLAINTEXT + MAX_EXPANSION_13,
             Some(cipher) if cipher.is_tls13() => MAX_PLAINTEXT + MAX_EXPANSION_13,
             Some(_) => MAX_PLAINTEXT + MAX_EXPANSION_12,
         };
@@ -200,6 +226,9 @@ impl<S: Read> RecordStream<S> {
             };
         }
         let (content_type, payload) = match &mut self.read_cipher {
+            None if self.skippable > 0 && content_type == ContentType::APPLICATION_DATA => {
+                return self.skip(len);
+            }
             None => (content_type, Secret::new(body.to_vec())),
             Some(cipher) if cipher.is_tls13() && content_type != ContentType::APPLICATION_DATA => {
                 // 對方可能還沒有握手金鑰就要放棄，此時的警示是明文。沒有驗證過，但結果只是握手失敗，
@@ -210,7 +239,18 @@ impl<S: Read> RecordStream<S> {
                     return Err(TlsError::unexpected("unprotected record"));
                 }
             }
-            Some(cipher) => cipher.open(header, body)?,
+            Some(cipher) => match cipher.open(header, body) {
+                Ok(opened) => {
+                    self.skippable = 0;
+                    opened
+                }
+                Err(TlsError::FatalAlert { description, .. })
+                    if self.skippable > 0 && description == AlertDescription::BAD_RECORD_MAC =>
+                {
+                    return self.skip(len);
+                }
+                Err(error) => return Err(error),
+            },
         };
         // 只有應用資料可以是空的（RFC 8446 第 5.1 節）
         if payload.is_empty() && content_type != ContentType::APPLICATION_DATA {

@@ -2,6 +2,7 @@ use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 
+use super::TlsEarlyStream;
 use crate::{TlsError, TlsServerParams, TlsStream};
 
 /// 接受 TLS 連線的 TCP 監聽器。
@@ -32,6 +33,13 @@ impl TlsListener {
     pub fn accept(&self) -> Result<(TlsStream<TcpStream>, SocketAddr), TlsError> {
         let (transport, address) = self.listener.accept()?;
         Ok((TlsStream::accept(transport, &self.params)?, address))
+    }
+
+    /// 同 [`accept`](Self::accept)，但先回來處理早期資料，見 [`TlsStream::accept_early`]。
+    /// 以常數時間處理秘密；整體時間隨公開的協商內容而變。
+    pub fn accept_early(&self) -> Result<(TlsEarlyStream<'_, TcpStream>, SocketAddr), TlsError> {
+        let (transport, address) = self.listener.accept()?;
+        Ok((TlsStream::accept_early(transport, &self.params)?, address))
     }
 
     /// 底層的 TCP 監聽器。常數時間。

@@ -13,7 +13,8 @@ use super::messages::{
 use super::session::Session;
 use crate::codec::{Reader, put_vec24};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, TlsHash, find_suite, is_tls12_group, psk_binder,
+    CipherSuiteInfo, EphemeralKey, KeySchedule, TlsHash, find_suite, is_tls12_group, psk_binder,
+    traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
@@ -22,8 +23,8 @@ use crate::protocol::{
 use crate::sessions::{ClientSessionKey, StoredSession};
 use crate::tls_settings::invalid_settings;
 use crate::{
-    CertificateVerifier, ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams, TlsError,
-    TlsWrite,
+    CertificateVerifier, CipherSuite, ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams,
+    TlsError, TlsSettings, TlsWrite,
 };
 
 // 送出 ClientHello 之後的狀態，兩個版本的後續流程共用
@@ -36,6 +37,14 @@ pub(super) struct ClientState<'a> {
     pub(super) psks: Vec<ClientPsk>,
     // ClientHello 提出要恢復的 TLS 1.2 session
     pub(super) session12: Option<Arc<StoredSession>>,
+    // 跟著 ClientHello 送出的早期資料；HelloRetryRequest 之後就沒有了
+    pub(super) early_data: Option<EarlyData<'a>>,
+}
+
+// 早期資料與它所屬的 session，也就是第一把 PSK
+pub(super) struct EarlyData<'a> {
+    data: &'a [u8],
+    pub(super) session: Arc<StoredSession>,
 }
 
 // 用戶端在 TLS 1.3 提出的一把 PSK
@@ -154,15 +163,27 @@ impl ClientState<'_> {
 pub(crate) fn connect<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
+    early_data: &[u8],
 ) -> Result<Session, TlsError> {
-    let mut state = start(params)?;
+    let mut state = start(params, early_data)?;
     let body = state.encode_hello(&[])?;
     layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
+    if let Some(early) = &state.early_data {
+        queue_early_data(layer, params, early)?;
+    }
     layer.flush()?;
 
     let message = layer.expect_message(HandshakeType::SERVER_HELLO, false)?;
     let hello = ServerHello::decode(message.body())?;
     if selected_version(&state, &hello)? != ProtocolVersion::TLS_1_3 {
+        // 伺服器看不懂早期資料，這條連線救不回來（RFC 8446 附錄 D.3）；ticket 已經用掉，
+        // 所以重新連線就不會再送
+        if state.early_data.is_some() {
+            return Err(TlsError::fatal(
+                AlertDescription::PROTOCOL_VERSION,
+                "the server fell back to TLS 1.2 after early data was sent",
+            ));
+        }
         let suite = state.check_suite(&hello, false)?;
         layer.record_message(&message);
         // 伺服器以送回同樣的 session ID 表示恢復
@@ -180,17 +201,20 @@ pub(crate) fn connect<S: Read + Write>(
     let suite = state.check_suite(&hello, true)?;
     if hello.random != HELLO_RETRY_REQUEST_RANDOM {
         layer.record_message(&message);
-        return connect13(layer, state, &hello, suite, false);
+        let change_cipher_spec_sent = state.early_data.is_some();
+        return connect13(layer, state, &hello, suite, change_cipher_spec_sent);
     }
 
     layer.replace_with_message_hash(state.params.settings().crypto(), suite.hash)?;
     layer.record_message(&message);
     retry(&mut state, &hello)?;
+    let change_cipher_spec_sent = state.early_data.take().is_some();
+    layer.records_mut().clear_write_cipher();
     // 選定的 suite 用不到的 PSK 就不再提（RFC 8446 第 4.1.4 節）
     state.psks.retain(|psk| psk.hash() == suite.hash);
     let body = state.encode_hello(layer.transcript())?;
     let compatible = !state.hello.legacy_session_id.is_empty();
-    if compatible {
+    if compatible && !change_cipher_spec_sent {
         layer.queue_change_cipher_spec()?;
     }
     layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
@@ -212,7 +236,28 @@ pub(crate) fn connect<S: Read + Write>(
     connect13(layer, state, &hello, suite, compatible)
 }
 
-fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
+// 相容模式的 change_cipher_spec 移到早期資料之前（RFC 8446 附錄 D.4）
+fn queue_early_data<S: Write>(
+    layer: &mut HandshakeLayer<S>,
+    params: &TlsClientParams,
+    early: &EarlyData<'_>,
+) -> Result<(), TlsError> {
+    let crypto = params.settings().crypto();
+    let suite = early.session.suite;
+    let transcript_hash = layer.transcript_hash(crypto, suite.hash)?;
+    let secret = KeySchedule::early(crypto, suite.hash, Some(&early.session.secret))?
+        .derive(b"c e traffic", &transcript_hash)?;
+    layer.queue_change_cipher_spec()?;
+    layer
+        .records_mut()
+        .set_write_cipher(traffic_cipher(crypto, suite, &secret)?);
+    layer.queue_application_data(early.data)
+}
+
+fn start<'a>(
+    params: &'a TlsClientParams,
+    early_data: &'a [u8],
+) -> Result<ClientState<'a>, TlsError> {
     type E = ClientHelloExtension;
     let settings = params.settings();
     settings.validate()?;
@@ -325,6 +370,18 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
             extensions.push(E::PostHandshakeAuth);
         }
     }
+    let early_data = match psks.first() {
+        Some(ClientPsk::Ticket(session))
+            if carries_early_data(settings, &cipher_suites, session, early_data) =>
+        {
+            extensions.push(E::EarlyData);
+            Some(EarlyData {
+                data: early_data,
+                session: session.clone(),
+            })
+        }
+        _ => None,
+    };
 
     let hello = ClientHello {
         legacy_version: ProtocolVersion::TLS_1_2,
@@ -348,7 +405,26 @@ fn start(params: &TlsClientParams) -> Result<ClientState<'_>, TlsError> {
         session_key,
         psks,
         session12,
+        early_data,
     })
+}
+
+// 放不下就整份不送。協商結果必須和當初相同，伺服器才會接受，所以至少要還提得出來
+fn carries_early_data(
+    settings: &TlsSettings,
+    cipher_suites: &[CipherSuite],
+    session: &StoredSession,
+    data: &[u8],
+) -> bool {
+    let limit = usize::try_from(session.max_early_data).unwrap_or(usize::MAX);
+    !data.is_empty()
+        && data.len() <= limit
+        && cipher_suites.contains(&session.suite.suite)
+        && session.protocol.as_ref().is_none_or(|protocol| {
+            settings
+                .protocols()
+                .is_some_and(|offered| offered.names().contains(protocol))
+        })
 }
 
 fn session_key(params: &TlsClientParams) -> Result<ClientSessionKey, TlsError> {
@@ -477,6 +553,7 @@ fn retry(state: &mut ClientState<'_>, hello: &ServerHello) -> Result<(), TlsErro
     }
 
     let extensions = state.hello.extensions.get_or_insert_default();
+    extensions.retain(|extension| extension.extension_type() != ExtensionType::EARLY_DATA);
     for extension in added {
         let same = extensions
             .iter_mut()

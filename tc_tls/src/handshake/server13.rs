@@ -1,21 +1,19 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tc_x509::cert::X509Certificate;
 
-use super::certificates::{
-    check_finished, queue_certificate_verify_13, read_certificate_verify_13,
-};
+use super::certificates::{queue_certificate_verify_13, read_certificate_verify_13};
 use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
 use super::messages::{
     CertificateRequest13, Certificates13, HELLO_RETRY_REQUEST_RANDOM, NewSessionTicket, PSK_DHE_KE,
     ServerHello, encode_certificates_13, encode_selected_protocol,
 };
-use super::post_handshake::{PostHandshake, ServerAuthentication};
 use super::server::{Offer, read_client_hello, still_trusted};
 use super::session::{Peer, Session, TrafficSecrets};
+use super::unfinished::{EarlyData, Unfinished};
 use crate::codec::put_vec16;
 use crate::crypto::{
     CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash, finished_verify_data,
@@ -23,7 +21,7 @@ use crate::crypto::{
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
-    NamedGroup, SignatureScheme,
+    NamedGroup, ProtocolName, SignatureScheme,
 };
 use crate::sessions::StoredSession;
 use crate::{
@@ -39,11 +37,17 @@ const MISSING_EXTENSION: TlsError = TlsError::fatal(
     "the ClientHello lacks a mandatory extension",
 );
 
+// 被拒絕的早期資料至少願意略過這麼多；ticket 可能來自以前較寬的設定
+const MIN_SKIPPED: usize = 1 << 17;
+// 用戶端說的 ticket 年齡可以差多少：網路延遲加時鐘的誤差（RFC 8446 第 8.3 節建議 10 秒）
+const MAX_AGE_ERROR: Duration = Duration::from_secs(10);
+
+// 做到伺服器的 Finished 為止；用戶端的部分留給 Unfinished
 pub(super) fn accept13<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
     mut hello: ClientHello,
-) -> Result<Session, TlsError> {
+) -> Result<(Session, Unfinished), TlsError> {
     let settings = params.settings();
     let crypto = settings.crypto();
     layer.records_mut().set_ignore_change_cipher_spec(true);
@@ -57,6 +61,8 @@ pub(super) fn accept13<S: Read + Write>(
     let (suite, mut authentication) = select(params, offer, server_name.as_deref(), &suites)?;
     let hash = suite.hash;
     let compatible = !hello.legacy_session_id.is_empty();
+    let max_early_data = usize::try_from(params.max_early_data()).unwrap_or(usize::MAX);
+    let skippable = MIN_SKIPPED.max(max_early_data);
 
     // 選群組；沒有合用的公鑰就以 HelloRetryRequest 要一把
     let share = match select_share(params, offer)? {
@@ -75,8 +81,18 @@ pub(super) fn accept13<S: Read + Write>(
             }
             layer.flush()?;
 
+            // HelloRetryRequest 等於拒絕早期資料
+            if offer.has(ExtensionType::EARLY_DATA) {
+                layer.records_mut().set_skippable(skippable);
+            }
             let message = layer.expect_message(HandshakeType::CLIENT_HELLO, true)?;
+            layer.records_mut().set_skippable(0);
             let second = read_client_hello(message.body())?;
+            if Offer::new(&second).has(ExtensionType::EARLY_DATA) {
+                return Err(TlsError::illegal(
+                    "the client offered early data after HelloRetryRequest",
+                ));
+            }
             if stable_part(&second) != stable_part(&hello) {
                 return Err(TlsError::illegal(
                     "the client changed its ClientHello after HelloRetryRequest",
@@ -106,6 +122,14 @@ pub(super) fn accept13<S: Read + Write>(
     if let Some(psk) = psk {
         check_binder(crypto, layer.transcript(), &hello, psk)?;
     }
+    let schedule = KeySchedule::early(crypto, hash, psk.map(|psk| psk.source.secret()))?;
+    let early_secret = match psk {
+        Some(psk) if takes_early_data(params, Offer::new(&hello), psk, suite, &protocol) => {
+            let transcript_hash = layer.transcript_hash(crypto, hash)?;
+            Some(schedule.derive(b"c e traffic", &transcript_hash)?)
+        }
+        _ => None,
+    };
 
     // ServerHello 與握手金鑰
     let (public, shared_secret) = respond(crypto, share.group, &share.key_exchange)?;
@@ -120,12 +144,27 @@ pub(super) fn accept13<S: Read + Write>(
     if compatible && !retried {
         layer.queue_change_cipher_spec()?;
     }
-    let schedule = KeySchedule::early(crypto, hash, psk.map(|psk| psk.source.secret()))?
-        .into_handshake(&shared_secret)?;
+    let schedule = schedule.into_handshake(&shared_secret)?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let client_secret = schedule.derive(b"c hs traffic", &transcript_hash)?;
     let server_secret = schedule.derive(b"s hs traffic", &transcript_hash)?;
-    layer.set_read_cipher(traffic_cipher(crypto, suite, &client_secret)?)?;
+    let handshake_cipher = traffic_cipher(crypto, suite, &client_secret)?;
+    let early_data = match &early_secret {
+        Some(secret) => {
+            layer.set_read_cipher(traffic_cipher(crypto, suite, secret)?)?;
+            Some(EarlyData {
+                remaining: max_early_data,
+                handshake_cipher,
+            })
+        }
+        None => {
+            layer.set_read_cipher(handshake_cipher)?;
+            if Offer::new(&hello).has(ExtensionType::EARLY_DATA) {
+                layer.records_mut().set_skippable(skippable);
+            }
+            None
+        }
+    };
     layer
         .records_mut()
         .set_write_cipher(traffic_cipher(crypto, suite, &server_secret)?);
@@ -140,6 +179,9 @@ pub(super) fn accept13<S: Read + Write>(
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             encode_selected_protocol(protocol)?,
         );
+    }
+    if early_data.is_some() {
+        extensions.push(ExtensionType::EARLY_DATA, Vec::new());
     }
     let mut body = Vec::new();
     extensions.encode(&mut body)?;
@@ -172,12 +214,9 @@ pub(super) fn accept13<S: Read + Write>(
         .records_mut()
         .set_write_cipher(traffic_cipher(crypto, suite, &write)?);
 
-    // 用戶端的訊息
+    // PSK 證明的身分現在就知道，憑證要等用戶端送來
     let peer = match psk.map(|psk| &psk.source) {
-        None => Peer {
-            certificates: read_client_authentication(layer, params, hash)?,
-            ..Peer::default()
-        },
+        None => Peer::default(),
         Some(PskSource::External(key)) => Peer {
             psk_identity: Some(key.identity().to_vec()),
             ..Peer::default()
@@ -189,38 +228,20 @@ pub(super) fn accept13<S: Read + Write>(
             ..Peer::default()
         },
     };
-    let message = layer.expect_message(HandshakeType::FINISHED, true)?;
-    let transcript_hash = layer.transcript_hash(crypto, hash)?;
-    let expected = finished_verify_data(crypto, hash, &client_secret, &transcript_hash)?;
-    check_finished(&message, &expected)?;
-    layer.record_message(&message);
-    layer.set_read_cipher(traffic_cipher(crypto, suite, &read)?)?;
-    layer.records_mut().set_ignore_change_cipher_spec(false);
-    if let Some(sessions) = params.sessions() {
-        // 用過的 ticket 不會再來，早點讓出位置
-        if let Some(PskSource::Ticket(session)) = psk.map(|psk| &psk.source) {
-            sessions.remove(&session.id);
-        }
-        if accepts_psk(Offer::new(&hello)) {
-            let transcript_hash = layer.transcript_hash(crypto, hash)?;
-            let secret = schedule.derive(b"res master", &transcript_hash)?;
-            queue_ticket(layer, params, suite, &secret, server_name.clone(), &peer)?;
-        }
-    }
-    let transcript = layer.take_transcript();
-    let post_handshake = params
-        .post_handshake_verifier()
-        .filter(|_| Offer::new(&hello).has(ExtensionType::POST_HANDSHAKE_AUTH))
-        .map(|verifier| {
-            let verifier = verifier.clone();
-            PostHandshake::Server(ServerAuthentication::new(
-                settings.clone(),
-                verifier,
-                transcript,
-            ))
-        });
-
-    Ok(Session {
+    let offer = Offer::new(&hello);
+    let unfinished = Unfinished {
+        client_secret,
+        schedule,
+        requested_certificate: psk.is_none() && params.client_verifier().is_some(),
+        used_ticket: psk.and_then(|psk| match &psk.source {
+            PskSource::Ticket(session) => Some(session.id.clone()),
+            PskSource::External(_) => None,
+        }),
+        takes_tickets: accepts_psk(offer),
+        allows_post_handshake: offer.has(ExtensionType::POST_HANDSHAKE_AUTH),
+        early_data,
+    };
+    let session = Session {
         version: ProtocolVersion::TLS_1_3,
         suite,
         group: Some(share.group),
@@ -231,9 +252,37 @@ pub(super) fn accept13<S: Read + Write>(
         traffic: Some(TrafficSecrets { read, write }),
         tickets: None,
         cached: None,
-        post_handshake,
+        post_handshake: None,
+        early_data_accepted: early_secret.is_some(),
         is_client: false,
-    })
+    };
+    Ok((session, unfinished))
+}
+
+// RFC 8446 第 4.2.10 與第 8 節：早期資料必須屬於第一把 PSK，沿用它原本的 suite 與應用協定，而且夠新。
+// 最後把 ticket 從快取拿走，同一份 ClientHello 重送時就拿不到，只能做一般的握手
+fn takes_early_data(
+    params: &TlsServerParams,
+    offer: Offer<'_>,
+    psk: &SelectedPsk,
+    suite: &CipherSuiteInfo,
+    protocol: &Option<ProtocolName>,
+) -> bool {
+    let PskSource::Ticket(session) = &psk.source else {
+        return false;
+    };
+    let first = offer.psks().and_then(|psks| psks.identities.first());
+    offer.has(ExtensionType::EARLY_DATA)
+        && psk.index == 0
+        && session.max_early_data > 0
+        && session.max_early_data <= params.max_early_data()
+        && session.suite.suite == suite.suite
+        && session.protocol == *protocol
+        && first
+            .is_some_and(|first| session.age_error(first.obfuscated_ticket_age) <= MAX_AGE_ERROR)
+        && params
+            .sessions()
+            .is_some_and(|sessions| sessions.take(&session.id).is_some())
 }
 
 // 伺服器證明身分的方式
@@ -371,18 +420,17 @@ fn check_binder(
 
 // 排進佇列而不送出：用戶端可能送完資料就關閉，這時候多送只會引來 TCP 重設，害還沒讀的資料不見。
 // 下一次寫入時會一起送
-fn queue_ticket<S: Write>(
+pub(super) fn queue_ticket<S: Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
-    suite: &'static CipherSuiteInfo,
     resumption_master_secret: &[u8],
-    server_name: Option<String>,
-    peer: &Peer,
+    session: &Session,
 ) -> Result<(), TlsError> {
     let Some(sessions) = params.sessions() else {
         return Ok(());
     };
     let crypto = params.settings().crypto();
+    let suite = session.suite;
     let [a, b, c, d, ..] = crypto.random()?;
     let ticket = NewSessionTicket {
         lifetime: sessions.lifetime().as_secs() as u32,
@@ -390,6 +438,7 @@ fn queue_ticket<S: Write>(
         // 每條連線只給一張，nonce 不會重複
         nonce: vec![0],
         ticket: crypto.random()?.to_vec(),
+        max_early_data: params.max_early_data(),
     };
     let secret = resumption_psk(crypto, suite.hash, resumption_master_secret, &ticket.nonce)?;
     layer.queue_post_handshake(HandshakeType::NEW_SESSION_TICKET, &ticket.encode()?)?;
@@ -400,10 +449,12 @@ fn queue_ticket<S: Write>(
         id: ticket.ticket,
         is_ticket: true,
         age_add: ticket.age_add,
-        server_name,
-        peer_certificates: peer.certificates.clone(),
+        max_early_data: ticket.max_early_data,
+        protocol: session.protocol.clone(),
+        server_name: session.server_name.clone(),
+        peer_certificates: session.peer.certificates.clone(),
         ocsp_response: None,
-        psk_identity: peer.psk_identity.clone(),
+        psk_identity: session.peer.psk_identity.clone(),
         created: Instant::now(),
         lifetime: sessions.lifetime(),
     });
@@ -485,7 +536,7 @@ fn stable_part(hello: &ClientHello) -> ClientHello {
     hello
 }
 
-fn read_client_authentication<S: Read>(
+pub(super) fn read_client_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
     hash: TlsHash,

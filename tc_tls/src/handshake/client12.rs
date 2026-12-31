@@ -154,6 +154,8 @@ pub(super) fn connect12<S: Read + Write>(
                 id,
                 is_ticket,
                 age_add: 0,
+                max_early_data: 0,
+                protocol: None,
                 server_name: None,
                 peer_certificates: peer.certificates.clone(),
                 ocsp_response: peer.ocsp_response.clone(),
@@ -177,6 +179,7 @@ pub(super) fn connect12<S: Read + Write>(
         tickets: None,
         cached,
         post_handshake: None,
+        early_data_accepted: false,
         is_client: true,
     })
 }
@@ -233,6 +236,8 @@ pub(super) fn resume12<S: Read + Write>(
             id,
             is_ticket: true,
             age_add: 0,
+            max_early_data: 0,
+            protocol: None,
             server_name: None,
             peer_certificates: peer.certificates.clone(),
             ocsp_response: peer.ocsp_response.clone(),
@@ -259,6 +264,7 @@ pub(super) fn resume12<S: Read + Write>(
         tickets: None,
         cached,
         post_handshake: None,
+        early_data_accepted: false,
         is_client: true,
     })
 }

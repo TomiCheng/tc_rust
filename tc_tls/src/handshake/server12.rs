@@ -153,6 +153,7 @@ pub(super) fn accept12<S: Read + Write>(
             tickets: None,
             cached: params.sessions().map(cached),
             post_handshake: None,
+            early_data_accepted: false,
             is_client: false,
         });
     };
@@ -260,6 +261,8 @@ pub(super) fn accept12<S: Read + Write>(
             id: session_id.clone(),
             is_ticket: false,
             age_add: 0,
+            max_early_data: 0,
+            protocol: None,
             server_name: server_name.clone(),
             peer_certificates: peer.certificates.clone(),
             ocsp_response: None,
@@ -283,6 +286,7 @@ pub(super) fn accept12<S: Read + Write>(
         tickets: None,
         cached: sessions.map(cached),
         post_handshake: None,
+        early_data_accepted: false,
         is_client: false,
     })
 }

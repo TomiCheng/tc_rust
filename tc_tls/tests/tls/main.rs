@@ -1,4 +1,5 @@
 mod connection;
+mod early_data;
 mod failures;
 mod negotiation;
 mod ocsp;

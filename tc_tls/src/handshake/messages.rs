@@ -360,25 +360,33 @@ impl ServerKeyExchange {
     }
 }
 
-// TLS 1.3 的 NewSessionTicket（RFC 8446 第 4.6.1 節）；擴充只有 0-RTT 用得到，忽略
+// TLS 1.3 的 NewSessionTicket（RFC 8446 第 4.6.1 節）
 pub(crate) struct NewSessionTicket {
     pub(crate) lifetime: u32,
     pub(crate) age_add: u32,
     pub(crate) nonce: Vec<u8>,
     pub(crate) ticket: Vec<u8>,
+    // early_data 擴充；沒有就是 0
+    pub(crate) max_early_data: u32,
 }
 
 impl NewSessionTicket {
     pub(crate) fn decode(body: &[u8]) -> Result<Self, TlsError> {
         let mut reader = Reader::new(body);
-        let ticket = Self {
+        let mut ticket = Self {
             lifetime: reader.u32()?,
             age_add: reader.u32()?,
             nonce: reader.vec8()?.to_vec(),
             ticket: reader.vec16()?.to_vec(),
+            max_early_data: 0,
         };
-        Extensions::decode(&mut reader)?;
+        let extensions = Extensions::decode(&mut reader)?;
         reader.finish()?;
+        if let Some(data) = extensions.get(ExtensionType::EARLY_DATA) {
+            let mut reader = Reader::new(data);
+            ticket.max_early_data = reader.u32()?;
+            reader.finish()?;
+        }
         if ticket.ticket.is_empty() {
             return Err(TlsError::decode("empty session ticket"));
         }
@@ -390,7 +398,12 @@ impl NewSessionTicket {
         out.extend(self.age_add.to_be_bytes());
         put_vec8(&mut out, &self.nonce)?;
         put_vec16(&mut out, &self.ticket)?;
-        put_vec16(&mut out, &[])?;
+        let mut extensions = Extensions::default();
+        if self.max_early_data > 0 {
+            let data = self.max_early_data.to_be_bytes().to_vec();
+            extensions.push(ExtensionType::EARLY_DATA, data);
+        }
+        extensions.encode(&mut out)?;
         Ok(out)
     }
 }
@@ -420,6 +433,32 @@ mod tests {
         ] {
             assert_eq!(alert(decode_ocsp_response(data)), expected);
         }
+    }
+
+    #[test]
+    fn a_ticket_carries_its_early_data_limit_only_when_there_is_one() {
+        for (max_early_data, extensions) in [
+            (0, &b"\x00\x00"[..]),
+            (0x0102_0304, b"\x00\x08\x00\x2A\x00\x04\x01\x02\x03\x04"),
+        ] {
+            let ticket = NewSessionTicket {
+                lifetime: 60,
+                age_add: 7,
+                nonce: vec![0],
+                ticket: vec![9],
+                max_early_data,
+            };
+            let encoded = ticket.encode().unwrap();
+            assert!(encoded.ends_with(extensions));
+            let decoded = NewSessionTicket::decode(&encoded).unwrap();
+            assert_eq!(decoded.max_early_data, max_early_data);
+        }
+        // 用在 ticket 時擴充不能是空的
+        let malformed = [&[0; 8][..], &[1, 0, 0, 1, 9], &[0, 4, 0, 42, 0, 0]].concat();
+        assert_eq!(
+            alert(NewSessionTicket::decode(&malformed)),
+            AlertDescription::DECODE_ERROR
+        );
     }
 
     #[test]

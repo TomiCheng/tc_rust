@@ -1,4 +1,5 @@
 use std::io::{Read, Write};
+use std::sync::Arc;
 
 use super::certificates::{
     check_finished, queue_client_authentication_13, read_certificate_verify_13,
@@ -76,14 +77,37 @@ pub(super) fn connect13<S: Read + Write>(
     if !change_cipher_spec_sent && !state.hello.legacy_session_id.is_empty() {
         layer.queue_change_cipher_spec()?;
     }
-    layer
-        .records_mut()
-        .set_write_cipher(traffic_cipher(crypto, suite, &client_secret)?);
+    // 送了早期資料就先留著早期的金鑰，看伺服器收不收再換
+    let mut handshake_cipher = Some(traffic_cipher(crypto, suite, &client_secret)?);
+    if state.early_data.is_none()
+        && let Some(cipher) = handshake_cipher.take()
+    {
+        layer.records_mut().set_write_cipher(cipher);
+    }
 
     // 伺服器的訊息
     let message = layer.expect_message(HandshakeType::ENCRYPTED_EXTENSIONS, true)?;
-    let protocol = read_encrypted_extensions(message.body(), &offered, settings)?;
+    let (protocol, early_data_accepted) =
+        read_encrypted_extensions(message.body(), &offered, settings)?;
     layer.record_message(&message);
+    // 接受時，以早期的金鑰寫到 EndOfEarlyData 為止；否則那些資料作廢，現在就換
+    if early_data_accepted {
+        let consistent = match (&state.early_data, psk) {
+            (Some(early), Some(ClientPsk::Ticket(session))) => {
+                Arc::ptr_eq(&early.session, session)
+                    && session.suite.suite == suite.suite
+                    && session.protocol == protocol
+            }
+            _ => false,
+        };
+        if !consistent {
+            return Err(TlsError::illegal(
+                "the server accepted early data under other parameters",
+            ));
+        }
+    } else if let Some(cipher) = handshake_cipher.take() {
+        layer.records_mut().set_write_cipher(cipher);
+    }
 
     let (peer, requested) = match psk {
         // PSK 本身就證明了身分，後面直接是 Finished
@@ -122,6 +146,10 @@ pub(super) fn connect13<S: Read + Write>(
     layer.records_mut().set_ignore_change_cipher_spec(false);
 
     // 用戶端的訊息
+    if let Some(cipher) = handshake_cipher {
+        layer.queue_message(HandshakeType::END_OF_EARLY_DATA, &[])?;
+        layer.records_mut().set_write_cipher(cipher);
+    }
     if let Some(request) = requested {
         let credentials = state.params.credentials();
         queue_client_authentication_13(layer, settings, hash, credentials, &request)?;
@@ -166,6 +194,7 @@ pub(super) fn connect13<S: Read + Write>(
         tickets,
         cached: None,
         post_handshake,
+        early_data_accepted,
         is_client: true,
     })
 }
@@ -255,11 +284,12 @@ pub(super) fn expect(message: &Message, kind: HandshakeType) -> Result<(), TlsEr
     }
 }
 
+// 回傳選定的應用協定，與伺服器是否接受早期資料
 fn read_encrypted_extensions(
     body: &[u8],
     offered: &[ExtensionType],
     settings: &TlsSettings,
-) -> Result<Option<ProtocolName>, TlsError> {
+) -> Result<(Option<ProtocolName>, bool), TlsError> {
     let mut reader = Reader::new(body);
     let extensions = Extensions::decode(&mut reader)?;
     reader.finish()?;
@@ -269,9 +299,14 @@ fn read_encrypted_extensions(
             ExtensionType::SERVER_NAME,
             ExtensionType::SUPPORTED_GROUPS,
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
+            ExtensionType::EARLY_DATA,
         ],
     )?;
-    read_protocol(&extensions, settings)
+    let early_data = extensions.get(ExtensionType::EARLY_DATA);
+    if early_data.is_some_and(|data| !data.is_empty()) {
+        return Err(TlsError::decode("early_data is not empty"));
+    }
+    Ok((read_protocol(&extensions, settings)?, early_data.is_some()))
 }
 
 // 兩個版本共用：伺服器選的協定必須是提過的

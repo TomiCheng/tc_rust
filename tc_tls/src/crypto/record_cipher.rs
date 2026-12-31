@@ -173,6 +173,20 @@ impl RecordCipher {
         header: [u8; RECORD_HEADER_LEN],
         body: &[u8],
     ) -> Result<(ContentType, Secret), TlsError> {
+        let sequence = self.sequence;
+        let result = self.open_next(header, body);
+        // 解不開的記錄可能是被拒絕的早期資料，不算在序號裡；其餘情況連線都會結束
+        if result.is_err() {
+            self.sequence = sequence;
+        }
+        result
+    }
+
+    fn open_next(
+        &mut self,
+        header: [u8; RECORD_HEADER_LEN],
+        body: &[u8],
+    ) -> Result<(ContentType, Secret), TlsError> {
         const BAD_MAC: TlsError = TlsError::fatal(
             AlertDescription::BAD_RECORD_MAC,
             "record authentication failed",

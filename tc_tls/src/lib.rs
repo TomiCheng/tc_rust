@@ -21,8 +21,13 @@
 //! 用戶端的憑證，而且不會自己去問 responder。TLS 1.3 的伺服器可以在握手之後才以
 //! [`TlsStream::request_client_certificate`] 要求用戶端憑證，用戶端要先表示願意。
 //!
-//! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、0-RTT、
-//! 重新協商、`status_request_v2`，以及後量子的簽章。
+//! TLS 1.3 恢復 session 時可以有早期資料（0-RTT），預設關閉：伺服器以
+//! [`TlsServerParams::with_early_data`] 開啟，用戶端以 [`TlsStream::connect_with_early_data`] 送出，
+//! [`TlsStream::accept_early`] 讓伺服器在握手完成之前就處理。早期資料沒有前向保密，也可能被重複執行，
+//! 使用前先看 [`TlsEarlyStream`]。外部的預先共享金鑰本身不能帶早期資料，由它建立的 session 可以。
+//!
+//! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
+//! 重新協商、`status_request_v2`、早期資料的 exporter，以及後量子的簽章。
 //!
 //! # 側通道
 //!
@@ -31,6 +36,7 @@
 //! - 記錄的長度與時間點看得出應用資料的長度與節奏；送出的記錄不補零。
 //! - 收到 TLS 1.3 記錄時，去掉補零的時間隨補零的長度而變。
 //! - 查 session 與預先共享金鑰的時間，看得出名稱是否存在；TLS 1.3 的警示也看得出來。
+//! - 伺服器是否接受早期資料，看得出 ticket 是否已經用過。
 //! - 協商、憑證與簽章驗證的時間隨公開的內容而變。
 //! - 演算法工廠取得的參數與輸出有些是一般的 `Vec`，不保證清除。
 
@@ -65,5 +71,5 @@ pub use tls_credentials::TlsCredentials;
 pub use tls_server_params::TlsServerParams;
 pub use tls_settings::TlsSettings;
 pub use traits::{TlsRead, TlsWrite};
-pub use transport::{TlsListener, TlsStream};
+pub use transport::{TlsEarlyStream, TlsListener, TlsStream};
 pub use verifier::{CertificateVerifier, PkixCertificateVerifier};

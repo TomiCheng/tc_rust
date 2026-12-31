@@ -45,6 +45,8 @@ pub enum ClientHelloExtension {
     PskKeyExchangeModes(Vec<u8>),
     /// 願意在握手之後才出示憑證（RFC 8446 第 4.2.6 節）。
     PostHandshakeAuth,
+    /// 緊接著會送早期資料（RFC 8446 第 4.2.10 節）。
+    EarlyData,
     /// 預先共享金鑰，必須是最後一個擴充（RFC 8446 第 4.2.11 節）。
     PreSharedKey(OfferedPsks),
     /// An extension with an opaque payload.
@@ -76,6 +78,7 @@ impl ClientHelloExtension {
             Self::SessionTicket(_) => ExtensionType::SESSION_TICKET,
             Self::PskKeyExchangeModes(_) => ExtensionType::PSK_KEY_EXCHANGE_MODES,
             Self::PostHandshakeAuth => ExtensionType::POST_HANDSHAKE_AUTH,
+            Self::EarlyData => ExtensionType::EARLY_DATA,
             Self::PreSharedKey(_) => ExtensionType::PRE_SHARED_KEY,
             Self::Raw { extension_type, .. } => *extension_type,
         }
@@ -86,7 +89,10 @@ impl ClientHelloExtension {
             Self::ServerName(names) => names.encoded_len(),
             Self::Alpn(names) => names.encoded_len(),
             Self::MaxFragmentLength(_) => 1,
-            Self::ClientCertificateUrl | Self::ExtendedMasterSecret | Self::PostHandshakeAuth => 0,
+            Self::ClientCertificateUrl
+            | Self::ExtendedMasterSecret
+            | Self::PostHandshakeAuth
+            | Self::EarlyData => 0,
             Self::StatusRequest(request) => request.encoded_len(),
             Self::SupportedGroups(groups) => 2 + 2 * groups.len(),
             Self::EcPointFormats(formats) => 1 + formats.len(),
@@ -190,6 +196,7 @@ impl ClientHelloExtension {
                 Self::PskKeyExchangeModes(nonempty(reader.vec8()?)?.to_vec())
             }
             ExtensionType::POST_HANDSHAKE_AUTH => Self::PostHandshakeAuth,
+            ExtensionType::EARLY_DATA => Self::EarlyData,
             ExtensionType::PRE_SHARED_KEY => Self::PreSharedKey(decode_psks(&mut reader)?),
             _ => return Ok(None),
         };
@@ -414,6 +421,7 @@ mod tests {
                 b"\x00\x05\x00\x02\x02\x00",
             ),
             (ClientHelloExtension::PostHandshakeAuth, b"\x00\x31\x00\x00"),
+            (ClientHelloExtension::EarlyData, b"\x00\x2A\x00\x00"),
             (
                 ClientHelloExtension::SupportedGroups(vec![
                     NamedGroup::X25519,
@@ -490,6 +498,7 @@ mod tests {
             b"\x00\x33\x00\x06\x00\x04\x00\x1D\x00\x00",
             b"\x00\x17\x00\x01\x00",
             b"\x00\x31\x00\x01\x00",
+            b"\x00\x2A\x00\x01\x00",
             b"\x00\x05\x00\x03\x01\x00\x00",
             b"\x00\x05\x00\x07\x01\x00\x02\x00\x00\x00\x00",
             b"\x00\x2D\x00\x01\x00",

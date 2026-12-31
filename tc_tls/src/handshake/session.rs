@@ -47,5 +47,6 @@ pub(crate) struct Session {
     pub(crate) cached: Option<CachedSession>,
     // 用戶端願意，伺服器也打算在握手後驗證用戶端時才有
     pub(crate) post_handshake: Option<PostHandshake>,
+    pub(crate) early_data_accepted: bool,
     pub(crate) is_client: bool,
 }

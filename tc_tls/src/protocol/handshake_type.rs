@@ -9,6 +9,7 @@ impl HandshakeType {
     pub const CLIENT_HELLO: Self = Self(1);
     pub const SERVER_HELLO: Self = Self(2);
     pub const NEW_SESSION_TICKET: Self = Self(4);
+    pub const END_OF_EARLY_DATA: Self = Self(5);
     pub const ENCRYPTED_EXTENSIONS: Self = Self(8);
     pub const CERTIFICATE: Self = Self(11);
     pub const SERVER_KEY_EXCHANGE: Self = Self(12);

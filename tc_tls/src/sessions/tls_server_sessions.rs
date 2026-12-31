@@ -69,7 +69,8 @@ impl TlsServerSessions {
         session.is_fresh().then_some(session)
     }
 
-    pub(crate) fn remove(&self, id: &[u8]) {
-        self.lock().sessions.remove(id);
+    // 許多連線同時拿同一個 session 時，只有一條拿得到
+    pub(crate) fn take(&self, id: &[u8]) -> Option<Arc<StoredSession>> {
+        self.lock().sessions.remove(id)
     }
 }
