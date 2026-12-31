@@ -1,5 +1,6 @@
 mod ec;
 mod eddsa;
+mod ml_dsa;
 mod rsa;
 mod x25519;
 
@@ -11,4 +12,4 @@ pub(crate) type CreateRows = fn(&DefaultPkcsOperatorContext) -> Vec<Box<dyn Priv
 
 // What DefaultPkcsOperatorBuilder starts with. These are always on, as the keys of certificates
 // need them
-pub(crate) const BUILT_IN: &[CreateRows] = &[rsa::rsa, ec::ec, x25519::x25519, eddsa::eddsa];
+pub(crate) const BUILT_IN: &[CreateRows] = &[rsa::rsa, ec::ec, x25519::x25519, eddsa::eddsa, ml_dsa::ml_dsa];
