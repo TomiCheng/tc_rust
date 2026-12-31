@@ -1,0 +1,87 @@
+use std::io::{Read, Write};
+
+use super::handshake_layer::{HandshakeLayer, Message};
+use crate::crypto::{RecordCipher, TlsCrypto, TlsHash};
+use crate::protocol::HandshakeType;
+use crate::{ProtocolVersion, TlsError};
+
+// TLS 1.2 的握手流程需要的訊息收送，TLS 與 DTLS 各有一份：訊息的內容幾乎相同，
+// 差別在怎麼送達、transcript 的標頭，以及 change_cipher_spec 的意義
+pub(super) trait Channel {
+    // 寫進訊息與 session 的版本，TLS 1.2 或 DTLS 1.2
+    fn version(&self) -> ProtocolVersion;
+
+    fn transcript(&self) -> &[u8];
+
+    fn clear_transcript(&mut self);
+
+    // 收到的訊息由呼叫處在驗證過之後才記入，因為簽章與 Finished 要用它之前的 hash
+    fn record_message(&mut self, message: &Message);
+
+    // 記入 transcript 並排進佇列
+    fn queue_message(&mut self, kind: HandshakeType, body: &[u8]) -> Result<(), TlsError>;
+
+    fn flush(&mut self) -> Result<(), TlsError>;
+
+    fn next_message(&mut self) -> Result<Message, TlsError>;
+
+    // 排入 change_cipher_spec，之後寫的都用這把金鑰
+    fn start_writing(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
+
+    // 等到對方的 change_cipher_spec，之後讀的都用這把金鑰
+    fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
+
+    fn transcript_hash(&self, crypto: &TlsCrypto, hash: TlsHash) -> Result<Vec<u8>, TlsError> {
+        hash.digest(crypto, self.transcript())
+    }
+
+    fn expect_message(&mut self, kind: HandshakeType) -> Result<Message, TlsError> {
+        let message = self.next_message()?;
+        if message.kind() == kind {
+            Ok(message)
+        } else {
+            Err(TlsError::unexpected("handshake message out of order"))
+        }
+    }
+}
+
+impl<S: Read + Write> Channel for HandshakeLayer<S> {
+    fn version(&self) -> ProtocolVersion {
+        ProtocolVersion::TLS_1_2
+    }
+
+    fn transcript(&self) -> &[u8] {
+        self.transcript()
+    }
+
+    fn clear_transcript(&mut self) {
+        self.clear_transcript();
+    }
+
+    fn record_message(&mut self, message: &Message) {
+        self.record_message(message);
+    }
+
+    fn queue_message(&mut self, kind: HandshakeType, body: &[u8]) -> Result<(), TlsError> {
+        self.queue_message(kind, body)
+    }
+
+    fn flush(&mut self) -> Result<(), TlsError> {
+        self.flush()
+    }
+
+    fn next_message(&mut self) -> Result<Message, TlsError> {
+        self.next_message(false)
+    }
+
+    fn start_writing(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
+        self.queue_change_cipher_spec()?;
+        self.records_mut().set_write_cipher(cipher);
+        Ok(())
+    }
+
+    fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
+        self.expect_change_cipher_spec()?;
+        self.set_read_cipher(cipher)
+    }
+}

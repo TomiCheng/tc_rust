@@ -166,6 +166,7 @@ mod tests {
             let key = ClientSessionKey {
                 server_name: "localhost".to_owned(),
                 client_certificate: None,
+                dtls: false,
             };
             let mut session = Arc::into_inner(sessions.take_tls13(&key).unwrap()).unwrap();
             change(&mut session);

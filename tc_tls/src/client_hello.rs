@@ -15,6 +15,9 @@ pub struct ClientHello {
     pub random: [u8; 32],
     /// The legacy session ID, up to 32 bytes.
     pub legacy_session_id: Vec<u8>,
+    /// The cookie a DTLS server asked for in HelloVerifyRequest, up to 255 bytes.
+    /// It is on the wire only when `legacy_version` is a DTLS version.
+    pub cookie: Vec<u8>,
     /// Offered cipher suite IDs in client preference order.
     pub cipher_suites: Vec<CipherSuite>,
     /// Offered legacy compression methods. TLS 1.3 requires a single zero byte.
@@ -37,6 +40,7 @@ impl ClientHello {
             legacy_version: ProtocolVersion::TLS_1_2,
             random,
             legacy_session_id: Vec::new(),
+            cookie: Vec::new(),
             cipher_suites,
             legacy_compression_methods: vec![0],
             extensions: Some(vec![ClientHelloExtension::SupportedVersions(vec![
@@ -57,6 +61,15 @@ impl TlsWrite for ClientHello {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "ClientHello session ID exceeds 32 bytes",
+            ));
+        }
+
+        let dtls = self.legacy_version.is_dtls();
+        let cookie_len = self.cookie.len();
+        if cookie_len > if dtls { usize::from(u8::MAX) } else { 0 } {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ClientHello cookie exceeds 255 bytes or is not for DTLS",
             ));
         }
 
@@ -96,6 +109,10 @@ impl TlsWrite for ClientHello {
         writer.write_all(&self.random)?;
         writer.write_all(&[session_id_len as u8])?;
         writer.write_all(&self.legacy_session_id)?;
+        if dtls {
+            writer.write_all(&[cookie_len as u8])?;
+            writer.write_all(&self.cookie)?;
+        }
         writer.write_all(&cipher_suites_len.to_be_bytes())?;
         for suite in &self.cipher_suites {
             writer.write_all(&suite.to_be_bytes())?;
@@ -130,12 +147,18 @@ impl TlsRead for ClientHello {
 
         let mut version = [0; 2];
         reader.read_exact(&mut version)?;
+        let legacy_version = ProtocolVersion::from_be_bytes(version);
         let mut random = [0; 32];
         reader.read_exact(&mut random)?;
         let legacy_session_id = vec8(reader)?;
         if legacy_session_id.len() > 32 {
             return Err(invalid("ClientHello session ID exceeds 32 bytes"));
         }
+        let cookie = if legacy_version.is_dtls() {
+            vec8(reader)?
+        } else {
+            Vec::new()
+        };
 
         let mut length = [0; 2];
         reader.read_exact(&mut length)?;
@@ -175,9 +198,10 @@ impl TlsRead for ClientHello {
         };
 
         Ok(Self {
-            legacy_version: ProtocolVersion::from_be_bytes(version),
+            legacy_version,
             random,
             legacy_session_id,
+            cookie,
             cipher_suites,
             legacy_compression_methods,
             extensions,
@@ -206,6 +230,25 @@ mod tests {
             &encoded[41..],
             b"\x00\x1B\x00\x2B\x00\x03\x02\x03\x04\x00\x00\x00\x10\x00\x0E\x00\x00\x0Bexample.com"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_cookie_follows_the_session_id_and_only_exists_in_dtls() -> io::Result<()> {
+        let mut hello = ClientHello::tls1_3([0; 32], vec![CipherSuite::TLS_AES_128_GCM_SHA256]);
+        hello.legacy_session_id = vec![1];
+        hello.cookie = vec![8, 9];
+        assert!(hello.encode(&mut Vec::new()).is_err());
+
+        hello.legacy_version = ProtocolVersion::DTLS_1_2;
+        let mut encoded = Vec::new();
+        hello.encode(&mut encoded)?;
+        assert_eq!(encoded[..2], [0xFE, 0xFD]);
+        assert_eq!(encoded[34..41], [1, 1, 2, 8, 9, 0, 2]);
+        assert_eq!(ClientHello::decode(&mut encoded.as_slice())?, hello);
+
+        hello.cookie = vec![0; 256];
+        assert!(hello.encode(&mut Vec::new()).is_err());
         Ok(())
     }
 

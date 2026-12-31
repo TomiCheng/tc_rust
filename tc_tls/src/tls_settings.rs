@@ -1,4 +1,5 @@
 use std::io;
+use std::time::Duration;
 
 use crate::crypto::{
     SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
@@ -18,15 +19,21 @@ pub struct TlsSettings {
     groups: Vec<NamedGroup>,
     signature_schemes: Vec<SignatureScheme>,
     protocols: Option<ProtocolNameList>,
+    dtls_resend_timeout: Duration,
+    dtls_handshake_timeout: Option<Duration>,
 }
 
 impl Default for TlsSettings {
-    // TLS 1.3 與 1.2，加上所有支援的簽章演算法（後量子的優先）、傳統的群組與 X25519MLKEM768，
+    // TLS 1.3、TLS 1.2 與 DTLS 1.2，加上所有支援的簽章演算法（後量子的優先）、傳統的群組與 X25519MLKEM768，
     // 以及 CCM 以外的 cipher suite
     fn default() -> Self {
         Self {
             crypto: TlsCrypto::default(),
-            versions: vec![ProtocolVersion::TLS_1_3, ProtocolVersion::TLS_1_2],
+            versions: vec![
+                ProtocolVersion::TLS_1_3,
+                ProtocolVersion::TLS_1_2,
+                ProtocolVersion::DTLS_1_2,
+            ],
             cipher_suites: vec![
                 CipherSuite::TLS_AES_128_GCM_SHA256,
                 CipherSuite::TLS_AES_256_GCM_SHA384,
@@ -69,6 +76,8 @@ impl Default for TlsSettings {
                 SignatureScheme::RSA_PKCS1_SHA512,
             ],
             protocols: None,
+            dtls_resend_timeout: Duration::from_secs(1),
+            dtls_handshake_timeout: Some(Duration::from_secs(60)),
         }
     }
 }
@@ -80,7 +89,9 @@ impl TlsSettings {
         self
     }
 
-    /// 允許的版本，只能是 TLS 1.3 與 TLS 1.2。常數時間。
+    /// 允許的版本，只能是 TLS 1.3、TLS 1.2 與 DTLS 1.2。
+    ///
+    /// TLS 與 DTLS 的連線各自只看適用的，一個都沒有就不能握手。常數時間。
     pub fn with_versions(mut self, versions: Vec<ProtocolVersion>) -> Self {
         self.versions = versions;
         self
@@ -116,6 +127,30 @@ impl TlsSettings {
         self
     }
 
+    /// DTLS 握手的訊息多久沒有回應就重送，預設一秒（RFC 6347 第 4.2.4.1 節）；之後每次加倍，最多 60 秒。
+    ///
+    /// 短於往返時間會白白重送。常數時間。
+    pub fn with_dtls_resend_timeout(mut self, timeout: Duration) -> Self {
+        self.dtls_resend_timeout = timeout;
+        self
+    }
+
+    /// DTLS 的握手最久能花多少時間，預設 60 秒，超過是 `TimedOut`；`None` 沒有上限。
+    ///
+    /// 對方消失時 UDP 看不出來，沒有上限就會一直等下去。TLS 的握手以底層傳輸的逾時限制。常數時間。
+    pub fn with_dtls_handshake_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.dtls_handshake_timeout = timeout;
+        self
+    }
+
+    pub(crate) fn dtls_resend_timeout(&self) -> Duration {
+        self.dtls_resend_timeout
+    }
+
+    pub(crate) fn dtls_handshake_timeout(&self) -> Option<Duration> {
+        self.dtls_handshake_timeout
+    }
+
     pub(crate) fn crypto(&self) -> &TlsCrypto {
         &self.crypto
     }
@@ -124,8 +159,10 @@ impl TlsSettings {
         &self.groups
     }
 
-    pub(crate) fn versions(&self) -> &[ProtocolVersion] {
-        &self.versions
+    // 允許的版本當中屬於 TLS 的
+    pub(crate) fn tls_versions(&self) -> Vec<ProtocolVersion> {
+        let versions = self.versions.iter().copied();
+        versions.filter(|version| !version.is_dtls()).collect()
     }
 
     pub(crate) fn signature_schemes(&self) -> &[SignatureScheme] {
@@ -145,32 +182,46 @@ impl TlsSettings {
         self.versions.contains(&version)
     }
 
-    // 允許的版本用得到的 cipher suite。TLS 1.2 的 suite 決定了身分驗證的方式，兩邊都要有對應的東西才行；
-    // TLS 1.3 的不決定
-    pub(crate) fn usable_cipher_suites(&self, certificates: bool, psk: bool) -> Vec<CipherSuite> {
+    // 這些版本用得到的 cipher suite，tls12 也代表 DTLS 1.2。TLS 1.2 的 suite 決定了身分驗證的方式，
+    // 兩邊都要有對應的東西才行；TLS 1.3 的不決定
+    pub(crate) fn usable_cipher_suites(
+        &self,
+        tls13: bool,
+        tls12: bool,
+        certificates: bool,
+        psk: bool,
+    ) -> Vec<CipherSuite> {
         let usable = |suite: &CipherSuite| {
             find_suite(*suite).is_some_and(|info| match info.authentication {
-                SuiteAuthentication::Any => self.allows(ProtocolVersion::TLS_1_3),
-                SuiteAuthentication::Psk => psk && self.allows(ProtocolVersion::TLS_1_2),
-                _ => certificates && self.allows(ProtocolVersion::TLS_1_2),
+                SuiteAuthentication::Any => tls13,
+                SuiteAuthentication::Psk => psk && tls12,
+                _ => certificates && tls12,
             })
         };
         self.cipher_suites.iter().copied().filter(usable).collect()
     }
 
-    pub(crate) fn validate(&self) -> Result<(), TlsError> {
-        let supported = [ProtocolVersion::TLS_1_2, ProtocolVersion::TLS_1_3];
-        let problem = if self.versions.is_empty()
-            || !self.versions.iter().all(|value| supported.contains(value))
-        {
-            "only TLS 1.2 and TLS 1.3 are supported"
+    pub(crate) fn validate(&self, dtls: bool) -> Result<(), TlsError> {
+        let supported = [
+            ProtocolVersion::TLS_1_2,
+            ProtocolVersion::TLS_1_3,
+            ProtocolVersion::DTLS_1_2,
+        ];
+        let mut versions = self.versions.clone();
+        versions.retain(|version| version.is_dtls() == dtls);
+        // DTLS 1.2 的限制和 TLS 1.2 的一樣
+        let tls12 = versions.iter().any(|&v| v != ProtocolVersion::TLS_1_3);
+        let problem = if !self.versions.iter().all(|value| supported.contains(value)) {
+            "only TLS 1.2, TLS 1.3 and DTLS 1.2 are supported"
+        } else if versions.is_empty() {
+            "no version in the settings fits the transport"
         } else if !self
             .cipher_suites
             .iter()
             .all(|&suite| find_suite(suite).is_some())
         {
             "unsupported cipher suite in the settings"
-        } else if self.versions.iter().any(|&version| {
+        } else if versions.iter().any(|&version| {
             let tls13 = version == ProtocolVersion::TLS_1_3;
             !self
                 .cipher_suites
@@ -182,9 +233,7 @@ impl TlsSettings {
             || !self.groups.iter().all(|&group| is_supported_group(group))
         {
             "unsupported or missing key exchange group in the settings"
-        } else if self.allows(ProtocolVersion::TLS_1_2)
-            && !self.groups.iter().any(|&group| is_tls12_group(group))
-        {
+        } else if tls12 && !self.groups.iter().any(|&group| is_tls12_group(group)) {
             "TLS 1.2 in the settings has no key exchange group"
         } else if self.signature_schemes.is_empty()
             || !self
@@ -193,9 +242,10 @@ impl TlsSettings {
                 .all(|&scheme| is_supported_scheme(scheme))
         {
             "unsupported or missing signature scheme in the settings"
-        } else if self.allows(ProtocolVersion::TLS_1_2) && self.tls12_signature_schemes().is_empty()
-        {
+        } else if tls12 && self.tls12_signature_schemes().is_empty() {
             "TLS 1.2 in the settings has no signature scheme"
+        } else if dtls && self.dtls_resend_timeout.is_zero() {
+            "the DTLS resend timeout in the settings is zero"
         } else {
             return Ok(());
         };

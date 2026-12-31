@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 
 use super::certificates::{key_kind, select_scheme};
+use super::channel::Channel;
 use super::client12::suits;
+use super::dtls_layer::DtlsLayer;
 use super::handshake_layer::HandshakeLayer;
 use super::server12::accept12;
 use super::server13::accept13;
@@ -16,15 +18,55 @@ use crate::sessions::StoredSession;
 use crate::tls_settings::invalid_settings;
 use crate::verifier::matches_host;
 use crate::{
-    CipherSuite, ClientHello, ProtocolVersion, TlsCredentials, TlsError, TlsRead, TlsServerParams,
+    CipherSuite, ClientHello, DatagramTransport, ProtocolVersion, TlsCredentials, TlsError,
+    TlsRead, TlsServerParams,
 };
 
 pub(crate) fn accept<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
 ) -> Result<(Session, Option<Unfinished>), TlsError> {
-    let settings = params.settings();
-    settings.validate()?;
+    check_params(params, false)?;
+    let message = layer.expect_message(HandshakeType::CLIENT_HELLO, false)?;
+    let hello = read_client_hello(message.body())?;
+    let version = select_version(params, &hello)?;
+    layer.record_message(&message);
+    if version == ProtocolVersion::TLS_1_3 {
+        let (session, unfinished) = accept13(layer, params, hello)?;
+        Ok((session, Some(unfinished)))
+    } else {
+        Ok((accept12(layer, params, &hello)?, None))
+    }
+}
+
+pub(crate) fn accept_dtls<T: DatagramTransport>(
+    layer: &mut DtlsLayer<T>,
+    params: &TlsServerParams,
+) -> Result<Session, TlsError> {
+    check_params(params, true)?;
+    let message = layer.expect_message(HandshakeType::CLIENT_HELLO)?;
+    let hello = read_client_hello(message.body())?;
+    // DTLS 的版本號碼愈新愈小；沒有 supported_versions 時 legacy_version 是用戶端的上限
+    let version = ProtocolVersion::DTLS_1_2;
+    let offered = Offer::new(&hello).versions();
+    let legacy = hello.legacy_version;
+    let fits = legacy.major() == version.major()
+        && match offered {
+            Some(offered) => offered.contains(&version),
+            None => legacy.as_u16() <= version.as_u16(),
+        };
+    if !fits {
+        return Err(TlsError::fatal(
+            AlertDescription::PROTOCOL_VERSION,
+            "no common protocol version",
+        ));
+    }
+    layer.record_message(&message);
+    accept12(layer, params, &hello)
+}
+
+fn check_params(params: &TlsServerParams, dtls: bool) -> Result<(), TlsError> {
+    params.settings().validate(dtls)?;
     if params
         .credentials()
         .iter()
@@ -39,17 +81,7 @@ pub(crate) fn accept<S: Read + Write>(
             "the server needs credentials or pre-shared keys",
         ));
     }
-
-    let message = layer.expect_message(HandshakeType::CLIENT_HELLO, false)?;
-    let hello = read_client_hello(message.body())?;
-    let version = select_version(params, &hello)?;
-    layer.record_message(&message);
-    if version == ProtocolVersion::TLS_1_3 {
-        let (session, unfinished) = accept13(layer, params, hello)?;
-        Ok((session, Some(unfinished)))
-    } else {
-        Ok((accept12(layer, params, &hello)?, None))
-    }
+    Ok(())
 }
 
 pub(super) fn read_client_hello(body: &[u8]) -> Result<ClientHello, TlsError> {
@@ -88,9 +120,8 @@ fn select_version(
     let offered = Offer::new(hello).versions();
     let version = match offered {
         Some(offered) => settings
-            .versions()
-            .iter()
-            .copied()
+            .tls_versions()
+            .into_iter()
             .find(|version| offered.contains(version)),
         // 沒有 supported_versions 就是 TLS 1.2 以下的用戶端，legacy_version 是它的上限
         None => Some(ProtocolVersion::TLS_1_2).filter(|&version| {
@@ -260,7 +291,7 @@ impl<'a> Offer<'a> {
         })
     }
 
-    // 兩邊都支援的 cipher suite，依伺服器的偏好
+    // 選定的版本裡兩邊都支援的 cipher suite，依伺服器的偏好
     pub(super) fn common_suites(
         self,
         params: &TlsServerParams,
@@ -269,13 +300,14 @@ impl<'a> Offer<'a> {
         params
             .settings()
             .usable_cipher_suites(
+                tls13,
+                !tls13,
                 !params.credentials().is_empty(),
                 params.pre_shared_keys().is_some(),
             )
             .into_iter()
             .filter(|suite| self.0.cipher_suites.contains(suite))
             .filter_map(find_suite)
-            .filter(|suite| suite.is_tls13() == tls13)
             .collect()
     }
 }

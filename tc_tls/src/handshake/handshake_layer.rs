@@ -7,24 +7,37 @@ use crate::protocol::{AlertDescription, ContentType, HandshakeType};
 use crate::record_stream::RecordStream;
 
 // 夠放很長的憑證鏈，又不讓對方叫我們無限配置
-const MAX_MESSAGE_LEN: usize = 1 << 17;
+pub(super) const MAX_MESSAGE_LEN: usize = 1 << 17;
 const HEADER_LEN: usize = 4;
-const WARNING: u8 = 1;
-const FATAL: u8 = 2;
+pub(super) const WARNING: u8 = 1;
+pub(super) const FATAL: u8 = 2;
 
-// 一則握手訊息，raw 含 4 位元組的標頭
+// 一則握手訊息。raw 是進 transcript 的原文，標頭在 TLS 是 4 位元組，在 DTLS 是 12
 pub(crate) struct Message {
-    pub(super) kind: HandshakeType,
-    pub(super) raw: Vec<u8>,
+    kind: HandshakeType,
+    raw: Vec<u8>,
+    header_len: usize,
 }
 
 impl Message {
+    pub(super) fn new(raw: Vec<u8>, header_len: usize) -> Self {
+        Self {
+            kind: HandshakeType::from_u8(raw[0]),
+            raw,
+            header_len,
+        }
+    }
+
+    pub(super) fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
     pub(crate) fn kind(&self) -> HandshakeType {
         self.kind
     }
 
     pub(crate) fn body(&self) -> &[u8] {
-        &self.raw[HEADER_LEN..]
+        &self.raw[self.header_len..]
     }
 }
 
@@ -180,7 +193,7 @@ impl<S: Read> HandshakeLayer<S> {
         let Some((header, _)) = self.partial.split_first_chunk::<HEADER_LEN>() else {
             return Ok(None);
         };
-        let [kind, a, b, c] = *header;
+        let [_, a, b, c] = *header;
         let len = u32::from_be_bytes([0, a, b, c]) as usize;
         if len > MAX_MESSAGE_LEN {
             return Err(TlsError::illegal("handshake message is too long"));
@@ -190,10 +203,7 @@ impl<S: Read> HandshakeLayer<S> {
             return Ok(None);
         }
         let raw = self.partial.drain(..end).collect();
-        Ok(Some(Message {
-            kind: HandshakeType::from_u8(kind),
-            raw,
-        }))
+        Ok(Some(Message::new(raw, HEADER_LEN)))
     }
 
     // tls13 決定 close_notify 與 user_canceled 以外的警示是否一律致命（RFC 8446 第 6 節）

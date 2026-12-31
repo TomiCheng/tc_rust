@@ -37,6 +37,8 @@ pub(crate) struct ClientSessionKey {
     pub(crate) server_name: String,
     // 恢復的連線沿用當初的用戶端身分，換了身分就不能用
     pub(crate) client_certificate: Option<Vec<u8>>,
+    // TLS 與 DTLS 的 session 不能互通
+    pub(crate) dtls: bool,
 }
 
 impl TlsClientSessions {

@@ -1,7 +1,5 @@
-use std::io::{Read, Write};
-
 use super::certificates::check_finished;
-use super::handshake_layer::HandshakeLayer;
+use super::channel::Channel;
 use crate::TlsError;
 use crate::crypto::{
     CipherSuiteInfo, Exporter, KeyBlock, RecordCipher, Secret, TlsCrypto, finished_verify_data_12,
@@ -28,11 +26,7 @@ impl Secrets12<'_> {
         )
     }
 
-    fn verify_data<S>(
-        &self,
-        layer: &HandshakeLayer<S>,
-        from_client: bool,
-    ) -> Result<Secret, TlsError> {
+    fn verify_data(&self, layer: &impl Channel, from_client: bool) -> Result<Secret, TlsError> {
         let hash = self.suite.hash;
         let transcript_hash = layer.transcript_hash(self.crypto, hash)?;
         finished_verify_data_12(
@@ -45,29 +39,27 @@ impl Secrets12<'_> {
     }
 
     // 換上寫入金鑰並送出 Finished
-    pub(super) fn send_finished<S: Write>(
+    pub(super) fn send_finished(
         &self,
-        layer: &mut HandshakeLayer<S>,
+        layer: &mut impl Channel,
         from_client: bool,
         cipher: RecordCipher,
     ) -> Result<(), TlsError> {
-        layer.queue_change_cipher_spec()?;
-        layer.records_mut().set_write_cipher(cipher);
+        layer.start_writing(cipher)?;
         let verify_data = self.verify_data(layer, from_client)?;
         layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
         layer.flush()
     }
 
     // 換上讀取金鑰並驗證對方的 Finished
-    pub(super) fn read_finished<S: Read>(
+    pub(super) fn read_finished(
         &self,
-        layer: &mut HandshakeLayer<S>,
+        layer: &mut impl Channel,
         from_client: bool,
         cipher: RecordCipher,
     ) -> Result<(), TlsError> {
-        layer.expect_change_cipher_spec()?;
-        layer.set_read_cipher(cipher)?;
-        let message = layer.expect_message(HandshakeType::FINISHED, false)?;
+        layer.start_reading(cipher)?;
+        let message = layer.expect_message(HandshakeType::FINISHED)?;
         check_finished(&message, &self.verify_data(layer, from_client)?)?;
         layer.record_message(&message);
         Ok(())

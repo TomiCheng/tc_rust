@@ -60,7 +60,8 @@ pub(super) fn queue_certificate_verify_13<S: Write>(
     scheme: SignatureScheme,
 ) -> Result<(), TlsError> {
     let content = certificate_verify_content(signer, &layer.transcript_hash(crypto, hash)?);
-    queue_certificate_verify(layer, crypto, credentials, scheme, &content)
+    let body = encode_certificate_verify(crypto, credentials, scheme, &content)?;
+    layer.queue_message(HandshakeType::CERTIFICATE_VERIFY, &body)
 }
 
 // 用戶端回應 TLS 1.3 的 CertificateRequest；沒有合用的身分就給空的憑證鏈，不必簽章
@@ -108,17 +109,16 @@ pub(super) fn read_certificate_verify_13<S>(
     Ok(())
 }
 
-pub(super) fn queue_certificate_verify<S: Write>(
-    layer: &mut HandshakeLayer<S>,
+pub(super) fn encode_certificate_verify(
     crypto: &TlsCrypto,
     credentials: &TlsCredentials,
     scheme: SignatureScheme,
     content: &[u8],
-) -> Result<(), TlsError> {
+) -> Result<Vec<u8>, TlsError> {
     let signature = sign(crypto, scheme, credentials.private_key(), content)?;
     let mut body = Vec::new();
     SignedData { scheme, signature }.encode(&mut body)?;
-    layer.queue_message(HandshakeType::CERTIFICATE_VERIFY, &body)
+    Ok(body)
 }
 
 // 收到的 Finished：以常數時間比對，因為預期值是秘密推導出來的，洩漏就能逐位元組偽造

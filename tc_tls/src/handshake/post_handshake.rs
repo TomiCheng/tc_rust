@@ -191,7 +191,7 @@ mod tests {
     fn message(kind: HandshakeType, body: &[u8]) -> Message {
         let mut raw = vec![kind.as_u8()];
         put_vec24(&mut raw, body).unwrap();
-        Message { kind, raw }
+        Message::new(raw, 4)
     }
 
     // 空的憑證鏈，對應到指定的要求

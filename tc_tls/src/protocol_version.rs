@@ -37,6 +37,10 @@ impl ProtocolVersion {
         self.0.to_be_bytes()
     }
 
+    pub(crate) const fn is_dtls(self) -> bool {
+        self.major() == 0xfe
+    }
+
     /// Returns the first version byte.
     ///
     /// 常數時間。

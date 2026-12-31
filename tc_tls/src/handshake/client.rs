@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use tc_x509::cert::X509Certificate;
 
+use super::channel::Channel;
 use super::client12::{connect12, resume12};
-use super::client13::connect13;
-use super::handshake_layer::HandshakeLayer;
+use super::client13::{connect13, expect};
+use super::dtls_layer::DtlsLayer;
+use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{
     DOWNGRADE_BELOW_TLS12, DOWNGRADE_TO_TLS12, HELLO_RETRY_REQUEST_RANDOM, PSK_DHE_KE, ServerHello,
 };
@@ -23,9 +25,11 @@ use crate::protocol::{
 use crate::sessions::{ClientSessionKey, StoredSession};
 use crate::tls_settings::invalid_settings;
 use crate::{
-    CertificateVerifier, CipherSuite, ClientHello, PreSharedKey, ProtocolVersion, TlsClientParams,
-    TlsError, TlsSettings, TlsWrite,
+    CertificateVerifier, CipherSuite, ClientHello, DatagramTransport, PreSharedKey,
+    ProtocolVersion, TlsClientParams, TlsError, TlsSettings, TlsWrite,
 };
+
+const MAX_HELLO_VERIFY_REQUESTS: usize = 3;
 
 // 送出 ClientHello 之後的狀態，兩個版本的後續流程共用
 pub(super) struct ClientState<'a> {
@@ -165,7 +169,7 @@ pub(crate) fn connect<S: Read + Write>(
     params: &TlsClientParams,
     early_data: &[u8],
 ) -> Result<Session, TlsError> {
-    let mut state = start(params, early_data)?;
+    let mut state = start(params, early_data, false)?;
     let body = state.encode_hello(&[])?;
     layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
     if let Some(early) = &state.early_data {
@@ -184,16 +188,7 @@ pub(crate) fn connect<S: Read + Write>(
                 "the server fell back to TLS 1.2 after early data was sent",
             ));
         }
-        let suite = state.check_suite(&hello, false)?;
-        layer.record_message(&message);
-        // 伺服器以送回同樣的 session ID 表示恢復
-        let resumed =
-            !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id;
-        return if resumed {
-            resume12(layer, state, &hello, suite)
-        } else {
-            connect12(layer, state, &hello, suite)
-        };
+        return continue12(layer, state, &message, &hello);
     }
 
     // 從這裡起，伺服器可能為了相容送 change_cipher_spec
@@ -236,6 +231,59 @@ pub(crate) fn connect<S: Read + Write>(
     connect13(layer, state, &hello, suite, compatible)
 }
 
+// 伺服器以送回同樣的 session ID 表示恢復
+fn continue12(
+    layer: &mut impl Channel,
+    state: ClientState<'_>,
+    message: &Message,
+    hello: &ServerHello,
+) -> Result<Session, TlsError> {
+    let suite = state.check_suite(hello, false)?;
+    layer.record_message(message);
+    if !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id {
+        resume12(layer, state, hello, suite)
+    } else {
+        connect12(layer, state, hello, suite)
+    }
+}
+
+pub(crate) fn connect_dtls<T: DatagramTransport>(
+    layer: &mut DtlsLayer<T>,
+    params: &TlsClientParams,
+) -> Result<Session, TlsError> {
+    let mut state = start(params, &[], true)?;
+    let mut requests = 0;
+    let message = loop {
+        let body = state.encode_hello(&[])?;
+        layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
+        layer.flush()?;
+        let message = layer.next_message()?;
+        if message.kind() != HandshakeType::HELLO_VERIFY_REQUEST {
+            break message;
+        }
+        // 伺服器可能剛好換了 cookie 的金鑰，所以不只容許一次
+        requests += 1;
+        if requests > MAX_HELLO_VERIFY_REQUESTS {
+            return Err(TlsError::unexpected("too many HelloVerifyRequests"));
+        }
+        // 它的版本不代表協商的結果（RFC 6347 第 4.2.1 節）；它與之前的 ClientHello 都不進 transcript
+        let mut reader = Reader::new(message.body());
+        let _: [u8; 2] = reader.array()?;
+        state.hello.cookie = reader.vec8()?.to_vec();
+        reader.finish()?;
+        layer.clear_transcript();
+    };
+    expect(&message, HandshakeType::SERVER_HELLO)?;
+    let hello = ServerHello::decode(message.body())?;
+    if hello.legacy_version != ProtocolVersion::DTLS_1_2 {
+        return Err(TlsError::fatal(
+            AlertDescription::PROTOCOL_VERSION,
+            "the server chose an unsupported version",
+        ));
+    }
+    continue12(layer, state, &message, &hello)
+}
+
 // 相容模式的 change_cipher_spec 移到早期資料之前（RFC 8446 附錄 D.4）
 fn queue_early_data<S: Write>(
     layer: &mut HandshakeLayer<S>,
@@ -257,13 +305,15 @@ fn queue_early_data<S: Write>(
 fn start<'a>(
     params: &'a TlsClientParams,
     early_data: &'a [u8],
+    dtls: bool,
 ) -> Result<ClientState<'a>, TlsError> {
     type E = ClientHelloExtension;
     let settings = params.settings();
-    settings.validate()?;
+    settings.validate(dtls)?;
     let crypto = settings.crypto();
-    let tls13 = settings.allows(ProtocolVersion::TLS_1_3);
-    let tls12 = settings.allows(ProtocolVersion::TLS_1_2);
+    // DTLS 1.2 的 ClientHello 與 TLS 1.2 的相同，只多了 cookie
+    let tls13 = !dtls && settings.allows(ProtocolVersion::TLS_1_3);
+    let tls12 = dtls || settings.allows(ProtocolVersion::TLS_1_2);
     let external = params.pre_shared_keys();
     if !external.iter().all(PreSharedKey::is_usable) {
         return Err(invalid_settings(
@@ -275,14 +325,18 @@ fn start<'a>(
             "the client has no way to authenticate the server",
         ));
     }
-    let cipher_suites =
-        settings.usable_cipher_suites(params.verifier().is_some(), !external.is_empty());
+    let cipher_suites = settings.usable_cipher_suites(
+        tls13,
+        tls12,
+        params.verifier().is_some(),
+        !external.is_empty(),
+    );
     if cipher_suites.is_empty() {
         return Err(invalid_settings(
             "no cipher suite fits the way the server is authenticated",
         ));
     }
-    let session_key = session_key(params)?;
+    let session_key = session_key(params, dtls)?;
     let mut psks = Vec::new();
     let mut session12 = None;
     if let Some(sessions) = params.sessions() {
@@ -355,7 +409,7 @@ fn start<'a>(
     }
     let mut key_shares = Vec::new();
     if tls13 {
-        extensions.push(E::SupportedVersions(settings.versions().to_vec()));
+        extensions.push(E::SupportedVersions(settings.tls_versions()));
         // 多數伺服器還不支援後量子的群組，所以多送一把傳統的，不必為此多一次往返
         let first = groups[0];
         let classical = groups.iter().copied().find(|&group| is_tls12_group(group));
@@ -386,7 +440,11 @@ fn start<'a>(
     };
 
     let hello = ClientHello {
-        legacy_version: ProtocolVersion::TLS_1_2,
+        legacy_version: if dtls {
+            ProtocolVersion::DTLS_1_2
+        } else {
+            ProtocolVersion::TLS_1_2
+        },
         random: crypto.random()?,
         legacy_session_id: match &session12 {
             Some(session) if !session.is_ticket => session.id.clone(),
@@ -396,6 +454,7 @@ fn start<'a>(
             None if tls13 => crypto.random()?.to_vec(),
             None => Vec::new(),
         },
+        cookie: Vec::new(),
         cipher_suites,
         legacy_compression_methods: vec![0],
         extensions: Some(extensions),
@@ -429,7 +488,7 @@ fn carries_early_data(
         })
 }
 
-fn session_key(params: &TlsClientParams) -> Result<ClientSessionKey, TlsError> {
+fn session_key(params: &TlsClientParams, dtls: bool) -> Result<ClientSessionKey, TlsError> {
     let certificate = params
         .credentials()
         .and_then(|credentials| credentials.chain().first());
@@ -439,6 +498,7 @@ fn session_key(params: &TlsClientParams) -> Result<ClientSessionKey, TlsError> {
             .map(X509Certificate::encode)
             .transpose()
             .map_err(|_| invalid_settings("the client's certificate cannot be encoded"))?,
+        dtls,
     })
 }
 

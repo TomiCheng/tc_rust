@@ -1,10 +1,9 @@
-use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::certificates::verify_signed;
+use super::channel::Channel;
 use super::extensions::Extensions;
-use super::handshake_layer::HandshakeLayer;
 use super::messages::{
     DOWNGRADE_TO_TLS12, ServerHello, ServerKeyExchange, SignedData, decode_certificates,
     encode_certificates, encode_ocsp_response, encode_schemes, encode_selected_protocol,
@@ -29,8 +28,8 @@ use crate::{
 // CertificateRequest 的憑證種類：ecdsa_sign（也代表 EdDSA）與 rsa_sign
 const CLIENT_CERTIFICATE_TYPES: [u8; 3] = [2, 64, 1];
 
-pub(super) fn accept12<S: Read + Write>(
-    layer: &mut HandshakeLayer<S>,
+pub(super) fn accept12(
+    layer: &mut impl Channel,
     params: &TlsServerParams,
     hello: &ClientHello,
 ) -> Result<Session, TlsError> {
@@ -55,7 +54,7 @@ pub(super) fn accept12<S: Read + Write>(
     let server_name = offer.server_name()?;
     let protocol = offer.select_protocol(params)?;
     let extended_master_secret = offer.has(ExtensionType::EXTENDED_MASTER_SECRET);
-    let resumed = find_session(params, hello, server_name.as_deref());
+    let resumed = find_session(params, hello, server_name.as_deref(), layer.version());
     // 原本的 session 有 extended master secret，用戶端現在卻不提，必須中止（RFC 7627 第 5.3 節）
     if resumed.is_some() && !extended_master_secret {
         return Err(TlsError::failure(
@@ -80,7 +79,8 @@ pub(super) fn accept12<S: Read + Write>(
     // ServerHello
     let client_random = hello.random;
     let mut server_random = crypto.random()?;
-    if settings.allows(ProtocolVersion::TLS_1_3) {
+    // DTLS 1.2 已經是這裡最高的版本，沒有降版可言
+    if layer.version() == ProtocolVersion::TLS_1_2 && settings.allows(ProtocolVersion::TLS_1_3) {
         server_random[24..].copy_from_slice(&DOWNGRADE_TO_TLS12);
     }
     let mut extensions = Extensions::default();
@@ -111,7 +111,7 @@ pub(super) fn accept12<S: Read + Write>(
         extensions.push(ExtensionType::STATUS_REQUEST, Vec::new());
     }
     let answer = ServerHello {
-        legacy_version: ProtocolVersion::TLS_1_2,
+        legacy_version: layer.version(),
         random: server_random,
         session_id: session_id.clone(),
         cipher_suite: suite.suite,
@@ -137,7 +137,7 @@ pub(super) fn accept12<S: Read + Write>(
         secrets.read_finished(layer, true, keys.client_write)?;
         layer.clear_transcript();
         return Ok(Session {
-            version: ProtocolVersion::TLS_1_2,
+            version: layer.version(),
             suite,
             group: None,
             protocol,
@@ -198,7 +198,7 @@ pub(super) fn accept12<S: Read + Write>(
     // 用戶端的憑證與金鑰交換
     let mut peer = Peer::default();
     if let Some(verifier) = verifier {
-        let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
+        let message = layer.expect_message(HandshakeType::CERTIFICATE)?;
         peer.certificates = decode_certificates(message.body())?;
         if !peer.certificates.is_empty() {
             verifier.verify_client_certificate(&peer.certificates)?;
@@ -207,7 +207,7 @@ pub(super) fn accept12<S: Read + Write>(
         }
         layer.record_message(&message);
     }
-    let message = layer.expect_message(HandshakeType::CLIENT_KEY_EXCHANGE, false)?;
+    let message = layer.expect_message(HandshakeType::CLIENT_KEY_EXCHANGE)?;
     let mut reader = Reader::new(message.body());
     let identity = match authentication {
         Authentication::Certificate(..) => None,
@@ -242,7 +242,7 @@ pub(super) fn accept12<S: Read + Write>(
         server_random,
     };
     if let Some(certificate) = peer.certificates.first() {
-        let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, false)?;
+        let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY)?;
         let signed = SignedData::decode(message.body())?;
         verify_signed(settings, certificate, &signed, false, layer.transcript())?;
         layer.record_message(&message);
@@ -255,7 +255,7 @@ pub(super) fn accept12<S: Read + Write>(
     // 用戶端一收到 Finished 就可能再連進來，所以先存
     if let Some(sessions) = sessions {
         sessions.put(StoredSession {
-            version: ProtocolVersion::TLS_1_2,
+            version: layer.version(),
             suite,
             secret: secrets.copy_master_secret(),
             id: session_id.clone(),
@@ -275,7 +275,7 @@ pub(super) fn accept12<S: Read + Write>(
     layer.clear_transcript();
 
     Ok(Session {
-        version: ProtocolVersion::TLS_1_2,
+        version: layer.version(),
         suite,
         group: Some(group),
         protocol,
@@ -296,12 +296,13 @@ fn find_session(
     params: &TlsServerParams,
     hello: &ClientHello,
     server_name: Option<&str>,
+    version: ProtocolVersion,
 ) -> Option<Arc<StoredSession>> {
     params
         .sessions()?
         .get(&hello.legacy_session_id)
         .filter(|session| {
-            session.version == ProtocolVersion::TLS_1_2
+            session.version == version
                 && session.server_name.as_deref() == server_name
                 && Offer::new(hello)
                     .common_suites(params, false)

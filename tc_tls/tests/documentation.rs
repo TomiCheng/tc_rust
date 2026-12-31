@@ -80,7 +80,14 @@ fn finished_messages_and_binders_are_only_compared_in_constant_time() {
                 calls += 1;
             }
             let compares = line.contains("==") || line.contains("!=");
-            for secret in ["verify_data", "expected", "secret", "key_block", "binder"] {
+            for secret in [
+                "verify_data",
+                "expected",
+                "secret",
+                "key_block",
+                "binder",
+                "cookie",
+            ] {
                 assert!(
                     !(compares && line.contains(secret)),
                     "{name} compares {secret} in variable time: {line}"
@@ -88,6 +95,6 @@ fn finished_messages_and_binders_are_only_compared_in_constant_time() {
             }
         }
     }
-    // 只有 Finished 與 PSK 的 binder
-    assert_eq!(calls, 2);
+    // 只有 Finished、PSK 的 binder 與 DTLS 的 cookie
+    assert_eq!(calls, 3);
 }

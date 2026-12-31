@@ -3,12 +3,26 @@ use tc_algo::params::cipher::AeadParamsOwned;
 use tc_zeroize::Zeroize;
 
 use super::{CipherSuiteInfo, Secret, TlsCrypto};
-use crate::TlsError;
 use crate::protocol::{AlertDescription, ContentType};
+use crate::{ProtocolVersion, TlsError};
 
 pub(crate) const MAX_PLAINTEXT: usize = 1 << 14;
 pub(crate) const RECORD_HEADER_LEN: usize = 5;
 const EXPLICIT_NONCE_LEN: usize = 8;
+const BAD_MAC: TlsError = TlsError::fatal(
+    AlertDescription::BAD_RECORD_MAC,
+    "record authentication failed",
+);
+
+fn check_len(plaintext: &[u8], max: usize) -> Result<(), TlsError> {
+    if plaintext.len() > max {
+        return Err(TlsError::fatal(
+            AlertDescription::RECORD_OVERFLOW,
+            "record plaintext is too long",
+        ));
+    }
+    Ok(())
+}
 
 // 一個方向的記錄加密：金鑰、IV 與序號
 pub(crate) struct RecordCipher {
@@ -62,7 +76,8 @@ impl RecordCipher {
         self.iv.len() == 4
     }
 
-    fn overhead(&self) -> usize {
+    // 密文比明文多出的長度
+    pub(crate) fn overhead(&self) -> usize {
         let nonce = if self.has_explicit_nonce() {
             EXPLICIT_NONCE_LEN
         } else {
@@ -91,10 +106,15 @@ impl RecordCipher {
     }
 
     // RFC 5246 第 6.2.3.3 節
-    fn aad_12(sequence: u64, content_type: ContentType, len: usize) -> Vec<u8> {
+    fn aad_12(
+        version: ProtocolVersion,
+        sequence: u64,
+        content_type: ContentType,
+        len: usize,
+    ) -> Vec<u8> {
         let mut aad = sequence.to_be_bytes().to_vec();
         aad.push(content_type.as_u8());
-        aad.extend([3, 3]);
+        aad.extend(version.to_be_bytes());
         aad.extend((len as u16).to_be_bytes());
         aad
     }
@@ -151,17 +171,66 @@ impl RecordCipher {
             )?;
             return Ok(());
         }
+        let version = ProtocolVersion::TLS_1_2;
+        self.seal_12(version, sequence, content_type, plaintext, record)
+    }
+
+    // TLS 1.2 與 DTLS 1.2 的記錄內容，不含標頭。同一把金鑰的 sequence 不可以重複；
+    // DTLS 的前 16 位元是 epoch（RFC 6347 第 4.1.2.1 節）
+    pub(crate) fn seal_12(
+        &self,
+        version: ProtocolVersion,
+        sequence: u64,
+        content_type: ContentType,
+        plaintext: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<(), TlsError> {
         let nonce = if self.has_explicit_nonce() {
             // 以序號當明寫的 nonce，同一把金鑰下必不重複
             let explicit = sequence.to_be_bytes();
-            record.extend_from_slice(&explicit);
+            output.extend_from_slice(&explicit);
             [self.iv.as_slice(), &explicit].concat()
         } else {
             self.implicit_nonce(sequence)
         };
-        let aad = Self::aad_12(sequence, content_type, plaintext.len());
-        self.run(CipherDirection::Encrypt, nonce, aad, plaintext, record)?;
+        let aad = Self::aad_12(version, sequence, content_type, plaintext.len());
+        self.run(CipherDirection::Encrypt, nonce, aad, plaintext, output)?;
         Ok(())
+    }
+
+    // seal_12 的反向；驗證失敗一律是 bad_record_mac
+    pub(crate) fn open_12(
+        &self,
+        version: ProtocolVersion,
+        sequence: u64,
+        content_type: ContentType,
+        body: &[u8],
+    ) -> Result<Secret, TlsError> {
+        let len = body.len().checked_sub(self.overhead()).ok_or(BAD_MAC)?;
+        let aad = Self::aad_12(version, sequence, content_type, len);
+        let (nonce, input) = if self.has_explicit_nonce() {
+            let (explicit, input) = body.split_at(EXPLICIT_NONCE_LEN);
+            ([self.iv.as_slice(), explicit].concat(), input)
+        } else {
+            (self.implicit_nonce(sequence), body)
+        };
+        let plaintext = self.decrypt(nonce, aad, input)?;
+        check_len(&plaintext, MAX_PLAINTEXT)?;
+        Ok(plaintext)
+    }
+
+    fn decrypt(&self, nonce: Vec<u8>, aad: Vec<u8>, input: &[u8]) -> Result<Secret, TlsError> {
+        // 一次配足，之後不會搬移而留下明文的複本
+        let mut plaintext = Secret::new(Vec::with_capacity(input.len() + 32));
+        if let Err(error) = self.run(CipherDirection::Decrypt, nonce, aad, input, &mut plaintext) {
+            plaintext.zeroize();
+            return Err(TlsError::fatal_with_source(
+                AlertDescription::BAD_RECORD_MAC,
+                "record authentication failed",
+                error,
+            ));
+        }
+        Ok(plaintext)
     }
 
     // 解開一筆記錄，得到真正的內容類型與明文。
@@ -187,46 +256,19 @@ impl RecordCipher {
         header: [u8; RECORD_HEADER_LEN],
         body: &[u8],
     ) -> Result<(ContentType, Secret), TlsError> {
-        const BAD_MAC: TlsError = TlsError::fatal(
-            AlertDescription::BAD_RECORD_MAC,
-            "record authentication failed",
-        );
         let sequence = self.next_sequence()?;
-        let content_type = ContentType::from_u8(header[0]);
-        let len = body.len().checked_sub(self.overhead()).ok_or(BAD_MAC)?;
-
-        let (nonce, aad, input) = if self.tls13 {
-            (self.implicit_nonce(sequence), header.to_vec(), body)
-        } else {
-            let aad = Self::aad_12(sequence, content_type, len);
-            if self.has_explicit_nonce() {
-                let (explicit, input) = body.split_at(EXPLICIT_NONCE_LEN);
-                ([self.iv.as_slice(), explicit].concat(), aad, input)
-            } else {
-                (self.implicit_nonce(sequence), aad, body)
-            }
-        };
-        // 一次配足，之後不會搬移而留下明文的複本
-        let mut plaintext = Secret::new(Vec::with_capacity(body.len() + 32));
-        if let Err(error) = self.run(CipherDirection::Decrypt, nonce, aad, input, &mut plaintext) {
-            plaintext.zeroize();
-            return Err(TlsError::fatal_with_source(
-                AlertDescription::BAD_RECORD_MAC,
-                "record authentication failed",
-                error,
-            ));
-        }
-
-        let max = MAX_PLAINTEXT + usize::from(self.tls13);
-        if plaintext.len() > max {
-            return Err(TlsError::fatal(
-                AlertDescription::RECORD_OVERFLOW,
-                "record plaintext is too long",
-            ));
-        }
         if !self.tls13 {
+            let content_type = ContentType::from_u8(header[0]);
+            let version = ProtocolVersion::TLS_1_2;
+            let plaintext = self.open_12(version, sequence, content_type, body)?;
             return Ok((content_type, plaintext));
         }
+        if body.len() < self.overhead() {
+            return Err(BAD_MAC);
+        }
+        let nonce = self.implicit_nonce(sequence);
+        let mut plaintext = self.decrypt(nonce, header.to_vec(), body)?;
+        check_len(&plaintext, MAX_PLAINTEXT + 1)?;
         let end = plaintext
             .iter()
             .rposition(|&byte| byte != 0)

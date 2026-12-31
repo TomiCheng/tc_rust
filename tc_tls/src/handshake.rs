@@ -1,7 +1,9 @@
 mod certificates;
+mod channel;
 mod client;
 mod client12;
 mod client13;
+mod dtls_layer;
 mod extensions;
 mod handshake_layer;
 mod messages;
@@ -13,10 +15,11 @@ mod server13;
 mod session;
 mod unfinished;
 
-pub(crate) use client::connect;
+pub(crate) use client::{connect, connect_dtls};
+pub(crate) use dtls_layer::{DtlsEvent, DtlsLayer, FragmentHeader};
 pub(crate) use handshake_layer::{Event, HandshakeLayer, Message};
 pub(crate) use messages::NewSessionTicket;
 pub(crate) use post_handshake::PostHandshake;
-pub(crate) use server::accept;
+pub(crate) use server::{accept, accept_dtls};
 pub(crate) use session::Session;
 pub(crate) use unfinished::Unfinished;

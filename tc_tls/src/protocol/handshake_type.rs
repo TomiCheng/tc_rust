@@ -8,6 +8,8 @@ impl HandshakeType {
     pub const HELLO_REQUEST: Self = Self(0);
     pub const CLIENT_HELLO: Self = Self(1);
     pub const SERVER_HELLO: Self = Self(2);
+    /// 只有 DTLS 1.2 使用，內容是用戶端要送回的 cookie（RFC 6347 第 4.2.1 節）。
+    pub const HELLO_VERIFY_REQUEST: Self = Self(3);
     pub const NEW_SESSION_TICKET: Self = Self(4);
     pub const END_OF_EARLY_DATA: Self = Self(5);
     pub const ENCRYPTED_EXTENSIONS: Self = Self(8);

@@ -1,13 +1,13 @@
-use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tc_x509::cert::X509Certificate;
 
-use super::certificates::{queue_certificate_verify, select_scheme, verify_signed};
+use super::certificates::{encode_certificate_verify, select_scheme, verify_signed};
+use super::channel::Channel;
 use super::client::ClientState;
 use super::client13::{expect, read_protocol};
-use super::handshake_layer::{HandshakeLayer, Message};
+use super::handshake_layer::Message;
 use super::messages::{
     ServerHello, ServerKeyExchange, decode_certificates, decode_ocsp_response, decode_schemes,
     encode_certificates,
@@ -21,14 +21,14 @@ use crate::crypto::{
 };
 use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, SignatureScheme};
 use crate::sessions::{CachedSession, StoredSession};
-use crate::{PreSharedKey, ProtocolVersion, TlsClientParams, TlsError};
+use crate::{PreSharedKey, TlsClientParams, TlsError};
 
 // 伺服器沒有說期限時用這個；RFC 5246 附錄 F.1.4 建議以一天為上限
 const DEFAULT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-pub(super) fn connect12<S: Read + Write>(
-    layer: &mut HandshakeLayer<S>,
+pub(super) fn connect12(
+    layer: &mut impl Channel,
     state: ClientState<'_>,
     hello: &ServerHello,
     suite: &'static CipherSuiteInfo,
@@ -50,7 +50,7 @@ pub(super) fn connect12<S: Read + Write>(
 
     // 伺服器的憑證與金鑰交換；PSK 的 suite 沒有憑證，參數也不簽章
     let (chain, ocsp_response, message) = match psk {
-        Some(_) => (Vec::new(), None, layer.next_message(false)?),
+        Some(_) => (Vec::new(), None, layer.next_message()?),
         None => read_server_certificate(layer, state.params, hello, suite)?,
     };
     expect(&message, HandshakeType::SERVER_KEY_EXCHANGE)?;
@@ -71,12 +71,12 @@ pub(super) fn connect12<S: Read + Write>(
     }
     layer.record_message(&message);
 
-    let mut message = layer.next_message(false)?;
+    let mut message = layer.next_message()?;
     let mut requested = None;
     if message.kind() == HandshakeType::CERTIFICATE_REQUEST && psk.is_none() {
         requested = Some(read_certificate_request(message.body())?);
         layer.record_message(&message);
-        message = layer.next_message(false)?;
+        message = layer.next_message()?;
     }
     expect(&message, HandshakeType::SERVER_HELLO_DONE)?;
     if !message.body().is_empty() {
@@ -122,8 +122,8 @@ pub(super) fn connect12<S: Read + Write>(
         server_random,
     };
     if let Some((credentials, scheme)) = signer {
-        let content = layer.transcript().to_vec();
-        queue_certificate_verify(layer, crypto, credentials, scheme, &content)?;
+        let body = encode_certificate_verify(crypto, credentials, scheme, layer.transcript())?;
+        layer.queue_message(HandshakeType::CERTIFICATE_VERIFY, &body)?;
     }
 
     // 換上金鑰，互換 Finished
@@ -148,7 +148,7 @@ pub(super) fn connect12<S: Read + Write>(
         };
         if !id.is_empty() {
             let session = StoredSession {
-                version: ProtocolVersion::TLS_1_2,
+                version: layer.version(),
                 suite,
                 secret: secrets.copy_master_secret(),
                 id,
@@ -168,7 +168,7 @@ pub(super) fn connect12<S: Read + Write>(
         }
     }
     Ok(Session {
-        version: ProtocolVersion::TLS_1_2,
+        version: layer.version(),
         suite,
         group: Some(exchange.group),
         protocol,
@@ -185,8 +185,8 @@ pub(super) fn connect12<S: Read + Write>(
 }
 
 // 恢復 session：直接由原本的 master secret 換上金鑰，伺服器先送 Finished（RFC 5246 第 7.3 節）
-pub(super) fn resume12<S: Read + Write>(
-    layer: &mut HandshakeLayer<S>,
+pub(super) fn resume12(
+    layer: &mut impl Channel,
     mut state: ClientState<'_>,
     hello: &ServerHello,
     suite: &'static CipherSuiteInfo,
@@ -230,7 +230,7 @@ pub(super) fn resume12<S: Read + Write>(
     };
     let session = match ticket {
         Some((id, lifetime)) => Arc::new(StoredSession {
-            version: ProtocolVersion::TLS_1_2,
+            version: layer.version(),
             suite,
             secret: secrets.copy_master_secret(),
             id,
@@ -253,7 +253,7 @@ pub(super) fn resume12<S: Read + Write>(
         cached = Some(CachedSession::Client(sessions.clone(), state.session_key));
     }
     Ok(Session {
-        version: ProtocolVersion::TLS_1_2,
+        version: layer.version(),
         suite,
         group: None,
         protocol,
@@ -272,13 +272,13 @@ pub(super) fn resume12<S: Read + Write>(
 // 伺服器的憑證鏈與 OCSP 回應，以及緊接在後的 ServerKeyExchange
 type ServerCertificate = (Vec<X509Certificate>, Option<Vec<u8>>, Message);
 
-fn read_server_certificate<S: Read>(
-    layer: &mut HandshakeLayer<S>,
+fn read_server_certificate(
+    layer: &mut impl Channel,
     params: &TlsClientParams,
     hello: &ServerHello,
     suite: &CipherSuiteInfo,
 ) -> Result<ServerCertificate, TlsError> {
-    let message = layer.expect_message(HandshakeType::CERTIFICATE, false)?;
+    let message = layer.expect_message(HandshakeType::CERTIFICATE)?;
     let chain = decode_certificates(message.body())?;
     let certificate = chain
         .first()
@@ -292,13 +292,13 @@ fn read_server_certificate<S: Read>(
     }
     layer.record_message(&message);
     // 伺服器在 ServerHello 說會附上之後，還是可以不附（RFC 6066 第 8 節）
-    let mut message = layer.next_message(false)?;
+    let mut message = layer.next_message()?;
     let mut ocsp_response = None;
     let promised = hello.extensions.get(ExtensionType::STATUS_REQUEST);
     if promised.is_some() && message.kind() == HandshakeType::CERTIFICATE_STATUS {
         ocsp_response = Some(decode_ocsp_response(message.body())?);
         layer.record_message(&message);
-        message = layer.next_message(false)?;
+        message = layer.next_message()?;
     }
     params
         .verifier()
@@ -309,8 +309,8 @@ fn read_server_certificate<S: Read>(
 
 // 伺服器在 ServerHello 說會給 ticket 時，它在 change_cipher_spec 之前；空的表示改變主意
 // （RFC 5077 第 3.3 節）
-fn read_ticket<S: Read>(
-    layer: &mut HandshakeLayer<S>,
+fn read_ticket(
+    layer: &mut impl Channel,
     hello: &ServerHello,
 ) -> Result<Option<(Vec<u8>, Duration)>, TlsError> {
     if hello
@@ -320,7 +320,7 @@ fn read_ticket<S: Read>(
     {
         return Ok(None);
     }
-    let message = layer.expect_message(HandshakeType::NEW_SESSION_TICKET, false)?;
+    let message = layer.expect_message(HandshakeType::NEW_SESSION_TICKET)?;
     let mut reader = Reader::new(message.body());
     let lifetime = match reader.u32()? {
         0 => DEFAULT_LIFETIME,

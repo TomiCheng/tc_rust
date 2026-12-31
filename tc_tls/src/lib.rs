@@ -1,13 +1,24 @@
-//! TLS 1.3（RFC 8446）與 TLS 1.2（RFC 5246）的用戶端與伺服器，以 Bouncy Castle 的
-//! `Org.BouncyCastle.Tls` 為對照基準。
+//! TLS 1.3（RFC 8446）、TLS 1.2（RFC 5246）與 DTLS 1.2（RFC 6347）的用戶端與伺服器，以
+//! Bouncy Castle 的 `Org.BouncyCastle.Tls` 為對照基準。
 //!
 //! [`TlsStream::connect`] 與 [`TlsStream::accept`] 在任何 `Read + Write` 的傳輸上握手，成功後以
 //! `Read` 與 `Write` 收送應用資料。伺服器身分以 [`CertificateVerifier`] 驗證，
 //! [`PkixCertificateVerifier`] 是以信任錨做 RFC 5280 路徑驗證的實作。
 //!
+//! # DTLS
+//!
+//! [`DtlsTransport::connect`] 與 [`DtlsTransport::accept`] 在 [`DatagramTransport`] 上握手，已連線的
+//! `UdpSocket` 可以直接用；之後一次 `send` 就是對方的一次 `receive`。握手遺失的部分會重送，應用資料則和
+//! UDP 一樣可能遺失或亂序，但同一筆不會交付兩次。解不開的資料包安靜地丟掉，不會中斷連線。
+//!
+//! 對外的伺服器應該先以 [`DtlsVerifier`] 確認來源位址，再以 [`DtlsTransport::accept_verified`] 握手，
+//! 否則偽造來源的一個小封包就能讓伺服器配置狀態，並把大得多的回應送給受害者。
+//!
+//! 除了傳輸不同，設定、憑證、PSK 與 session 的恢復都和 TLS 1.2 相同；TLS 與 DTLS 的 session 不互通。
+//!
 //! # 支援範圍
 //!
-//! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 TLS 1.2 以 ECDHE 搭配 ECDSA、
+//! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 (D)TLS 1.2 以 ECDHE 搭配 ECDSA、
 //! EdDSA、RSA 簽章或預先共享金鑰的 GCM、CCM 與 ChaCha20-Poly1305。群組有 X25519、X448 與 P-256、
 //! P-384、P-521；TLS 1.3 另有 ML-KEM，單獨使用或與 X25519、P-256、P-384 混合。預設優先使用
 //! X25519MLKEM768，現在錄下的連線之後才不會被量子電腦解開。TLS 1.3 的身分還可以用 ML-DSA 的憑證；
@@ -27,15 +38,16 @@
 //! [`TlsStream::accept_early`] 讓伺服器在握手完成之前就處理。早期資料沒有前向保密，也可能被重複執行，
 //! 使用前先看 [`TlsEarlyStream`]。外部的預先共享金鑰本身不能帶早期資料，由它建立的 session 可以。
 //!
-//! 沒有 SSL 3.0 到 TLS 1.1、DTLS、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
+//! 沒有 SSL 3.0 到 TLS 1.1、DTLS 1.0 與 1.3、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
 //! 重新協商、`status_request_v2`、早期資料的 exporter、
-//! SLH-DSA，以及 ML-DSA 與傳統演算法合成的簽章。
+//! SLH-DSA、DTLS 的 connection ID、SRTP 金鑰協商（`use_srtp`）與 heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
 //!
 //! # 側通道
 //!
-//! 秘密的運算都交給 `tc_algo`，Finished 與 PSK 的 binder 以常數時間比對。下面幾項攔不住：
+//! 秘密的運算都交給 `tc_algo`，Finished、PSK 的 binder 與 DTLS 的 cookie 以常數時間比對。下面幾項攔不住：
 //!
 //! - 記錄的長度與時間點看得出應用資料的長度與節奏；送出的記錄不補零。
+//! - DTLS 的資料包看得出握手訊息的長度、分段與重送的時間；丟掉偽造資料包的時間看得出解密是否成功。
 //! - 收到 TLS 1.3 記錄時，去掉補零的時間隨補零的長度而變。
 //! - 查 session 與預先共享金鑰的時間，看得出名稱是否存在；TLS 1.3 的警示也看得出來。
 //! - 伺服器是否接受早期資料，看得出 ticket 是否已經用過。
@@ -47,6 +59,7 @@ mod cipher_suite;
 mod client_hello;
 mod codec;
 mod crypto;
+mod dtls_records;
 mod error;
 mod handshake;
 mod pre_shared_key;
@@ -74,5 +87,8 @@ pub use tls_credentials::TlsCredentials;
 pub use tls_server_params::TlsServerParams;
 pub use tls_settings::TlsSettings;
 pub use traits::{TlsRead, TlsWrite};
-pub use transport::{TlsEarlyStream, TlsListener, TlsStream};
+pub use transport::{
+    DatagramTransport, DtlsRequest, DtlsTransport, DtlsVerification, DtlsVerifier, TlsEarlyStream,
+    TlsListener, TlsStream,
+};
 pub use verifier::{CertificateVerifier, PkixCertificateVerifier};
