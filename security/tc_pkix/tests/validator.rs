@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use tc_pkix::{
-    PkixCertPath, PkixCertPathValidator, PkixError, PkixParameters, TrustAnchor, ValidatorReason,
+    PkixBuilderParameters, PkixCertPath, PkixCertPathBuilder, PkixCertPathValidator, PkixError,
+    PkixParameters, TrustAnchor, ValidatorReason,
 };
 use tc_x509::cert::X509Certificate;
 use tc_x509::{DefaultX509OperatorBuilder, X509Operator, X509OperatorBuilder};
@@ -56,4 +57,19 @@ fn revocation_checking_that_cannot_be_done_does_not_pass() {
         reason(result),
         ValidatorReason::UndeterminedRevocationStatus
     );
+}
+
+#[test]
+fn a_path_is_only_searched_for_within_the_node_limit() {
+    let ca = certificate(include_bytes!("data/ca.der"));
+    let leaf = certificate(include_bytes!("data/leaf.der"));
+    let params = PkixParameters::new(vec![TrustAnchor::from_certificate(ca)])
+        .with_revocation_enabled(false)
+        .with_target_certificate(Some(leaf));
+    let build = |nodes| {
+        let params = params.clone().with_max_build_nodes(nodes);
+        PkixCertPathBuilder::new(x509()).build(&PkixBuilderParameters::new(params))
+    };
+    assert!(build(1).is_ok());
+    assert!(matches!(build(0), Err(PkixError::Builder(message, _)) if message.contains("limit")));
 }

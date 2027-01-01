@@ -36,6 +36,7 @@ pub struct PkixParameters {
     target_certificate: Option<X509Certificate>,
     validity_model: ValidityModel,
     use_deltas: bool,
+    max_build_nodes: usize,
 }
 
 impl PkixParameters {
@@ -56,6 +57,7 @@ impl PkixParameters {
             target_certificate: None,
             validity_model: ValidityModel::Pkix,
             use_deltas: false,
+            max_build_nodes: 262_144,
         }
     }
 
@@ -135,6 +137,17 @@ impl PkixParameters {
     pub fn with_use_deltas(mut self, use_deltas: bool) -> Self {
         self.use_deltas = use_deltas;
         self
+    }
+
+    // 建立路徑時最多試幾張憑證，包括為 CRL 簽發者建的路徑，預設同 BC。候選憑證來自不可信的對方時要給小一點，
+    // 因為同名的假憑證會讓搜尋試遍所有的排列，而每一步都可能要驗一次簽章
+    pub fn with_max_build_nodes(mut self, nodes: usize) -> Self {
+        self.max_build_nodes = nodes;
+        self
+    }
+
+    pub fn max_build_nodes(&self) -> usize {
+        self.max_build_nodes
     }
 
     pub fn trust_anchors(&self) -> &[TrustAnchor] {

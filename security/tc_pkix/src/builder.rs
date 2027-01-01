@@ -7,8 +7,6 @@ use crate::util::{find_trust_anchor, is_self_issued};
 use crate::validator::PkixCertPathValidator;
 use crate::{PkixBuilderParameters, PkixCertPath, PkixCertPathValidatorResult, PkixError};
 
-const MAX_NODES: usize = 262_144;
-
 type Source = Box<dyn std::error::Error + Send + Sync>;
 
 // BC 的 PkixCertPathBuilderResult：建出的路徑加上驗證結果
@@ -37,6 +35,7 @@ pub struct PkixCertPathBuilder {
 struct Search {
     last: Option<(String, Option<Source>)>,
     nodes: usize,
+    max_nodes: usize,
 }
 
 enum Stop {
@@ -65,6 +64,7 @@ impl PkixCertPathBuilder {
         let mut search = Search {
             last: None,
             nodes: 0,
+            max_nodes: params.params().max_build_nodes(),
         };
         for target in targets(params)? {
             let mut path = Vec::new();
@@ -93,7 +93,7 @@ impl PkixCertPathBuilder {
         search: &mut Search,
     ) -> Result<Option<PkixCertPathBuilderResult>, Stop> {
         search.nodes += 1;
-        if search.nodes > MAX_NODES {
+        if search.nodes > search.max_nodes {
             return Err(Stop::Budget);
         }
         if path.contains(cert) || params.excluded_certificates().contains(cert) {
