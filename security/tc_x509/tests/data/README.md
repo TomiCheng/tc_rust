@@ -19,3 +19,7 @@
   rsa_pss_saltlen:digest`.
 - `signer_ml_dsa_*.der`: self-signed ML-DSA certificates, CN=ML-DSA-44 and so on, made with
   `openssl req -x509` 3.6 from the keys of the seed 00 01 .. 1F.
+- `signer_slh_dsa_*.der`: self-signed SLH-DSA certificates, CN=SLH-DSA-SHA2-128s and so on, made with
+  `openssl req -x509` 3.6.
+- `signer_sm2_sm3.der`: a self-signed SM2 certificate over SM3, CN=SM2, made with `openssl req -x509
+  -sm3 -sigopt distid:1234567812345678` 3.6.

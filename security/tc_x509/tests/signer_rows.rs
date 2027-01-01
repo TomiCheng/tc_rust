@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tc_algo::Params;
 use tc_x509::cert::{X509Certificate, X509V3CertificateGenerator};
-use tc_x509::operator::params::generate::{EcKeyGenParams, MlDsaParameters, RsaKeyGenParams};
+use tc_x509::operator::params::generate::{EcKeyGenParams, MlDsaParameters, RsaKeyGenParams, SlhDsaParameters};
 use tc_x509::{DefaultX509OperatorBuilder, X509Operator, X509OperatorBuilder};
 
 // The certificate verifies with its own key, by the signature algorithm it carries
@@ -31,7 +31,7 @@ fn pair(
 #[test]
 fn the_certificates_openssl_signed_with_each_algorithm_verify() {
     let oper = DefaultX509OperatorBuilder::default().build();
-    let files: [(&str, &[u8]); 9] = [
+    let files: [(&str, &[u8]); 13] = [
         (
             "ECDSA P-256 SHA-256",
             include_bytes!("data/signer_ecdsa_p256_sha256.der"),
@@ -50,6 +50,19 @@ fn the_certificates_openssl_signed_with_each_algorithm_verify() {
             "RSASSA-PSS SHA-256",
             include_bytes!("data/signer_rsa_pss_sha256.der"),
         ),
+        (
+            "SLH-DSA-SHA2-128s",
+            include_bytes!("data/signer_slh_dsa_sha2_128s.der"),
+        ),
+        (
+            "SLH-DSA-SHA2-192s",
+            include_bytes!("data/signer_slh_dsa_sha2_192s.der"),
+        ),
+        (
+            "SLH-DSA-SHAKE-128f",
+            include_bytes!("data/signer_slh_dsa_shake_128f.der"),
+        ),
+        ("SM2 SM3", include_bytes!("data/signer_sm2_sm3.der")),
     ];
     for (name, file) in files {
         let certificate = X509Certificate::decode(file).unwrap();
@@ -67,6 +80,12 @@ fn a_certificate_signed_by_each_row_verifies() {
         ("EC", Some(&p256 as &dyn Params)),
         ("Ed25519", None),
         ("Ed448", None),
+        // The fast set, since the small ones take seconds to sign
+        (
+            "SLH-DSA",
+            Some(&SlhDsaParameters::SHA2_128F as &dyn Params),
+        ),
+        ("SM2", None),
     ]
     .map(|(name, params)| (name, pair(oper.as_ref(), name, params)));
     let sets = [
@@ -75,7 +94,7 @@ fn a_certificate_signed_by_each_row_verifies() {
         MlDsaParameters::ML_DSA_87,
     ]
     .map(|set| (set.name(), pair(oper.as_ref(), "ML-DSA", Some(&set))));
-    let rows: [(&str, &str); 20] = [
+    let rows: [(&str, &str); 22] = [
         ("RSA", "SHA-1withRSA"),
         ("RSA", "SHA224withRSA"),
         ("RSA", "SHA-256withRSA"),
@@ -96,6 +115,8 @@ fn a_certificate_signed_by_each_row_verifies() {
         ("ML-DSA-44", "ML-DSA-44"),
         ("ML-DSA-65", "ML-DSA-65"),
         ("ML-DSA-87", "ml-dsa-87"),
+        ("SLH-DSA", "SLH-DSA-SHA2-128f"),
+        ("SM2", "SM3withSM2"),
     ];
     for (key, row) in rows {
         let (_, (public, private)) = keys.iter().chain(&sets).find(|(name, _)| *name == key).unwrap();

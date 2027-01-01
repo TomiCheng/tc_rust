@@ -4,6 +4,8 @@ mod eddsa;
 mod ml_dsa;
 mod pss;
 mod rsa;
+mod slh_dsa;
+mod sm2;
 
 use tc_algo::Algo;
 use tc_algo::signer::Signer;
@@ -15,8 +17,16 @@ use crate::{DefaultX509OperatorContext, X509Error};
 pub(crate) type CreateRows = fn(&DefaultX509OperatorContext) -> Vec<Box<dyn SignerEntry>>;
 
 // What DefaultX509OperatorBuilder starts with. These are always on, as a certificate needs them
-pub(crate) const BUILT_IN: &[CreateRows] =
-    &[rsa::rsa, pss::pss, ecdsa::ecdsa, eddsa::eddsa, ml_dsa::ml_dsa, dsa::dsa];
+pub(crate) const BUILT_IN: &[CreateRows] = &[
+    rsa::rsa,
+    pss::pss,
+    ecdsa::ecdsa,
+    sm2::sm2,
+    eddsa::eddsa,
+    ml_dsa::ml_dsa,
+    slh_dsa::slh_dsa,
+    dsa::dsa,
+];
 
 // A row whose AlgorithmIdentifier is an OID alone, or with the NULL of RSA, and whose signer is
 // the row of tc_algo by that OID

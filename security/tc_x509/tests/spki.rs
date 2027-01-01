@@ -8,7 +8,8 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_x509::operator::params::{
     generate::EcKeyGenParams, generate::RsaKeyGenParams, key::RsaKey, key::RsaKeyParams,
-    key::MlDsaParameters, key::MlDsaPublicKey, key::X25519PublicKey,
+    key::MlDsaParameters, key::MlDsaPublicKey, key::SlhDsaParameters, key::SlhDsaPublicKey,
+    key::X25519PublicKey,
 };
 use tc_x509::{DefaultX509OperatorBuilder, X509Error, X509Operator, X509OperatorBuilder};
 
@@ -168,6 +169,52 @@ fn an_ml_dsa_public_key_becomes_the_oid_of_its_set_with_the_bare_key_and_reads_b
         let truncated = MlDsaPublicKey::from_encoding(set, vec![0; 32]);
         let error = oper.spki().encode(&truncated).unwrap_err();
         assert!(matches!(error, X509Error::InvalidPublicKey), "{oid}");
+    }
+}
+
+#[test]
+fn an_slh_dsa_public_key_becomes_the_oid_of_its_set_with_the_bare_key_and_reads_back() {
+    let oper = DefaultX509OperatorBuilder::default().build();
+    let sets = [
+        SlhDsaParameters::SHA2_128S,
+        SlhDsaParameters::SHA2_128F,
+        SlhDsaParameters::SHA2_192S,
+        SlhDsaParameters::SHA2_192F,
+        SlhDsaParameters::SHA2_256S,
+        SlhDsaParameters::SHA2_256F,
+        SlhDsaParameters::SHAKE_128S,
+        SlhDsaParameters::SHAKE_128F,
+        SlhDsaParameters::SHAKE_192S,
+        SlhDsaParameters::SHAKE_192F,
+        SlhDsaParameters::SHAKE_256S,
+        SlhDsaParameters::SHAKE_256F,
+    ];
+    for (set, arc) in sets.into_iter().zip(20..) {
+        let bytes: Vec<u8> = (0..set.public_key_length() as u8).collect();
+        let key = SlhDsaPublicKey::from_encoding(set, bytes.clone());
+
+        let spki = oper.spki().encode(&key).unwrap();
+        let id = spki.algorithm().algorithm().clone();
+        assert_eq!(id.to_string(), format!("2.16.840.1.101.3.4.3.{arc}"));
+        assert!(spki.algorithm().parameters().is_none());
+        let bits = spki.subject_public_key();
+        assert_eq!(bits.as_bytes(), bytes);
+        let read = oper.spki().decode(&spki).unwrap();
+        assert_eq!(read.as_any().downcast_ref::<SlhDsaPublicKey>(), Some(&key));
+
+        // The length belongs to the set, and there are no parameters
+        let short = SubjectPublicKeyInfo::new(
+            AlgorithmIdentifier::new(id.clone()),
+            Asn1BitString::from_bytes(&bytes[1..]),
+        );
+        let with_null = SubjectPublicKeyInfo::new(AlgorithmIdentifier::with_null(id), bits.clone());
+        for wrong in [short, with_null] {
+            let error = oper.spki().decode(&wrong).err().unwrap();
+            assert!(matches!(error, X509Error::InvalidPublicKey), "{arc}");
+        }
+        let truncated = SlhDsaPublicKey::from_encoding(set, bytes[1..].to_vec());
+        let error = oper.spki().encode(&truncated).unwrap_err();
+        assert!(matches!(error, X509Error::InvalidPublicKey), "{arc}");
     }
 }
 
