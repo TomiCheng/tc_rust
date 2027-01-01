@@ -207,12 +207,12 @@ impl<S: Read> HandshakeLayer<S> {
     }
 
     // tls13 決定 close_notify 與 user_canceled 以外的警示是否一律致命（RFC 8446 第 6 節）
-    pub(crate) fn next_event(&mut self, tls13: bool) -> Result<Event, TlsError> {
+    pub(crate) async fn next_event(&mut self, tls13: bool) -> Result<Event, TlsError> {
         loop {
             if let Some(message) = self.take_message()? {
                 return Ok(Event::Message(message));
             }
-            let record = self.records.read()?;
+            let record = self.records.read().await?;
             // 警示與其他記錄不可以插在一則分段的訊息中間；致命警示例外，仍要讓上層看到原因
             if record.content_type != ContentType::HANDSHAKE
                 && record.content_type != ContentType::ALERT
@@ -248,8 +248,8 @@ impl<S: Read> HandshakeLayer<S> {
         }
     }
 
-    pub(super) fn next_message(&mut self, tls13: bool) -> Result<Message, TlsError> {
-        match self.next_event(tls13)? {
+    pub(super) async fn next_message(&mut self, tls13: bool) -> Result<Message, TlsError> {
+        match self.next_event(tls13).await? {
             Event::Message(message) => Ok(message),
             Event::CloseNotify => Err(TlsError::FatalAlertReceived(AlertDescription::CLOSE_NOTIFY)),
             Event::ApplicationData(_) | Event::ChangeCipherSpec => {
@@ -258,12 +258,12 @@ impl<S: Read> HandshakeLayer<S> {
         }
     }
 
-    pub(super) fn expect_message(
+    pub(super) async fn expect_message(
         &mut self,
         kind: HandshakeType,
         tls13: bool,
     ) -> Result<Message, TlsError> {
-        let message = self.next_message(tls13)?;
+        let message = self.next_message(tls13).await?;
         if message.kind == kind {
             Ok(message)
         } else {
@@ -271,8 +271,8 @@ impl<S: Read> HandshakeLayer<S> {
         }
     }
 
-    pub(super) fn expect_change_cipher_spec(&mut self) -> Result<(), TlsError> {
-        match self.next_event(false)? {
+    pub(super) async fn expect_change_cipher_spec(&mut self) -> Result<(), TlsError> {
+        match self.next_event(false).await? {
             Event::ChangeCipherSpec => Ok(()),
             Event::CloseNotify => Err(TlsError::FatalAlertReceived(AlertDescription::CLOSE_NOTIFY)),
             Event::Message(_) | Event::ApplicationData(_) => {

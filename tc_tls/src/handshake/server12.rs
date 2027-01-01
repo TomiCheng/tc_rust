@@ -28,7 +28,7 @@ use crate::{
 // CertificateRequest 的憑證種類：ecdsa_sign（也代表 EdDSA）與 rsa_sign
 const CLIENT_CERTIFICATE_TYPES: [u8; 3] = [2, 64, 1];
 
-pub(super) fn accept12(
+pub(super) async fn accept12(
     layer: &mut impl Channel,
     params: &TlsServerParams,
     hello: &ClientHello,
@@ -134,7 +134,9 @@ pub(super) fn accept12(
         };
         let keys = secrets.keys()?;
         secrets.send_finished(layer, false, keys.server_write)?;
-        secrets.read_finished(layer, true, keys.client_write)?;
+        secrets
+            .read_finished(layer, true, keys.client_write)
+            .await?;
         layer.clear_transcript();
         return Ok(Session {
             version: layer.version(),
@@ -198,7 +200,7 @@ pub(super) fn accept12(
     // 用戶端的憑證與金鑰交換
     let mut peer = Peer::default();
     if let Some(verifier) = verifier {
-        let message = layer.expect_message(HandshakeType::CERTIFICATE)?;
+        let message = layer.expect_message(HandshakeType::CERTIFICATE).await?;
         peer.certificates = decode_certificates(message.body())?;
         if !peer.certificates.is_empty() {
             verifier.verify_client_certificate(&peer.certificates)?;
@@ -207,7 +209,9 @@ pub(super) fn accept12(
         }
         layer.record_message(&message);
     }
-    let message = layer.expect_message(HandshakeType::CLIENT_KEY_EXCHANGE)?;
+    let message = layer
+        .expect_message(HandshakeType::CLIENT_KEY_EXCHANGE)
+        .await?;
     let mut reader = Reader::new(message.body());
     let identity = match authentication {
         Authentication::Certificate(..) => None,
@@ -242,7 +246,9 @@ pub(super) fn accept12(
         server_random,
     };
     if let Some(certificate) = peer.certificates.first() {
-        let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY)?;
+        let message = layer
+            .expect_message(HandshakeType::CERTIFICATE_VERIFY)
+            .await?;
         let signed = SignedData::decode(message.body())?;
         verify_signed(settings, certificate, &signed, false, layer.transcript())?;
         layer.record_message(&message);
@@ -250,7 +256,9 @@ pub(super) fn accept12(
 
     // 換上金鑰，互換 Finished
     let keys = secrets.keys()?;
-    secrets.read_finished(layer, true, keys.client_write)?;
+    secrets
+        .read_finished(layer, true, keys.client_write)
+        .await?;
     let sessions = params.sessions().filter(|_| !session_id.is_empty());
     // 用戶端一收到 Finished 就可能再連進來，所以先存
     if let Some(sessions) = sessions {

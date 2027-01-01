@@ -52,14 +52,14 @@ impl Secrets12<'_> {
     }
 
     // 換上讀取金鑰並驗證對方的 Finished
-    pub(super) fn read_finished(
+    pub(super) async fn read_finished(
         &self,
         layer: &mut impl Channel,
         from_client: bool,
         cipher: RecordCipher,
     ) -> Result<(), TlsError> {
-        layer.start_reading(cipher)?;
-        let message = layer.expect_message(HandshakeType::FINISHED)?;
+        layer.start_reading(cipher).await?;
+        let message = layer.expect_message(HandshakeType::FINISHED).await?;
         check_finished(&message, &self.verify_data(layer, from_client)?)?;
         layer.record_message(&message);
         Ok(())

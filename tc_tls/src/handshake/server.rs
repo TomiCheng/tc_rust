@@ -22,29 +22,31 @@ use crate::{
     TlsRead, TlsServerParams,
 };
 
-pub(crate) fn accept<S: Read + Write>(
+pub(crate) async fn accept<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
 ) -> Result<(Session, Option<Unfinished>), TlsError> {
     check_params(params, false)?;
-    let message = layer.expect_message(HandshakeType::CLIENT_HELLO, false)?;
+    let message = layer
+        .expect_message(HandshakeType::CLIENT_HELLO, false)
+        .await?;
     let hello = read_client_hello(message.body())?;
     let version = select_version(params, &hello)?;
     layer.record_message(&message);
     if version == ProtocolVersion::TLS_1_3 {
-        let (session, unfinished) = accept13(layer, params, hello)?;
+        let (session, unfinished) = accept13(layer, params, hello).await?;
         Ok((session, Some(unfinished)))
     } else {
-        Ok((accept12(layer, params, &hello)?, None))
+        Ok((accept12(layer, params, &hello).await?, None))
     }
 }
 
-pub(crate) fn accept_dtls<T: DatagramTransport>(
+pub(crate) async fn accept_dtls<T: DatagramTransport>(
     layer: &mut DtlsLayer<T>,
     params: &TlsServerParams,
 ) -> Result<Session, TlsError> {
     check_params(params, true)?;
-    let message = layer.expect_message(HandshakeType::CLIENT_HELLO)?;
+    let message = layer.expect_message(HandshakeType::CLIENT_HELLO).await?;
     let hello = read_client_hello(message.body())?;
     // DTLS 的版本號碼愈新愈小；沒有 supported_versions 時 legacy_version 是用戶端的上限
     let version = ProtocolVersion::DTLS_1_2;
@@ -62,7 +64,7 @@ pub(crate) fn accept_dtls<T: DatagramTransport>(
         ));
     }
     layer.record_message(&message);
-    accept12(layer, params, &hello)
+    accept12(layer, params, &hello).await
 }
 
 fn check_params(params: &TlsServerParams, dtls: bool) -> Result<(), TlsError> {

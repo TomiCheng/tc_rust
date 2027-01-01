@@ -40,7 +40,7 @@ impl<T: DatagramTransport> DtlsTransport<T> {
     /// 盡力把警示送給對方，並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的協商內容而變。
     pub fn connect(transport: T, params: &TlsClientParams) -> Result<Self, TlsError> {
         let mut layer = DtlsLayer::new(transport, params.settings(), true);
-        let result = handshake::connect_dtls(&mut layer, params);
+        let result = handshake::run(handshake::connect_dtls(&mut layer, params));
         Self::finish(layer, params.settings().crypto(), result)
     }
 
@@ -67,7 +67,7 @@ impl<T: DatagramTransport> DtlsTransport<T> {
     }
 
     fn accept_layer(mut layer: DtlsLayer<T>, params: &TlsServerParams) -> Result<Self, TlsError> {
-        let result = handshake::accept_dtls(&mut layer, params);
+        let result = handshake::run(handshake::accept_dtls(&mut layer, params));
         Self::finish(layer, params.settings().crypto(), result)
     }
 

@@ -1,4 +1,5 @@
 use std::io::{self, Read, Write};
+use std::task::Poll;
 
 use crate::TlsError;
 use crate::crypto::{RecordCipher, Secret};
@@ -32,6 +33,21 @@ pub(crate) struct RecordStream<S> {
     ignore_change_cipher_spec: bool,
     // 伺服器拒絕早期資料之後，還可以略過多少位元組解不開的記錄
     skippable: usize,
+    // 傳輸說 WouldBlock 時讓出而不是失敗，呼叫者之後會再輪詢
+    yields: bool,
+}
+
+// 讓出一次；下次被輪詢時繼續
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|_| {
+        if std::mem::replace(&mut yielded, true) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 impl<S> RecordStream<S> {
@@ -45,7 +61,12 @@ impl<S> RecordStream<S> {
             initial: is_client,
             ignore_change_cipher_spec: false,
             skippable: 0,
+            yields: false,
         }
+    }
+
+    pub(crate) fn set_yields(&mut self, yields: bool) {
+        self.yields = yields;
     }
 
     pub(crate) fn transport(&self) -> &S {
@@ -149,7 +170,7 @@ impl<S: Write> RecordStream<S> {
 
 impl<S: Read> RecordStream<S> {
     // 只讀需要的量，不會多吃這筆記錄之後的位元組
-    fn fill(&mut self, len: usize) -> io::Result<()> {
+    async fn fill(&mut self, len: usize) -> io::Result<()> {
         while self.incoming.len() < len {
             let start = self.incoming.len();
             self.incoming.resize(len, 0);
@@ -165,23 +186,26 @@ impl<S: Read> RecordStream<S> {
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock && self.yields => {
+                    yield_once().await;
+                }
                 Err(error) => return Err(error),
             }
         }
         Ok(())
     }
 
-    pub(crate) fn read(&mut self) -> Result<Record, TlsError> {
+    pub(crate) async fn read(&mut self) -> Result<Record, TlsError> {
         loop {
-            if let Some(record) = self.read_one()? {
+            if let Some(record) = self.read_one().await? {
                 return Ok(record);
             }
         }
     }
 
     // None 是該丟棄的記錄
-    fn read_one(&mut self) -> Result<Option<Record>, TlsError> {
-        self.fill(HEADER_LEN)?;
+    async fn read_one(&mut self) -> Result<Option<Record>, TlsError> {
+        self.fill(HEADER_LEN).await?;
         let mut header = [0; HEADER_LEN];
         header.copy_from_slice(&self.incoming[..HEADER_LEN]);
         let content_type = ContentType::from_u8(header[0]);
@@ -214,7 +238,7 @@ impl<S: Read> RecordStream<S> {
                 "record is too long",
             ));
         }
-        self.fill(HEADER_LEN + len)?;
+        self.fill(HEADER_LEN + len).await?;
         let incoming = std::mem::take(&mut self.incoming);
         let body = &incoming[HEADER_LEN..];
 

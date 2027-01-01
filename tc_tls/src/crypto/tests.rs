@@ -280,7 +280,7 @@ fn every_suite_opens_what_it_sealed_and_rejects_any_change() {
     let pairs: Vec<_> = (0..=u16::MAX)
         .filter_map(|id| find_suite(CipherSuite::from_be_bytes(id.to_be_bytes())))
         .collect();
-    assert_eq!(pairs.len(), 20);
+    assert_eq!(pairs.len(), 22);
     for suite in pairs {
         let cipher = || {
             if suite.is_tls13() {

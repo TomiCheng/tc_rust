@@ -164,7 +164,7 @@ impl ClientState<'_> {
     }
 }
 
-pub(crate) fn connect<S: Read + Write>(
+pub(crate) async fn connect<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
     early_data: &[u8],
@@ -177,7 +177,9 @@ pub(crate) fn connect<S: Read + Write>(
     }
     layer.flush()?;
 
-    let message = layer.expect_message(HandshakeType::SERVER_HELLO, false)?;
+    let message = layer
+        .expect_message(HandshakeType::SERVER_HELLO, false)
+        .await?;
     let hello = ServerHello::decode(message.body())?;
     if selected_version(&state, &hello)? != ProtocolVersion::TLS_1_3 {
         // 伺服器看不懂早期資料，這條連線救不回來（RFC 8446 附錄 D.3）；ticket 已經用掉，
@@ -188,7 +190,7 @@ pub(crate) fn connect<S: Read + Write>(
                 "the server fell back to TLS 1.2 after early data was sent",
             ));
         }
-        return continue12(layer, state, &message, &hello);
+        return continue12(layer, state, &message, &hello).await;
     }
 
     // 從這裡起，伺服器可能為了相容送 change_cipher_spec
@@ -197,7 +199,7 @@ pub(crate) fn connect<S: Read + Write>(
     if hello.random != HELLO_RETRY_REQUEST_RANDOM {
         layer.record_message(&message);
         let change_cipher_spec_sent = state.early_data.is_some();
-        return connect13(layer, state, &hello, suite, change_cipher_spec_sent);
+        return connect13(layer, state, &hello, suite, change_cipher_spec_sent).await;
     }
 
     layer.replace_with_message_hash(state.params.settings().crypto(), suite.hash)?;
@@ -215,7 +217,9 @@ pub(crate) fn connect<S: Read + Write>(
     layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
     layer.flush()?;
 
-    let message = layer.expect_message(HandshakeType::SERVER_HELLO, true)?;
+    let message = layer
+        .expect_message(HandshakeType::SERVER_HELLO, true)
+        .await?;
     let hello = ServerHello::decode(message.body())?;
     if hello.random == HELLO_RETRY_REQUEST_RANDOM {
         return Err(TlsError::unexpected("second HelloRetryRequest"));
@@ -228,11 +232,11 @@ pub(crate) fn connect<S: Read + Write>(
         ));
     }
     layer.record_message(&message);
-    connect13(layer, state, &hello, suite, compatible)
+    connect13(layer, state, &hello, suite, compatible).await
 }
 
 // 伺服器以送回同樣的 session ID 表示恢復
-fn continue12(
+async fn continue12(
     layer: &mut impl Channel,
     state: ClientState<'_>,
     message: &Message,
@@ -241,13 +245,13 @@ fn continue12(
     let suite = state.check_suite(hello, false)?;
     layer.record_message(message);
     if !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id {
-        resume12(layer, state, hello, suite)
+        resume12(layer, state, hello, suite).await
     } else {
-        connect12(layer, state, hello, suite)
+        connect12(layer, state, hello, suite).await
     }
 }
 
-pub(crate) fn connect_dtls<T: DatagramTransport>(
+pub(crate) async fn connect_dtls<T: DatagramTransport>(
     layer: &mut DtlsLayer<T>,
     params: &TlsClientParams,
 ) -> Result<Session, TlsError> {
@@ -257,7 +261,7 @@ pub(crate) fn connect_dtls<T: DatagramTransport>(
         let body = state.encode_hello(&[])?;
         layer.queue_message(HandshakeType::CLIENT_HELLO, &body)?;
         layer.flush()?;
-        let message = layer.next_message()?;
+        let message = layer.next_message().await?;
         if message.kind() != HandshakeType::HELLO_VERIFY_REQUEST {
             break message;
         }
@@ -281,7 +285,7 @@ pub(crate) fn connect_dtls<T: DatagramTransport>(
             "the server chose an unsupported version",
         ));
     }
-    continue12(layer, state, &message, &hello)
+    continue12(layer, state, &message, &hello).await
 }
 
 // 相容模式的 change_cipher_spec 移到早期資料之前（RFC 8446 附錄 D.4）

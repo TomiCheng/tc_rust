@@ -4,7 +4,7 @@ use tc_x509::cert::X509Certificate;
 
 use super::TlsStream;
 use crate::crypto::Secret;
-use crate::handshake::Unfinished;
+use crate::handshake::{self, Unfinished};
 use crate::protocol::ProtocolName;
 use crate::{TlsError, TlsServerParams};
 
@@ -44,11 +44,11 @@ impl<'p, S: Read + Write> TlsEarlyStream<'p, S> {
     }
 
     // 早期資料的下一段放進 stream；false 表示沒有了
-    fn fill(&mut self) -> Result<bool, TlsError> {
+    async fn fill(&mut self) -> Result<bool, TlsError> {
         let Some(unfinished) = &mut self.unfinished else {
             return Ok(false);
         };
-        let data = unfinished.read_early_data(&mut self.stream.layer)?;
+        let data = unfinished.read_early_data(&mut self.stream.layer).await?;
         let more = data.is_some();
         if let Some(data) = data {
             self.stream.put_pending(data);
@@ -61,9 +61,13 @@ impl<'p, S: Read + Write> TlsEarlyStream<'p, S> {
     /// 還沒讀走的早期資料會先收進記憶體，最多是
     /// [`with_early_data`](TlsServerParams::with_early_data) 給的大小。失敗時會盡力把警示送給對方，
     /// 並丟棄傳輸。以常數時間處理秘密；整體時間隨公開的協商內容而變。
-    pub fn finish(mut self) -> Result<TlsStream<S>, TlsError> {
+    pub fn finish(self) -> Result<TlsStream<S>, TlsError> {
         self.stream.check_failed()?;
-        match self.complete() {
+        handshake::run(self.complete())
+    }
+
+    pub(super) async fn complete(mut self) -> Result<TlsStream<S>, TlsError> {
+        match self.read_rest().await {
             Ok(()) => Ok(self.stream),
             Err(error) => {
                 self.stream.layer.send_fatal(&error);
@@ -72,9 +76,9 @@ impl<'p, S: Read + Write> TlsEarlyStream<'p, S> {
         }
     }
 
-    fn complete(&mut self) -> Result<(), TlsError> {
+    async fn read_rest(&mut self) -> Result<(), TlsError> {
         let mut chunks = vec![self.stream.take_pending()];
-        while self.fill()? {
+        while self.fill().await? {
             chunks.push(self.stream.take_pending());
         }
         // 一次配足，搬移時才不會留下明文的複本
@@ -84,11 +88,12 @@ impl<'p, S: Read + Write> TlsEarlyStream<'p, S> {
             .for_each(|chunk| rest.extend_from_slice(chunk));
         self.stream.put_pending(rest);
         match self.unfinished.take() {
-            Some(unfinished) => unfinished.finish(
-                &mut self.stream.layer,
-                self.params,
-                &mut self.stream.session,
-            ),
+            Some(unfinished) => {
+                let stream = &mut self.stream;
+                unfinished
+                    .finish(&mut stream.layer, self.params, &mut stream.session)
+                    .await
+            }
             None => Ok(()),
         }
     }
@@ -142,7 +147,7 @@ impl<S: Read + Write> Read for TlsEarlyStream<'_, S> {
         }
         self.stream.check_failed()?;
         if !self.stream.has_pending() {
-            match self.fill() {
+            match handshake::run(self.fill()) {
                 Ok(true) => {}
                 Ok(false) => return Ok(0),
                 Err(error) => return Err(self.stream.fail(error).into()),

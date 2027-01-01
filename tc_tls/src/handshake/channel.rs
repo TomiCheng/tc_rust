@@ -23,20 +23,20 @@ pub(super) trait Channel {
 
     fn flush(&mut self) -> Result<(), TlsError>;
 
-    fn next_message(&mut self) -> Result<Message, TlsError>;
+    async fn next_message(&mut self) -> Result<Message, TlsError>;
 
     // 排入 change_cipher_spec，之後寫的都用這把金鑰
     fn start_writing(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
 
     // 等到對方的 change_cipher_spec，之後讀的都用這把金鑰
-    fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
+    async fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
 
     fn transcript_hash(&self, crypto: &TlsCrypto, hash: TlsHash) -> Result<Vec<u8>, TlsError> {
         hash.digest(crypto, self.transcript())
     }
 
-    fn expect_message(&mut self, kind: HandshakeType) -> Result<Message, TlsError> {
-        let message = self.next_message()?;
+    async fn expect_message(&mut self, kind: HandshakeType) -> Result<Message, TlsError> {
+        let message = self.next_message().await?;
         if message.kind() == kind {
             Ok(message)
         } else {
@@ -70,8 +70,8 @@ impl<S: Read + Write> Channel for HandshakeLayer<S> {
         self.flush()
     }
 
-    fn next_message(&mut self) -> Result<Message, TlsError> {
-        self.next_message(false)
+    async fn next_message(&mut self) -> Result<Message, TlsError> {
+        self.next_message(false).await
     }
 
     fn start_writing(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
@@ -80,8 +80,8 @@ impl<S: Read + Write> Channel for HandshakeLayer<S> {
         Ok(())
     }
 
-    fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
-        self.expect_change_cipher_spec()?;
+    async fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
+        self.expect_change_cipher_spec().await?;
         self.set_read_cipher(cipher)
     }
 }

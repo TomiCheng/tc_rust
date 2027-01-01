@@ -5,6 +5,8 @@
 //! `Read` 與 `Write` 收送應用資料。伺服器身分以 [`CertificateVerifier`] 驗證，
 //! [`PkixCertificateVerifier`] 是以信任錨做 RFC 5280 路徑驗證的實作。
 //!
+//! 不能阻塞的環境用 [`TlsHandshake`]：它在記憶體的 [`TlsBuffer`] 上握手，網路的收送由呼叫者自己做。
+//!
 //! # DTLS
 //!
 //! [`DtlsTransport::connect`] 與 [`DtlsTransport::accept`] 在 [`DatagramTransport`] 上握手，已連線的
@@ -91,7 +93,7 @@ pub use tls_server_params::TlsServerParams;
 pub use tls_settings::TlsSettings;
 pub use traits::{TlsRead, TlsWrite};
 pub use transport::{
-    DatagramTransport, DtlsRequest, DtlsTransport, DtlsVerification, DtlsVerifier, TlsEarlyStream,
-    TlsListener, TlsStream,
+    DatagramTransport, DtlsRequest, DtlsTransport, DtlsVerification, DtlsVerifier, TlsBuffer,
+    TlsEarlyStream, TlsHandshake, TlsListener, TlsStream,
 };
 pub use verifier::{CertificateVerifier, PkixCertificateVerifier};

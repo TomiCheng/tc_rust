@@ -22,7 +22,8 @@ const MAX_TICKET_LIFETIME: u32 = 7 * 24 * 60 * 60;
 /// 架在任意雙向傳輸上的 TLS 連線，握手完成後才存在。
 ///
 /// 讀寫都是阻塞式的。底層傳輸設了逾時的話，讀到一半逾時可以再讀，不會掉資料；握手中逾時則整條連線
-/// 作廢。
+/// 作廢。不能阻塞的環境用 [`TlsHandshake`](crate::TlsHandshake) 握手，得到架在
+/// [`TlsBuffer`](crate::TlsBuffer) 上的連線。
 ///
 /// 丟棄時**不會**送出 `close_notify`；結束前要自己呼叫 [`close`](Self::close)，否則對方分不出是正常
 /// 結束還是被截斷。
@@ -63,9 +64,8 @@ impl<S: Read + Write> TlsStream<S> {
         params: &TlsClientParams,
         early_data: &[u8],
     ) -> Result<Self, TlsError> {
-        let mut layer = HandshakeLayer::new(transport, true);
-        let result = handshake::connect(&mut layer, params, early_data);
-        Self::finish(layer, params.settings().crypto(), result)
+        let layer = HandshakeLayer::new(transport, true);
+        handshake::run(Self::start_client(layer, params, early_data))
     }
 
     /// 以伺服器的身分握手。
@@ -86,8 +86,24 @@ impl<S: Read + Write> TlsStream<S> {
         transport: S,
         params: &TlsServerParams,
     ) -> Result<TlsEarlyStream<'_, S>, TlsError> {
-        let mut layer = HandshakeLayer::new(transport, false);
-        let (result, unfinished) = match handshake::accept(&mut layer, params) {
+        let layer = HandshakeLayer::new(transport, false);
+        handshake::run(Self::start_server(layer, params))
+    }
+
+    pub(super) async fn start_client(
+        mut layer: HandshakeLayer<S>,
+        params: &TlsClientParams,
+        early_data: &[u8],
+    ) -> Result<Self, TlsError> {
+        let result = handshake::connect(&mut layer, params, early_data).await;
+        Self::finish(layer, params.settings().crypto(), result)
+    }
+
+    pub(super) async fn start_server(
+        mut layer: HandshakeLayer<S>,
+        params: &TlsServerParams,
+    ) -> Result<TlsEarlyStream<'_, S>, TlsError> {
+        let (result, unfinished) = match handshake::accept(&mut layer, params).await {
             Ok((session, unfinished)) => (Ok(session), unfinished),
             Err(error) => (Err(error), None),
         };
@@ -126,7 +142,10 @@ impl<S: Read + Write> TlsStream<S> {
     // 讀到下一段應用資料；false 表示對方已經正常結束
     fn fill(&mut self) -> Result<bool, TlsError> {
         loop {
-            match self.layer.next_event(self.is_tls13())? {
+            match handshake::run(
+                self.layer
+                    .next_event(self.session.version == ProtocolVersion::TLS_1_3),
+            )? {
                 Event::ApplicationData(_) if self.is_authentication_partial() => {
                     return Err(TlsError::unexpected(
                         "application data inside the client's authentication",

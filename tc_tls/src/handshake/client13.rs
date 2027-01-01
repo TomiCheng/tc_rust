@@ -21,7 +21,7 @@ use crate::{ProtocolVersion, TlsClientParams, TlsError, TlsSettings};
 
 const UNEXPECTED_CONTEXT: TlsError = TlsError::illegal("unexpected certificate request context");
 
-pub(super) fn connect13<S: Read + Write>(
+pub(super) async fn connect13<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     state: ClientState<'_>,
     hello: &ServerHello,
@@ -86,7 +86,9 @@ pub(super) fn connect13<S: Read + Write>(
     }
 
     // 伺服器的訊息
-    let message = layer.expect_message(HandshakeType::ENCRYPTED_EXTENSIONS, true)?;
+    let message = layer
+        .expect_message(HandshakeType::ENCRYPTED_EXTENSIONS, true)
+        .await?;
     let (protocol, early_data_accepted) =
         read_encrypted_extensions(message.body(), &offered, settings)?;
     layer.record_message(&message);
@@ -127,10 +129,10 @@ pub(super) fn connect13<S: Read + Write>(
             },
             None,
         ),
-        None => read_server_authentication(layer, state.params, hash, ocsp_requested)?,
+        None => read_server_authentication(layer, state.params, hash, ocsp_requested).await?,
     };
 
-    let message = layer.expect_message(HandshakeType::FINISHED, true)?;
+    let message = layer.expect_message(HandshakeType::FINISHED, true).await?;
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
     let expected = finished_verify_data(crypto, hash, &server_secret, &transcript_hash)?;
     check_finished(&message, &expected)?;
@@ -220,7 +222,7 @@ fn selected_psk<'a>(
 }
 
 // 伺服器的身分，與它對用戶端憑證的要求
-fn read_server_authentication<S: Read>(
+async fn read_server_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
     hash: TlsHash,
@@ -229,7 +231,7 @@ fn read_server_authentication<S: Read>(
     let verifier = params
         .verifier()
         .ok_or(TlsError::internal("no certificate verifier"))?;
-    let mut message = layer.next_message(true)?;
+    let mut message = layer.next_message(true).await?;
     let mut requested = None;
     if message.kind() == HandshakeType::CERTIFICATE_REQUEST {
         let request = CertificateRequest13::decode(message.body())?;
@@ -239,7 +241,7 @@ fn read_server_authentication<S: Read>(
         }
         requested = Some(request);
         layer.record_message(&message);
-        message = layer.next_message(true)?;
+        message = layer.next_message(true).await?;
     }
     expect(&message, HandshakeType::CERTIFICATE)?;
     let certificates = Certificates13::decode(message.body(), ocsp_requested)?;
@@ -258,7 +260,9 @@ fn read_server_authentication<S: Read>(
     )?;
     layer.record_message(&message);
 
-    let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
+    let message = layer
+        .expect_message(HandshakeType::CERTIFICATE_VERIFY, true)
+        .await?;
     let settings = params.settings();
     read_certificate_verify_13(
         layer,

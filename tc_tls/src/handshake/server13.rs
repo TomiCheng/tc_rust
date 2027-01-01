@@ -43,7 +43,7 @@ const MIN_SKIPPED: usize = 1 << 17;
 const MAX_AGE_ERROR: Duration = Duration::from_secs(10);
 
 // 做到伺服器的 Finished 為止；用戶端的部分留給 Unfinished
-pub(super) fn accept13<S: Read + Write>(
+pub(super) async fn accept13<S: Read + Write>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
     mut hello: ClientHello,
@@ -85,7 +85,9 @@ pub(super) fn accept13<S: Read + Write>(
             if offer.has(ExtensionType::EARLY_DATA) {
                 layer.records_mut().set_skippable(skippable);
             }
-            let message = layer.expect_message(HandshakeType::CLIENT_HELLO, true)?;
+            let message = layer
+                .expect_message(HandshakeType::CLIENT_HELLO, true)
+                .await?;
             layer.records_mut().set_skippable(0);
             let second = read_client_hello(message.body())?;
             if Offer::new(&second).has(ExtensionType::EARLY_DATA) {
@@ -536,7 +538,7 @@ fn stable_part(hello: &ClientHello) -> ClientHello {
     hello
 }
 
-pub(super) fn read_client_authentication<S: Read>(
+pub(super) async fn read_client_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
     hash: TlsHash,
@@ -544,7 +546,9 @@ pub(super) fn read_client_authentication<S: Read>(
     let Some(verifier) = params.client_verifier() else {
         return Ok(Vec::new());
     };
-    let message = layer.expect_message(HandshakeType::CERTIFICATE, true)?;
+    let message = layer
+        .expect_message(HandshakeType::CERTIFICATE, true)
+        .await?;
     let certificates = Certificates13::decode(message.body(), false)?;
     if !certificates.context.is_empty() {
         return Err(TlsError::illegal("unexpected certificate request context"));
@@ -562,7 +566,9 @@ pub(super) fn read_client_authentication<S: Read>(
     };
     verifier.verify_client_certificate(&chain)?;
 
-    let message = layer.expect_message(HandshakeType::CERTIFICATE_VERIFY, true)?;
+    let message = layer
+        .expect_message(HandshakeType::CERTIFICATE_VERIFY, true)
+        .await?;
     let settings = params.settings();
     read_certificate_verify_13(
         layer,

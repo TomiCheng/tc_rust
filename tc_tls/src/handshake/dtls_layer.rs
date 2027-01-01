@@ -419,7 +419,7 @@ impl<T: DatagramTransport> Channel for DtlsLayer<T> {
         self.transmit(self.sent)
     }
 
-    fn next_message(&mut self) -> Result<Message, TlsError> {
+    async fn next_message(&mut self) -> Result<Message, TlsError> {
         loop {
             if let Some(message) = self.take_message() {
                 return Ok(message);
@@ -455,7 +455,7 @@ impl<T: DatagramTransport> Channel for DtlsLayer<T> {
     }
 
     // 不等 change_cipher_spec。之前收下的明文訊息不能混進新的 epoch
-    fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
+    async fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
         self.incoming.clear();
         self.records.set_read_cipher(cipher);
         Ok(())

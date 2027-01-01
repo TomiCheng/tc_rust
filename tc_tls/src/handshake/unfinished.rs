@@ -31,12 +31,12 @@ pub(crate) struct Unfinished {
 
 impl Unfinished {
     // 下一段早期資料；用戶端說完了，或沒有接受早期資料，都是 None
-    pub(crate) fn read_early_data<S: Read>(
+    pub(crate) async fn read_early_data<S: Read>(
         &mut self,
         layer: &mut HandshakeLayer<S>,
     ) -> Result<Option<Secret>, TlsError> {
         while let Some(early) = &mut self.early_data {
-            match layer.next_event(true)? {
+            match layer.next_event(true).await? {
                 Event::ApplicationData(data) => {
                     early.remaining = early
                         .remaining
@@ -67,7 +67,7 @@ impl Unfinished {
     }
 
     // 早期資料讀完之後，收下用戶端的其餘訊息
-    pub(crate) fn finish<S: Read + std::io::Write>(
+    pub(crate) async fn finish<S: Read + std::io::Write>(
         self,
         layer: &mut HandshakeLayer<S>,
         params: &TlsServerParams,
@@ -78,9 +78,9 @@ impl Unfinished {
         let suite = session.suite;
         let hash = suite.hash;
         if self.requested_certificate {
-            session.peer.certificates = read_client_authentication(layer, params, hash)?;
+            session.peer.certificates = read_client_authentication(layer, params, hash).await?;
         }
-        let message = layer.expect_message(HandshakeType::FINISHED, true)?;
+        let message = layer.expect_message(HandshakeType::FINISHED, true).await?;
         let transcript_hash = layer.transcript_hash(crypto, hash)?;
         let expected = finished_verify_data(crypto, hash, &self.client_secret, &transcript_hash)?;
         check_finished(&message, &expected)?;

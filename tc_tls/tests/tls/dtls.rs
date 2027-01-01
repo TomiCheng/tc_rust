@@ -364,17 +364,23 @@ fn a_network_that_duplicates_and_reorders_everything_is_still_usable() {
     let (client, server) = mutual(&quick());
     let (left, right) = Link::pair();
     let (left, right) = (shuffled(left), shuffled(right));
-    let (client, server) = handshake((left, right), &client, &server);
-    let (mut client, mut server) = (client.unwrap(), server.unwrap());
-    // 重複的只交付一次，順序照抵達的
-    for data in [b"1", b"2", b"3", b"4"] {
-        client.send(data).unwrap();
-    }
-    let mut received = Vec::new();
-    let mut buffer = [0; 10];
-    while let Ok(len) = server.receive(&mut buffer, SHORT) {
-        received.extend_from_slice(&buffer[..len.unwrap()]);
-    }
+    let mut received = thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut client = DtlsTransport::connect(left, &client).unwrap();
+            for data in [b"1", b"2", b"3", b"4"] {
+                client.send(data).unwrap();
+            }
+        });
+        // 伺服器先握完手，要一邊接收才能替用戶端重送最後一趟
+        let mut server = DtlsTransport::accept(right, &server).unwrap();
+        // 重複的只交付一次，順序照抵達的
+        let mut received = receive(&mut server);
+        let mut buffer = [0; 10];
+        while let Ok(len) = server.receive(&mut buffer, SHORT) {
+            received.extend_from_slice(&buffer[..len.unwrap()]);
+        }
+        received
+    });
     received.sort_unstable();
     assert!(received == b"1234" || received == b"123", "{received:?}");
 }
