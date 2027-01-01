@@ -2,7 +2,8 @@ use core::fmt;
 
 /// 簽章演算法的兩位元組代碼（RFC 8446 第 4.2.3 節）。
 ///
-/// 任何值都存得下；具名常數就是本 crate 能簽能驗的演算法。SHA-1 與 MD5 的舊代碼刻意不列。
+/// 任何值都存得下；具名常數就是本 crate 能簽能驗的演算法。SHA-1 與 DSA 的舊代碼要開 `legacy`
+/// feature 才有。
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SignatureScheme(u16);
 
@@ -45,6 +46,23 @@ impl SignatureScheme {
     pub const SLHDSA_SHAKE_192F: Self = Self(0x091A);
     pub const SLHDSA_SHAKE_256S: Self = Self(0x091B);
     pub const SLHDSA_SHAKE_256F: Self = Self(0x091C);
+
+    /// SHA-1 已經不能抵抗碰撞，只用來連接舊系統；只能用在 TLS 1.2。
+    #[cfg(feature = "legacy")]
+    pub const RSA_PKCS1_SHA1: Self = Self(0x0201);
+    /// 同 [`RSA_PKCS1_SHA1`](Self::RSA_PKCS1_SHA1)。
+    #[cfg(feature = "legacy")]
+    pub const DSA_SHA1: Self = Self(0x0202);
+    /// 同 [`RSA_PKCS1_SHA1`](Self::RSA_PKCS1_SHA1)。
+    #[cfg(feature = "legacy")]
+    pub const ECDSA_SHA1: Self = Self(0x0203);
+    /// 只能用在 TLS 1.2。
+    #[cfg(feature = "legacy")]
+    pub const DSA_SHA256: Self = Self(0x0402);
+
+    // TLS 1.2 以前的 RSA 簽章：MD5 與 SHA-1 串接，不標明演算法。線上沒有代碼，這是保留給私用的值
+    #[cfg(feature = "legacy")]
+    pub(crate) const RSA_PKCS1_MD5_SHA1: Self = Self(0xFFFF);
 
     /// 由數值建立。常數時間。
     pub const fn from_u16(id: u16) -> Self {
@@ -103,6 +121,14 @@ impl fmt::Display for SignatureScheme {
             Self::SLHDSA_SHAKE_192F => "slhdsa_shake_192f",
             Self::SLHDSA_SHAKE_256S => "slhdsa_shake_256s",
             Self::SLHDSA_SHAKE_256F => "slhdsa_shake_256f",
+            #[cfg(feature = "legacy")]
+            Self::RSA_PKCS1_SHA1 => "rsa_pkcs1_sha1",
+            #[cfg(feature = "legacy")]
+            Self::DSA_SHA1 => "dsa_sha1",
+            #[cfg(feature = "legacy")]
+            Self::ECDSA_SHA1 => "ecdsa_sha1",
+            #[cfg(feature = "legacy")]
+            Self::DSA_SHA256 => "dsa_sha256",
             _ => return write!(f, "UNKNOWN 0x{:04X}", self.0),
         };
         f.write_str(name)

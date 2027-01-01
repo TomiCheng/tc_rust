@@ -22,6 +22,8 @@ pub struct PkixCertificateVerifier {
     crypto: TlsCrypto,
     params: PkixParameters,
     ocsp_response_required: bool,
+    // 伺服器的憑證至少要有其中一種用途
+    server_key_usages: &'static [KeyUsage],
 }
 
 impl PkixCertificateVerifier {
@@ -42,6 +44,8 @@ impl PkixCertificateVerifier {
             crypto,
             params,
             ocsp_response_required: false,
+            // 前向保密的 suite 一律以簽章證明身分
+            server_key_usages: &[KeyUsage::DIGITAL_SIGNATURE],
         }
     }
 
@@ -50,6 +54,20 @@ impl PkixCertificateVerifier {
     /// 伺服器沒有設定 OCSP stapling 就連不上，所以只適合用在自己知道的伺服器。常數時間。
     pub fn with_required_ocsp_response(mut self) -> Self {
         self.ocsp_response_required = true;
+        self
+    }
+
+    /// 也接受只標了 `keyEncipherment` 或 `keyAgreement` 的伺服器憑證。
+    ///
+    /// 舊系統專給 RSA 金鑰傳輸或靜態 ECDH 用的憑證是這樣；和實際的 cipher suite 合不合，握手會另外檢查。
+    /// 常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn with_static_key_exchange(mut self) -> Self {
+        self.server_key_usages = &[
+            KeyUsage::DIGITAL_SIGNATURE,
+            KeyUsage::KEY_ENCIPHERMENT,
+            KeyUsage::KEY_AGREEMENT,
+        ];
         self
     }
 
@@ -110,28 +128,40 @@ impl PkixCertificateVerifier {
     }
 }
 
+fn malformed(error: impl std::error::Error + Send + Sync + 'static) -> TlsError {
+    TlsError::fatal_with_source(
+        AlertDescription::BAD_CERTIFICATE,
+        "malformed certificate extension",
+        error,
+    )
+}
+
+// 憑證列出的金鑰用途；None 是沒有列，也就是不限
+pub(crate) fn key_usage(certificate: &X509Certificate) -> Result<Option<KeyUsage>, TlsError> {
+    let mut context = DecodingContext::new(DecodingOptions::default());
+    certificate.extensions().map_or(Ok(None), |extensions| {
+        extensions.get_key_usage(&mut context).map_err(malformed)
+    })
+}
+
 // 有列出用途的憑證必須包含這個用途；沒有列就不限（RFC 5280 第 4.2.1.3 與 4.2.1.12 節）
-fn check_usage(certificate: &X509Certificate, server: bool) -> Result<(), TlsError> {
+fn check_usage(
+    certificate: &X509Certificate,
+    server: bool,
+    allowed: &[KeyUsage],
+) -> Result<(), TlsError> {
     const WRONG_USAGE: TlsError = TlsError::fatal(
         AlertDescription::UNSUPPORTED_CERTIFICATE,
         "the peer's certificate is not for this use",
     );
+    let usage = key_usage(certificate)?;
+    if usage.is_some_and(|usage| !allowed.iter().any(|&one| usage.contains(one))) {
+        return Err(WRONG_USAGE);
+    }
     let Some(extensions) = certificate.extensions() else {
         return Ok(());
     };
-    let malformed = |error| {
-        TlsError::fatal_with_source(
-            AlertDescription::BAD_CERTIFICATE,
-            "malformed certificate extension",
-            error,
-        )
-    };
     let mut context = DecodingContext::new(DecodingOptions::default());
-    // 前向保密的 suite 一律以簽章證明身分
-    let usage = extensions.get_key_usage(&mut context).map_err(malformed)?;
-    if usage.is_some_and(|usage| !usage.contains(KeyUsage::DIGITAL_SIGNATURE)) {
-        return Err(WRONG_USAGE);
-    }
     let purpose = if server {
         KeyPurposeId::SERVER_AUTH
     } else {
@@ -160,7 +190,7 @@ impl CertificateVerifier for PkixCertificateVerifier {
         ocsp_response: Option<&[u8]>,
     ) -> Result<(), TlsError> {
         let (leaf, issuer) = self.verify_chain(chain)?;
-        check_usage(&leaf, true)?;
+        check_usage(&leaf, true, self.server_key_usages)?;
         if !matches_host(&leaf, server_name) {
             return Err(TlsError::fatal(
                 AlertDescription::BAD_CERTIFICATE,
@@ -172,6 +202,6 @@ impl CertificateVerifier for PkixCertificateVerifier {
 
     fn verify_client_certificate(&self, chain: &[X509Certificate]) -> Result<(), TlsError> {
         let (leaf, _) = self.verify_chain(chain)?;
-        check_usage(&leaf, false)
+        check_usage(&leaf, false, &[KeyUsage::DIGITAL_SIGNATURE])
     }
 }

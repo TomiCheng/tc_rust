@@ -6,11 +6,9 @@ use super::extensions::Extensions;
 use crate::codec::{Reader, put_vec8, put_vec16, put_vec24};
 use crate::identity::Identity;
 use crate::protocol::{
-    AlertDescription, CertificateType, ExtensionType, NamedGroup, ProtocolName, SignatureScheme,
+    AlertDescription, CertificateType, ExtensionType, ProtocolName, SignatureScheme,
 };
 use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
-
-const NAMED_CURVE: u8 = 3;
 
 // PSK 加 ECDHE；不支援沒有前向保密的 psk_ke（RFC 8446 第 4.2.9 節）
 pub(super) const PSK_DHE_KE: u8 = 1;
@@ -334,73 +332,39 @@ impl CertificateRequest13 {
 
 // 簽章演算法加簽章：TLS 1.2 與 1.3 的 CertificateVerify 格式相同
 pub(super) struct SignedData {
-    pub(super) scheme: SignatureScheme,
+    // TLS 1.2 以前不寫，由金鑰的種類決定
+    pub(super) scheme: Option<SignatureScheme>,
     pub(super) signature: Vec<u8>,
 }
 
 impl SignedData {
-    fn read(reader: &mut Reader<'_>) -> Result<Self, TlsError> {
+    pub(super) fn read(
+        reader: &mut Reader<'_>,
+        version: ProtocolVersion,
+    ) -> Result<Self, TlsError> {
+        let scheme = if version.is_below_tls12() {
+            None
+        } else {
+            Some(SignatureScheme::from_be_bytes(reader.array()?))
+        };
         Ok(Self {
-            scheme: SignatureScheme::from_be_bytes(reader.array()?),
+            scheme,
             signature: reader.vec16()?.to_vec(),
         })
     }
 
-    pub(super) fn decode(body: &[u8]) -> Result<Self, TlsError> {
+    pub(super) fn decode(body: &[u8], version: ProtocolVersion) -> Result<Self, TlsError> {
         let mut reader = Reader::new(body);
-        let signed = Self::read(&mut reader)?;
+        let signed = Self::read(&mut reader, version)?;
         reader.finish()?;
         Ok(signed)
     }
 
     pub(super) fn encode(&self, out: &mut Vec<u8>) -> Result<(), TlsError> {
-        out.extend(self.scheme.to_be_bytes());
+        if let Some(scheme) = self.scheme {
+            out.extend(scheme.to_be_bytes());
+        }
         put_vec16(out, &self.signature)
-    }
-}
-
-// TLS 1.2 的 ECDHE ServerKeyExchange（RFC 8422 第 5.4 節）
-pub(super) struct ServerKeyExchange {
-    pub(super) group: NamedGroup,
-    pub(super) public: Vec<u8>,
-    // 被簽的參數原文
-    pub(super) params: Vec<u8>,
-    // PSK 的 suite 不簽章
-    pub(super) signed: Option<SignedData>,
-}
-
-impl ServerKeyExchange {
-    pub(super) fn encode_params(group: NamedGroup, public: &[u8]) -> Result<Vec<u8>, TlsError> {
-        let mut params = vec![NAMED_CURVE];
-        params.extend(group.to_be_bytes());
-        put_vec8(&mut params, public)?;
-        Ok(params)
-    }
-
-    // PSK 的 suite 開頭多了提示（RFC 5489 第 2 節）；用戶端自己知道要用哪一把，所以忽略
-    pub(super) fn decode(body: &[u8], psk: bool) -> Result<Self, TlsError> {
-        let mut reader = Reader::new(body);
-        if psk {
-            reader.vec16()?;
-        }
-        if reader.u8()? != NAMED_CURVE {
-            return Err(TlsError::illegal("explicit curves are not supported"));
-        }
-        let group = NamedGroup::from_be_bytes(reader.array()?);
-        let public = reader.vec8()?.to_vec();
-        let params = Self::encode_params(group, &public)?;
-        let signed = if psk {
-            None
-        } else {
-            Some(SignedData::read(&mut reader)?)
-        };
-        reader.finish()?;
-        Ok(Self {
-            group,
-            public,
-            params,
-            signed,
-        })
     }
 }
 

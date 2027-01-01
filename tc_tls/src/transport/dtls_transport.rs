@@ -228,7 +228,7 @@ impl<T: DatagramTransport> DtlsTransport<T> {
 }
 
 impl<T> DtlsTransport<T> {
-    /// 協商出來的版本，目前一定是 DTLS 1.2。常數時間。
+    /// 協商出來的版本；沒有開 `legacy` feature 就一定是 DTLS 1.2。常數時間。
     pub fn protocol_version(&self) -> ProtocolVersion {
         self.session.version
     }
@@ -270,6 +270,12 @@ impl<T> DtlsTransport<T> {
         self.session.peer.psk_identity.as_deref()
     }
 
+    /// 用戶端以 SRP 登入的帳號；不是以 SRP 驗證時是 `None`。常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn srp_identity(&self) -> Option<&[u8]> {
+        self.session.peer.srp_identity.as_deref()
+    }
+
     /// 這條連線是否恢復自先前的 session。常數時間。
     pub fn is_resumed(&self) -> bool {
         self.session.peer.resumed
@@ -303,7 +309,7 @@ impl<T> DtlsTransport<T> {
         context: Option<&[u8]>,
         len: usize,
     ) -> Result<Zeroizing<Vec<u8>>, TlsError> {
-        let hash = self.session.suite.hash;
+        let hash = self.session.hash();
         self.session
             .exporter
             .export(&self.crypto, hash, label, context, len)

@@ -1,5 +1,5 @@
 //! TLS 1.3（RFC 8446）、TLS 1.2（RFC 5246）與 DTLS 1.2（RFC 6347）的用戶端與伺服器，以
-//! Bouncy Castle 的 `Org.BouncyCastle.Tls` 為對照基準。
+//! Bouncy Castle 的 `Org.BouncyCastle.Tls` 為對照基準。更舊的協定在 `legacy` feature 後面，預設沒有。
 //!
 //! [`TlsStream::connect`] 與 [`TlsStream::accept`] 在任何 `Read + Write` 的傳輸上握手，成功後以
 //! `Read` 與 `Write` 收送應用資料。伺服器身分以 [`CertificateVerifier`] 驗證，
@@ -51,9 +51,25 @@
 //!
 //! 上層的驗證可以用 [`ChannelBinding`] 綁定到這條連線。
 //!
-//! 沒有 SSL 3.0 到 TLS 1.1、DTLS 1.0 與 1.3、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
-//! 重新協商、`status_request_v2`、早期資料的 exporter、
-//! heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
+//! 沒有 SSL 3.0、DTLS 1.3、重新協商、`status_request_v2`、早期資料的 exporter、heartbeat，以及 ML-DSA 與
+//! 傳統演算法合成的簽章。
+//!
+//! # 舊的協定
+//!
+//! 換不掉的舊系統才需要的東西在 `legacy` feature 後面：
+//!
+//! - TLS 1.0、TLS 1.1 與 DTLS 1.0。
+//! - CBC 加上 HMAC 的 AES、3DES、Camellia、ARIA 與 SEED，以及 Camellia 與 ARIA 的 GCM；對方支援就改用
+//!   Encrypt-then-MAC（RFC 7366）。
+//! - DHE、RSA 金鑰傳輸、靜態 ECDH、沒有 ECDHE 的 PSK、匿名的金鑰交換，以及用帳號密碼的 SRP（RFC 5054）。
+//! - DSA 的憑證，以及 SHA-1 的簽章。
+//!
+//! 打開 feature 不會改變預設的行為，版本、cipher suite 與簽章演算法都要在 [`TlsSettings`] 自己列出來。它們
+//! 各有各的弱點：RSA 金鑰傳輸、靜態 ECDH、純 PSK 沒有前向保密，伺服器的金鑰外洩，以前錄下的連線就都能解開；
+//! 匿名的 suite 不驗證對方，擋不住中間人；3DES 的區塊太小，同一把金鑰加密幾十 GB 之後就會洩漏內容，
+//! 又沒有辦法中途換金鑰。
+//!
+//! 就算開了也沒有的是靜態 DH，以及已經擋不住任何人的 NULL、RC4、DES、RC2、IDEA 與出口等級的加密。
 //!
 //! # 側通道
 //!
@@ -66,6 +82,11 @@
 //! - 伺服器是否接受早期資料，看得出 ticket 是否已經用過。
 //! - ML-DSA 的簽章要重試幾次隨秘密而變，簽章的時間看得出次數；每次簽章都混入新的亂數。
 //! - 協商、憑證與簽章驗證的時間隨公開的內容而變。
+//! - `legacy` 的 CBC 沒有協商到 Encrypt-then-MAC 時，解密後要依秘密的填補長度找出 MAC。這裡讓 hash 處理的
+//!   區塊數固定，但緩衝與記憶體的存取仍有細微的差異，不能完全擋住 Lucky Thirteen 之類的攻擊。
+//! - `legacy` 的 DHE 與 SRP 依規定去掉共享秘密的前導零，時間看得出它的長度；每次握手的金鑰都是新的，
+//!   所以 Raccoon 攻擊用不上。
+//! - `legacy` 的 SRP 查帳號的時間看得出帳號是否存在，除非查詢的實作自己避免。
 //! - 演算法工廠取得的參數與輸出有些是一般的 `Vec`，不保證清除。
 
 mod channel_binding;
@@ -82,6 +103,8 @@ pub mod protocol;
 mod protocol_version;
 mod record_stream;
 mod sessions;
+#[cfg(feature = "legacy")]
+mod srp;
 mod tls_client_params;
 mod tls_credentials;
 mod tls_server_params;
@@ -98,6 +121,8 @@ pub use error::TlsError;
 pub use pre_shared_key::{PreSharedKey, PreSharedKeyStore};
 pub use protocol_version::ProtocolVersion;
 pub use sessions::{TlsClientSessions, TlsServerSessions};
+#[cfg(feature = "legacy")]
+pub use srp::{SrpCredentials, SrpGroup, SrpVerifier, SrpVerifierStore};
 pub use tls_client_params::TlsClientParams;
 pub use tls_credentials::TlsCredentials;
 pub use tls_server_params::TlsServerParams;

@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
+#[cfg(feature = "legacy")]
+use crate::SrpCredentials;
 use crate::protocol::CertificateType;
+use crate::tls_settings::Means;
 use crate::{CertificateVerifier, PreSharedKey, TlsClientSessions, TlsCredentials, TlsSettings};
 
 /// 用戶端握手的參數。
@@ -13,6 +16,8 @@ pub struct TlsClientParams {
     pre_shared_keys: Vec<PreSharedKey>,
     sessions: Option<Arc<TlsClientSessions>>,
     post_handshake_authentication: bool,
+    #[cfg(feature = "legacy")]
+    srp_credentials: Option<SrpCredentials>,
 }
 
 impl TlsClientParams {
@@ -41,7 +46,25 @@ impl TlsClientParams {
             pre_shared_keys,
             sessions: None,
             post_handshake_authentication: false,
+            #[cfg(feature = "legacy")]
+            srp_credentials: None,
         }
+    }
+
+    /// 不驗證伺服器的憑證，只給匿名的 cipher suite 或 [`with_srp`](Self::with_srp) 使用。常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn without_verifier(server_name: impl Into<String>) -> Self {
+        Self::with_pre_shared_keys_only(server_name, Vec::new())
+    }
+
+    /// 以帳號與密碼登入（SRP，RFC 5054），要在設定裡列出 SRP 的 cipher suite。
+    ///
+    /// 名稱裡有 `RSA` 或 `DSS` 的 suite 還會驗證伺服器的憑證。SRP 只能用在 TLS 1.2 以下，也不恢復
+    /// session。常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn with_srp(mut self, credentials: SrpCredentials) -> Self {
+        self.srp_credentials = Some(credentials);
+        self
     }
 
     /// 除了憑證之外，也提出預先共享金鑰，由伺服器決定用哪一種。常數時間。
@@ -101,6 +124,24 @@ impl TlsClientParams {
 
     pub(crate) fn pre_shared_keys(&self) -> &[PreSharedKey] {
         &self.pre_shared_keys
+    }
+
+    #[cfg(feature = "legacy")]
+    pub(crate) fn srp_credentials(&self) -> Option<&SrpCredentials> {
+        self.srp_credentials.as_ref()
+    }
+
+    // 有哪些東西可以用來驗證伺服器
+    pub(crate) fn means(&self) -> Means {
+        Means {
+            certificates: self.verifier.is_some(),
+            pre_shared_keys: !self.pre_shared_keys.is_empty(),
+            #[cfg(feature = "legacy")]
+            srp: self.srp_credentials.is_some(),
+            // 列出匿名的 suite 就是願意
+            #[cfg(feature = "legacy")]
+            anonymous: true,
+        }
     }
 
     pub(crate) fn allows_post_handshake_authentication(&self) -> bool {

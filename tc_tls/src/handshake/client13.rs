@@ -128,6 +128,8 @@ pub(super) async fn connect13<S: Read + Write>(
                 identity: session.peer_identity.clone(),
                 ocsp_response: session.ocsp_response.clone(),
                 psk_identity: session.psk_identity.clone(),
+                #[cfg(feature = "legacy")]
+                srp_identity: None,
                 resumed: true,
             },
             None,

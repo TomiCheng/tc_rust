@@ -2,14 +2,14 @@ use super::certificates::check_finished;
 use super::channel::Channel;
 use crate::TlsError;
 use crate::crypto::{
-    CipherSuiteInfo, Exporter, KeyBlock, RecordCipher, Secret, TlsCrypto, finished_verify_data_12,
+    Exporter, KeyBlock, Protection, RecordCipher, Secret, TlsCrypto, finished_verify_data_12,
 };
 use crate::protocol::HandshakeType;
 
-// TLS 1.2 有了 master secret 之後的部分；用戶端、伺服器、完整的握手與恢復都相同
+// TLS 1.2 以下有了 master secret 之後的部分；用戶端、伺服器、完整的握手與恢復都相同
 pub(super) struct Secrets12<'a> {
     pub(super) crypto: &'a TlsCrypto,
-    pub(super) suite: &'static CipherSuiteInfo,
+    pub(super) protection: Protection,
     pub(super) master_secret: Secret,
     pub(super) client_random: [u8; 32],
     pub(super) server_random: [u8; 32],
@@ -19,7 +19,7 @@ impl Secrets12<'_> {
     pub(super) fn keys(&self) -> Result<KeyBlock, TlsError> {
         KeyBlock::derive(
             self.crypto,
-            self.suite,
+            self.protection,
             &self.master_secret,
             &self.client_random,
             &self.server_random,
@@ -27,7 +27,7 @@ impl Secrets12<'_> {
     }
 
     fn verify_data(&self, layer: &impl Channel, from_client: bool) -> Result<Secret, TlsError> {
-        let hash = self.suite.hash;
+        let hash = self.protection.hash();
         let transcript_hash = layer.transcript_hash(self.crypto, hash)?;
         finished_verify_data_12(
             self.crypto,

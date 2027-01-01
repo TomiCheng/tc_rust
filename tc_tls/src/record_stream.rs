@@ -1,9 +1,9 @@
 use std::io::{self, Read, Write};
 use std::task::Poll;
 
-use crate::TlsError;
 use crate::crypto::{RecordCipher, Secret};
 use crate::protocol::{AlertDescription, ContentType};
+use crate::{ProtocolVersion, TlsError};
 
 const MAX_PLAINTEXT: usize = 1 << 14;
 const HEADER_LEN: usize = 5;
@@ -29,6 +29,8 @@ pub(crate) struct RecordStream<S> {
     write_cipher: Option<RecordCipher>,
     // 用戶端第一個 ClientHello 的記錄版本填 0x0301，舊伺服器才肯收（RFC 8446 附錄 D.4）
     initial: bool,
+    // 協商出來的版本，寫在之後的明文記錄；TLS 1.3 也填 TLS 1.2
+    version: ProtocolVersion,
     // TLS 1.3 握手期間丟棄對方為了相容送的 change_cipher_spec
     ignore_change_cipher_spec: bool,
     // 伺服器拒絕早期資料之後，還可以略過多少位元組解不開的記錄
@@ -59,6 +61,7 @@ impl<S> RecordStream<S> {
             read_cipher: None,
             write_cipher: None,
             initial: is_client,
+            version: ProtocolVersion::TLS_1_2,
             ignore_change_cipher_spec: false,
             skippable: 0,
             yields: false,
@@ -67,6 +70,14 @@ impl<S> RecordStream<S> {
 
     pub(crate) fn set_yields(&mut self, yields: bool) {
         self.yields = yields;
+    }
+
+    pub(crate) fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+
+    pub(crate) fn set_version(&mut self, version: ProtocolVersion) {
+        self.version = version;
     }
 
     pub(crate) fn transport(&self) -> &S {
@@ -124,8 +135,18 @@ impl<S: Write> RecordStream<S> {
         content_type: ContentType,
         mut content: &[u8],
     ) -> Result<(), TlsError> {
+        let mut splits = content_type == ContentType::APPLICATION_DATA
+            && self
+                .write_cipher
+                .as_ref()
+                .is_some_and(RecordCipher::splits_application_data);
         loop {
-            let (fragment, rest) = content.split_at(content.len().min(MAX_PLAINTEXT));
+            let max = if std::mem::take(&mut splits) {
+                1
+            } else {
+                MAX_PLAINTEXT
+            };
+            let (fragment, rest) = content.split_at(content.len().min(max));
             match &mut self.write_cipher {
                 // 相容用的 change_cipher_spec 永遠不加密
                 Some(cipher)
@@ -135,7 +156,7 @@ impl<S: Write> RecordStream<S> {
                 }
                 _ => {
                     let hello = self.initial && content_type == ContentType::HANDSHAKE;
-                    let minor = if hello { 1 } else { 3 };
+                    let minor = if hello { 1 } else { self.version.minor() };
                     self.outgoing.extend([content_type.as_u8(), 3, minor]);
                     self.outgoing.extend((fragment.len() as u16).to_be_bytes());
                     self.outgoing.extend_from_slice(fragment);

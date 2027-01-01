@@ -87,6 +87,10 @@ fn finished_messages_and_binders_are_only_compared_in_constant_time() {
                 "key_block",
                 "binder",
                 "cookie",
+                "tag",
+                "padding",
+                "computed",
+                "password",
             ] {
                 assert!(
                     !(compares && line.contains(secret)),
@@ -95,6 +99,6 @@ fn finished_messages_and_binders_are_only_compared_in_constant_time() {
             }
         }
     }
-    // 只有 Finished、PSK 的 binder 與 DTLS 的 cookie
-    assert_eq!(calls, 3);
+    // 只有 Finished、PSK 的 binder、DTLS 的 cookie 與先加密再算的 MAC
+    assert_eq!(calls, 4);
 }

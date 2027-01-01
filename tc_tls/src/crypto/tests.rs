@@ -4,7 +4,7 @@ use super::key_schedule::expand_label;
 use super::prf::prf;
 use super::*;
 use crate::protocol::{AlertDescription, ContentType, NamedGroup, SignatureScheme};
-use crate::{CipherSuite, TlsError, TlsRead};
+use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
 
 fn hex(text: &str) -> Vec<u8> {
     let digits: Vec<u8> = text
@@ -274,19 +274,30 @@ fn the_tls12_prf_reproduces_the_bouncy_castle_vectors() {
     }
 }
 
+// 收了哪些見 cipher_suite_info/legacy.rs
+const LEGACY_SUITES: usize = 214;
+
 #[test]
 fn every_suite_opens_what_it_sealed_and_rejects_any_change() {
     let crypto = TlsCrypto::default();
     let pairs: Vec<_> = (0..=u16::MAX)
         .filter_map(|id| find_suite(CipherSuite::from_be_bytes(id.to_be_bytes())))
         .collect();
-    assert_eq!(pairs.len(), 22);
+    assert_eq!(
+        pairs.len(),
+        if cfg!(feature = "legacy") {
+            22 + LEGACY_SUITES
+        } else {
+            22
+        }
+    );
     for suite in pairs {
         let cipher = || {
             if suite.is_tls13() {
                 traffic_cipher(&crypto, suite, &[7; 48][..suite.hash.size()]).unwrap()
             } else {
-                KeyBlock::derive(&crypto, suite, &[7; 48], &[1; 32], &[2; 32])
+                let protection = Protection::new(ProtocolVersion::TLS_1_2, suite, false);
+                KeyBlock::derive(&crypto, protection, &[7; 48], &[1; 32], &[2; 32])
                     .unwrap()
                     .client_write
             }

@@ -101,6 +101,8 @@ pub enum Key {
     MlDsa(MlDsaParameters),
     SlhDsa(SlhDsaParameters),
     Rsa,
+    #[cfg(feature = "legacy")]
+    Dsa,
 }
 
 fn generate(crypto: &TlsCrypto, key: Key) -> KeyPair {
@@ -112,6 +114,8 @@ fn generate(crypto: &TlsCrypto, key: Key) -> KeyPair {
         Key::MlDsa(set) => generators.generate_by_name_with("ML-DSA", &set),
         Key::SlhDsa(set) => generators.generate_by_name_with("SLH-DSA", &set),
         Key::Rsa => generators.generate_by_name_with("RSA", &RsaKeyGenParams::new(2048)),
+        #[cfg(feature = "legacy")]
+        Key::Dsa => generators.generate_by_name_with("DSA", &crate::legacy::dsa_domain()),
     }
     .unwrap()
 }

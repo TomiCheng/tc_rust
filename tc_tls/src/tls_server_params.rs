@@ -1,8 +1,13 @@
 use std::sync::Arc;
 
+#[cfg(feature = "legacy")]
+use crate::crypto::Secret;
+use crate::tls_settings::Means;
 use crate::{
     CertificateVerifier, PreSharedKeyStore, TlsCredentials, TlsServerSessions, TlsSettings,
 };
+#[cfg(feature = "legacy")]
+use crate::{SrpGroup, SrpVerifierStore};
 
 /// 伺服器握手的參數。
 #[derive(Clone)]
@@ -15,6 +20,18 @@ pub struct TlsServerParams {
     pre_shared_keys: Option<Arc<dyn PreSharedKeyStore>>,
     sessions: Option<Arc<TlsServerSessions>>,
     max_early_data: u32,
+    #[cfg(feature = "legacy")]
+    srp: Option<SrpServer>,
+}
+
+// 伺服器怎麼以 SRP 驗證用戶端
+#[cfg(feature = "legacy")]
+#[derive(Clone)]
+pub(crate) struct SrpServer {
+    pub(crate) store: Arc<dyn SrpVerifierStore>,
+    // 不存在的帳號以它們假裝存在
+    pub(crate) decoy_group: SrpGroup,
+    pub(crate) decoy_seed: Arc<Secret>,
 }
 
 impl TlsServerParams {
@@ -32,6 +49,8 @@ impl TlsServerParams {
             pre_shared_keys: None,
             sessions: None,
             max_early_data: 0,
+            #[cfg(feature = "legacy")]
+            srp: None,
         }
     }
 
@@ -47,6 +66,27 @@ impl TlsServerParams {
     /// 所以設定了必要的用戶端憑證之後，這裡的金鑰不會被採用。常數時間。
     pub fn with_pre_shared_keys(mut self, pre_shared_keys: Arc<dyn PreSharedKeyStore>) -> Self {
         self.pre_shared_keys = Some(pre_shared_keys);
+        self
+    }
+
+    /// 讓用戶端以帳號與密碼登入（SRP，RFC 5054），要在設定裡列出 SRP 的 cipher suite。
+    ///
+    /// 帳號不存在時照樣回應，到最後才失敗，和密碼不對一樣：群組是 `decoy_group`，salt 由 `decoy_seed` 與帳號
+    /// 算出，16 位元組。所以真正的帳號也要用同樣的群組與 salt 長度，才分不出來；`decoy_seed` 是保密的亂數，
+    /// 重新啟動後與各台伺服器之間都要相同。和預先共享金鑰一樣，設定了必要的用戶端憑證之後就不會採用。
+    /// 常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn with_srp(
+        mut self,
+        store: Arc<dyn SrpVerifierStore>,
+        decoy_group: SrpGroup,
+        decoy_seed: impl Into<Vec<u8>>,
+    ) -> Self {
+        self.srp = Some(SrpServer {
+            store,
+            decoy_group,
+            decoy_seed: Arc::new(Secret::new(decoy_seed.into())),
+        });
         self
     }
 
@@ -125,6 +165,25 @@ impl TlsServerParams {
         self.pre_shared_keys
             .as_deref()
             .filter(|_| !self.client_certificate_required)
+    }
+
+    // 必須有用戶端憑證時，密碼不能代替它
+    #[cfg(feature = "legacy")]
+    pub(crate) fn srp(&self) -> Option<&SrpServer> {
+        let srp = self.srp.as_ref();
+        srp.filter(|_| !self.client_certificate_required)
+    }
+
+    // 有哪些東西可以用來證明身分；匿名的 suite 列出來就是願意，但不能代替必要的用戶端憑證
+    pub(crate) fn means(&self) -> Means {
+        Means {
+            certificates: !self.credentials.is_empty(),
+            pre_shared_keys: self.pre_shared_keys().is_some(),
+            #[cfg(feature = "legacy")]
+            srp: self.srp().is_some(),
+            #[cfg(feature = "legacy")]
+            anonymous: !self.client_certificate_required,
+        }
     }
 
     pub(crate) fn max_early_data(&self) -> u32 {

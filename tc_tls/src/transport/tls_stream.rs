@@ -472,6 +472,12 @@ impl<S> TlsStream<S> {
         self.session.peer.psk_identity.as_deref()
     }
 
+    /// 用戶端以 SRP 登入的帳號；不是以 SRP 驗證時是 `None`。常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn srp_identity(&self) -> Option<&[u8]> {
+        self.session.peer.srp_identity.as_deref()
+    }
+
     /// 伺服器是否接受了早期資料；用戶端看到 `false` 時要自己再寫一次。常數時間。
     pub fn is_early_data_accepted(&self) -> bool {
         self.session.early_data_accepted
@@ -491,7 +497,7 @@ impl<S> TlsStream<S> {
         context: Option<&[u8]>,
         len: usize,
     ) -> Result<Zeroizing<Vec<u8>>, TlsError> {
-        let hash = self.session.suite.hash;
+        let hash = self.session.hash();
         self.session
             .exporter
             .export(&self.crypto, hash, label, context, len)

@@ -1,8 +1,10 @@
 use std::io;
 use std::time::Duration;
 
+#[cfg(feature = "legacy")]
+use crate::crypto::is_dh_group;
 use crate::crypto::{
-    SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
+    CipherSuiteInfo, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
     is_tls12_group, is_tls12_scheme, is_tls13_group,
 };
 use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme, SrtpProtectionProfile};
@@ -23,6 +25,34 @@ pub struct TlsSettings {
     dtls_handshake_timeout: Option<Duration>,
     srtp_profiles: Vec<SrtpProtectionProfile>,
     dtls_connection_id_len: Option<u8>,
+    #[cfg(feature = "legacy")]
+    min_dh_prime_bits: u32,
+}
+
+// 一方有哪些東西可以用來證明身分，決定了哪些 cipher suite 用得上
+#[derive(Clone, Copy)]
+pub(crate) struct Means {
+    pub(crate) certificates: bool,
+    pub(crate) pre_shared_keys: bool,
+    #[cfg(feature = "legacy")]
+    pub(crate) srp: bool,
+    #[cfg(feature = "legacy")]
+    pub(crate) anonymous: bool,
+}
+
+impl Means {
+    // TLS 1.3 的 suite 不決定，要憑證還是 PSK 另外談
+    fn cover(self, suite: &CipherSuiteInfo) -> bool {
+        if suite.is_tls13() {
+            return self.certificates || self.pre_shared_keys;
+        }
+        #[cfg(feature = "legacy")]
+        if (suite.uses_srp() && !self.srp) || (suite.is_anonymous() && !self.anonymous) {
+            return false;
+        }
+        (self.certificates || !suite.needs_certificate())
+            && (self.pre_shared_keys || !suite.uses_psk())
+    }
 }
 
 // 一份 32 位元組的亂數就夠
@@ -85,6 +115,8 @@ impl Default for TlsSettings {
             dtls_handshake_timeout: Some(Duration::from_secs(60)),
             srtp_profiles: Vec::new(),
             dtls_connection_id_len: None,
+            #[cfg(feature = "legacy")]
+            min_dh_prime_bits: 2048,
         }
     }
 }
@@ -96,7 +128,11 @@ impl TlsSettings {
         self
     }
 
-    /// 允許的版本，只能是 TLS 1.3、TLS 1.2 與 DTLS 1.2。
+    /// 允許的版本，只能是 TLS 1.3、TLS 1.2 與 DTLS 1.2；一律選兩邊都有的最新版本，與順序無關。
+    ///
+    /// 開了 `legacy` feature 還可以列 TLS 1.0、TLS 1.1 與 DTLS 1.0，並搭配
+    /// [`with_cipher_suites`](Self::with_cipher_suites) 裡它們能用的 suite。它們的握手以 MD5 與 SHA-1 保護，
+    /// 已經由 RFC 8996 廢止，只該用在換不掉的舊系統。
     ///
     /// TLS 與 DTLS 的連線各自只看適用的，一個都沒有就不能握手。常數時間。
     pub fn with_versions(mut self, versions: Vec<ProtocolVersion>) -> Self {
@@ -105,6 +141,10 @@ impl TlsSettings {
     }
 
     /// 允許的 cipher suite；只支援以 AEAD 加密、並有前向保密的。
+    ///
+    /// 開了 `legacy` feature 還可以列舊的：CBC、DHE、RSA 金鑰傳輸、靜態 ECDH、各種 PSK、SRP 與匿名的，加密
+    /// 包括 3DES、Camellia、ARIA 與 SEED。沒有列出來就不會用。名稱裡有 `anon` 的**完全不驗證對方**，任何人都能
+    /// 冒充，列了就可能被選中。
     ///
     /// 國密的 `TLS_SM4_GCM_SM3` 與 `TLS_SM4_CCM_SM3`（RFC 8998）不在預設裡，原本就要和
     /// [`NamedGroup::CURVE_SM2`] 與 [`SignatureScheme::SM2SIG_SM3`] 整組使用。這裡不強制：要符合規範，就
@@ -120,7 +160,8 @@ impl TlsSettings {
     /// 1 KB，ClientHello 會跨過一個 TCP 封包，有些舊的網路設備處理不了。
     ///
     /// Brainpool 與國密的曲線不在預設裡。Brainpool 在 TLS 1.2 與 1.3 的代碼不同，兩個版本都要用就兩個都列；
-    /// 每個允許的版本至少要有一個能用的群組。常數時間。
+    /// 每個允許的版本至少要有一個能用的群組。開了 `legacy` feature 還可以列 `FFDHE2048` 之類的有限體群組，
+    /// 給 DHE 的 cipher suite 用。常數時間。
     pub fn with_groups(mut self, groups: Vec<NamedGroup>) -> Self {
         self.groups = groups;
         self
@@ -132,7 +173,8 @@ impl TlsSettings {
     /// 幾百毫秒以上。Brainpool 與國密的演算法也不在預設裡。
     ///
     /// 要求對方一定以 ML-DSA 證明身分，就只列 ML-DSA 並只允許 TLS 1.3。這只管握手的簽章，憑證鏈上的簽章
-    /// 由憑證驗證器決定。常數時間。
+    /// 由憑證驗證器決定。開了 `legacy` feature 還可以列 SHA-1 與 DSA 的，給 TLS 1.2 用；更舊的版本固定用 MD5
+    /// 與 SHA-1，不看這份清單。常數時間。
     pub fn with_signature_schemes(mut self, signature_schemes: Vec<SignatureScheme>) -> Self {
         self.signature_schemes = signature_schemes;
         self
@@ -180,6 +222,33 @@ impl TlsSettings {
         self
     }
 
+    /// DHE 與 SRP 的質數至少要有多少位元，預設 2048；舊伺服器常用 1024，已經擋不住有資源的對手。
+    ///
+    /// 用戶端用來檢查伺服器給的群組。伺服器自己的 DHE 群組在 [`with_groups`](Self::with_groups) 以
+    /// [`NamedGroup::FFDHE2048`] 等列出，沒有列就用它。超過 8192 位元的一律拒絕。
+    /// 伺服器自己編的群組只看得出大小，看不出質數是不是真的。常數時間。
+    #[cfg(feature = "legacy")]
+    pub fn with_min_dh_prime_bits(mut self, bits: u32) -> Self {
+        self.min_dh_prime_bits = bits;
+        self
+    }
+
+    #[cfg(feature = "legacy")]
+    pub(crate) fn min_dh_prime_bits(&self) -> u32 {
+        self.min_dh_prime_bits
+    }
+
+    #[cfg(feature = "legacy")]
+    pub(crate) fn lists_anonymous_suite(&self) -> bool {
+        self.suites().any(CipherSuiteInfo::is_anonymous)
+    }
+
+    fn suites(&self) -> impl Iterator<Item = &'static CipherSuiteInfo> {
+        self.cipher_suites
+            .iter()
+            .filter_map(|&suite| find_suite(suite))
+    }
+
     pub(crate) fn srtp_profiles(&self) -> &[SrtpProtectionProfile] {
         &self.srtp_profiles
     }
@@ -208,10 +277,15 @@ impl TlsSettings {
         &self.groups
     }
 
-    // 允許的版本當中屬於 TLS 的
-    pub(crate) fn tls_versions(&self) -> Vec<ProtocolVersion> {
-        let versions = self.versions.iter().copied();
-        versions.filter(|version| !version.is_dtls()).collect()
+    // 允許的版本當中屬於這種傳輸的，由新到舊
+    pub(crate) fn versions(&self, dtls: bool) -> Vec<ProtocolVersion> {
+        let mut versions = self.versions.clone();
+        versions.retain(|version| version.is_dtls() == dtls);
+        versions.sort_by_key(|version| version.as_u16());
+        if !dtls {
+            versions.reverse();
+        }
+        versions
     }
 
     pub(crate) fn signature_schemes(&self) -> &[SignatureScheme] {
@@ -231,37 +305,47 @@ impl TlsSettings {
         self.versions.contains(&version)
     }
 
-    // 這些版本用得到的 cipher suite，tls12 也代表 DTLS 1.2。TLS 1.2 的 suite 決定了身分驗證的方式，
-    // 兩邊都要有對應的東西才行；TLS 1.3 的不決定
+    // 這些版本用得到，也有辦法證明身分的 cipher suite
     pub(crate) fn usable_cipher_suites(
         &self,
-        tls13: bool,
-        tls12: bool,
-        certificates: bool,
-        psk: bool,
-    ) -> Vec<CipherSuite> {
-        let usable = |suite: &CipherSuite| {
-            find_suite(*suite).is_some_and(|info| match info.authentication {
-                SuiteAuthentication::Any => tls13,
-                SuiteAuthentication::Psk => psk && tls12,
-                _ => certificates && tls12,
-            })
-        };
-        self.cipher_suites.iter().copied().filter(usable).collect()
+        versions: &[ProtocolVersion],
+        means: Means,
+    ) -> Vec<&'static CipherSuiteInfo> {
+        self.suites()
+            .filter(|suite| versions.iter().any(|&version| suite.fits(version)))
+            .filter(|suite| means.cover(suite))
+            .collect()
+    }
+
+    // FFDHE 的也算
+    fn is_supported_group(group: NamedGroup) -> bool {
+        #[cfg(feature = "legacy")]
+        if is_dh_group(group) {
+            return true;
+        }
+        is_supported_group(group)
     }
 
     pub(crate) fn validate(&self, dtls: bool) -> Result<(), TlsError> {
-        let supported = [
-            ProtocolVersion::TLS_1_2,
-            ProtocolVersion::TLS_1_3,
-            ProtocolVersion::DTLS_1_2,
-        ];
-        let mut versions = self.versions.clone();
-        versions.retain(|version| version.is_dtls() == dtls);
-        // DTLS 1.2 的限制和 TLS 1.2 的一樣
-        let tls12 = versions.iter().any(|&v| v != ProtocolVersion::TLS_1_3);
-        let problem = if !self.versions.iter().all(|value| supported.contains(value)) {
-            "only TLS 1.2, TLS 1.3 and DTLS 1.2 are supported"
+        let supported = |version: &ProtocolVersion| {
+            matches!(
+                *version,
+                ProtocolVersion::TLS_1_2 | ProtocolVersion::TLS_1_3 | ProtocolVersion::DTLS_1_2
+            ) || (cfg!(feature = "legacy") && version.is_below_tls12())
+        };
+        let versions = self.versions(dtls);
+        // TLS 1.2 以下用得到橢圓曲線；沒有開 legacy 時都用得到
+        let old_curves = versions.iter().any(|&version| {
+            let mut suites = self.suites();
+            version != ProtocolVersion::TLS_1_3
+                && suites.any(|suite| suite.fits(version) && suite.uses_curves())
+        });
+        // DTLS 1.2 的限制和 TLS 1.2 的一樣；更舊的版本不看簽章演算法的設定
+        let tls12 = versions
+            .iter()
+            .any(|&version| version != ProtocolVersion::TLS_1_3 && !version.is_below_tls12());
+        let problem = if !self.versions.iter().all(supported) {
+            "an unsupported version in the settings"
         } else if versions.is_empty() {
             "no version in the settings fits the transport"
         } else if !self
@@ -270,19 +354,19 @@ impl TlsSettings {
             .all(|&suite| find_suite(suite).is_some())
         {
             "unsupported cipher suite in the settings"
-        } else if versions.iter().any(|&version| {
-            let tls13 = version == ProtocolVersion::TLS_1_3;
-            !self
-                .cipher_suites
-                .iter()
-                .any(|&suite| find_suite(suite).is_some_and(|info| info.is_tls13() == tls13))
-        }) {
+        } else if !versions
+            .iter()
+            .all(|&version| self.suites().any(|suite| suite.fits(version)))
+        {
             "a version in the settings has no cipher suite"
         } else if self.groups.is_empty()
-            || !self.groups.iter().all(|&group| is_supported_group(group))
+            || !self
+                .groups
+                .iter()
+                .all(|&group| Self::is_supported_group(group))
         {
             "unsupported or missing key exchange group in the settings"
-        } else if tls12 && !self.groups.iter().any(|&group| is_tls12_group(group)) {
+        } else if old_curves && !self.groups.iter().any(|&group| is_tls12_group(group)) {
             "TLS 1.2 in the settings has no key exchange group"
         } else if versions.contains(&ProtocolVersion::TLS_1_3)
             && !self.groups.iter().any(|&group| is_tls13_group(group))

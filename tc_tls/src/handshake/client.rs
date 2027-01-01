@@ -11,11 +11,17 @@ use super::messages::{
     DOWNGRADE_BELOW_TLS12, DOWNGRADE_TO_TLS12, HELLO_RETRY_REQUEST_RANDOM, PSK_DHE_KE, ServerHello,
 };
 use super::session::Session;
+#[cfg(feature = "legacy")]
+use crate::SrpCredentials;
+#[cfg(feature = "legacy")]
+use crate::codec::put_vec8;
 use crate::codec::{Reader, put_vec24};
 use crate::crypto::{
     CipherSuiteInfo, EphemeralKey, KeySchedule, TlsHash, find_suite, is_classical_group,
     is_tls12_group, is_tls13_group, psk_binder, traffic_cipher,
 };
+#[cfg(feature = "legacy")]
+use crate::crypto::{KeyExchange, is_dh_group};
 use crate::protocol::{
     AlertDescription, CertificateType, ClientHelloExtension, ExtensionType, HandshakeType,
     KeyShareEntry, NamedGroup, OcspStatusRequest, OfferedPsks, PskIdentity, ServerName,
@@ -147,16 +153,14 @@ impl ClientState<'_> {
         Ok(body)
     }
 
-    // 伺服器選的 suite 必須是提過的，而且屬於選定的版本
+    // 伺服器選的 suite 必須是提過的，而且能用在選定的版本
     fn check_suite(
         &self,
         hello: &ServerHello,
-        tls13: bool,
+        version: ProtocolVersion,
     ) -> Result<&'static CipherSuiteInfo, TlsError> {
         find_suite(hello.cipher_suite)
-            .filter(|info| {
-                self.hello.cipher_suites.contains(&info.suite) && info.is_tls13() == tls13
-            })
+            .filter(|info| self.hello.cipher_suites.contains(&info.suite) && info.fits(version))
             .ok_or(TlsError::illegal(
                 "the server chose a cipher suite that was not offered",
             ))
@@ -180,21 +184,22 @@ pub(crate) async fn connect<S: Read + Write>(
         .expect_message(HandshakeType::SERVER_HELLO, false)
         .await?;
     let hello = ServerHello::decode(message.body())?;
-    if selected_version(&state, &hello)? != ProtocolVersion::TLS_1_3 {
+    let version = selected_version(&state, &hello)?;
+    if version != ProtocolVersion::TLS_1_3 {
         // 伺服器看不懂早期資料，這條連線救不回來（RFC 8446 附錄 D.3）；ticket 已經用掉，
         // 所以重新連線就不會再送
         if state.early_data.is_some() {
             return Err(TlsError::fatal(
                 AlertDescription::PROTOCOL_VERSION,
-                "the server fell back to TLS 1.2 after early data was sent",
+                "the server fell back to an older version after early data was sent",
             ));
         }
-        return continue12(layer, state, &message, &hello).await;
+        return continue12(layer, state, &message, &hello, version).await;
     }
 
     // 從這裡起，伺服器可能為了相容送 change_cipher_spec
     layer.records_mut().set_ignore_change_cipher_spec(true);
-    let suite = state.check_suite(&hello, true)?;
+    let suite = state.check_suite(&hello, version)?;
     if hello.random != HELLO_RETRY_REQUEST_RANDOM {
         layer.record_message(&message);
         let change_cipher_spec_sent = state.early_data.is_some();
@@ -240,8 +245,10 @@ async fn continue12(
     state: ClientState<'_>,
     message: &Message,
     hello: &ServerHello,
+    version: ProtocolVersion,
 ) -> Result<Session, TlsError> {
-    let suite = state.check_suite(hello, false)?;
+    layer.set_version(version);
+    let suite = state.check_suite(hello, version)?;
     layer.record_message(message);
     if !hello.session_id.is_empty() && hello.session_id == state.hello.legacy_session_id {
         resume12(layer, state, hello, suite).await
@@ -284,13 +291,8 @@ pub(crate) async fn connect_dtls<T: DatagramTransport>(
     };
     expect(&message, HandshakeType::SERVER_HELLO)?;
     let hello = ServerHello::decode(message.body())?;
-    if hello.legacy_version != ProtocolVersion::DTLS_1_2 {
-        return Err(TlsError::fatal(
-            AlertDescription::PROTOCOL_VERSION,
-            "the server chose an unsupported version",
-        ));
-    }
-    continue12(layer, state, &message, &hello).await
+    let version = selected_version(&state, &hello)?;
+    continue12(layer, state, &message, &hello, version).await
 }
 
 // 相容模式的 change_cipher_spec 移到早期資料之前（RFC 8446 附錄 D.4）
@@ -320,16 +322,33 @@ fn start<'a>(
     let settings = params.settings();
     settings.validate(dtls)?;
     let crypto = settings.crypto();
+    let means = params.means();
     // DTLS 1.2 的 ClientHello 與 TLS 1.2 的相同，只多了 cookie
-    let tls13 = !dtls && settings.allows(ProtocolVersion::TLS_1_3);
-    let tls12 = dtls || settings.allows(ProtocolVersion::TLS_1_2);
+    let mut versions = settings.versions(dtls);
+    // TLS 1.3 只能以憑證或 PSK 驗證伺服器
+    if !means.certificates && !means.pre_shared_keys {
+        versions.retain(|&version| version != ProtocolVersion::TLS_1_3);
+    }
+    let tls13 = versions.contains(&ProtocolVersion::TLS_1_3);
+    let older = versions.iter().any(|&v| v != ProtocolVersion::TLS_1_3);
     let external = params.pre_shared_keys();
     if !external.iter().all(PreSharedKey::is_usable) {
         return Err(invalid_settings(
             "a pre-shared key has an empty or oversized identity or key",
         ));
     }
-    if params.verifier().is_none() && external.is_empty() {
+    #[cfg(feature = "legacy")]
+    if !params
+        .srp_credentials()
+        .is_none_or(SrpCredentials::is_usable)
+    {
+        return Err(invalid_settings("the SRP identity is empty or too long"));
+    }
+    #[cfg(feature = "legacy")]
+    let other = means.srp || settings.lists_anonymous_suite();
+    #[cfg(not(feature = "legacy"))]
+    let other = false;
+    if params.verifier().is_none() && external.is_empty() && !other {
         return Err(invalid_settings(
             "the client has no way to authenticate the server",
         ));
@@ -342,13 +361,8 @@ fn start<'a>(
             "the certificate verifier accepts no certificate type",
         ));
     }
-    let cipher_suites = settings.usable_cipher_suites(
-        tls13,
-        tls12,
-        params.verifier().is_some(),
-        !external.is_empty(),
-    );
-    if cipher_suites.is_empty() {
+    let suites = settings.usable_cipher_suites(&versions, means);
+    if suites.is_empty() {
         return Err(invalid_settings(
             "no cipher suite fits the way the server is authenticated",
         ));
@@ -361,7 +375,7 @@ fn start<'a>(
             let ticket = sessions.take_tls13(&session_key);
             psks.extend(ticket.map(ClientPsk::Ticket));
         }
-        if tls12 {
+        if older {
             session12 = sessions.take_tls12(&session_key);
         }
     }
@@ -370,17 +384,19 @@ fn start<'a>(
     }
     // 沒有 suite 可以搭配的 PSK 提了也沒用；過去的 session 要以現在的設定來看仍然可信
     psks.retain(|psk| {
-        let fits = cipher_suites
+        let fits = suites
             .iter()
-            .filter_map(|&suite| find_suite(suite))
             .any(|suite| suite.is_tls13() && suite.hash == psk.hash());
         fits && match psk {
             ClientPsk::External(_) => true,
             ClientPsk::Ticket(session) => still_trusted(params, session),
         }
     });
+    let cipher_suites: Vec<_> = suites.iter().map(|suite| suite.suite).collect();
     let session12 = session12.filter(|session| {
-        cipher_suites.contains(&session.suite.suite) && still_trusted(params, session)
+        cipher_suites.contains(&session.suite.suite)
+            && versions.contains(&session.version)
+            && still_trusted(params, session)
     });
 
     let mut extensions = Vec::new();
@@ -391,10 +407,30 @@ fn start<'a>(
             .map_err(|_| invalid_settings("the server name is not an ASCII DNS name"))?;
         extensions.push(E::ServerName(ServerNameList::new(vec![name])?));
     }
-    if tls12 {
+    let curves = suites.iter().any(|suite| suite.uses_curves());
+    if older {
         extensions.push(E::ExtendedMasterSecret);
         extensions.push(E::RenegotiationInfo(Vec::new()));
-        extensions.push(E::EcPointFormats(vec![0]));
+        if curves {
+            extensions.push(E::EcPointFormats(vec![0]));
+        }
+        if suites.iter().any(|suite| suite.uses_cbc()) {
+            extensions.push(E::Raw {
+                extension_type: ExtensionType::ENCRYPT_THEN_MAC,
+                data: Vec::new(),
+            });
+        }
+        #[cfg(feature = "legacy")]
+        if let Some(credentials) = params.srp_credentials()
+            && suites.iter().any(|suite| suite.uses_srp())
+        {
+            let mut data = Vec::new();
+            put_vec8(&mut data, credentials.identity())?;
+            extensions.push(E::Raw {
+                extension_type: ExtensionType::SRP,
+                data,
+            });
+        }
         if params.sessions().is_some() {
             let ticket = session12.as_ref().filter(|session| session.is_ticket);
             extensions.push(E::SessionTicket(
@@ -407,14 +443,27 @@ fn start<'a>(
         .groups()
         .iter()
         .copied()
-        .filter(|&group| (tls13 && is_tls13_group(group)) || (tls12 && is_tls12_group(group)))
+        .filter(|&group| {
+            #[cfg(feature = "legacy")]
+            if is_dh_group(group) {
+                return suites
+                    .iter()
+                    .any(|suite| suite.key_exchange == KeyExchange::Dhe);
+            }
+            curves && ((tls13 && is_tls13_group(group)) || (older && is_tls12_group(group)))
+        })
         .collect();
-    extensions.push(E::SupportedGroups(groups.clone()));
-    extensions.push(E::SignatureAlgorithms(if tls13 {
-        settings.signature_schemes().to_vec()
-    } else {
-        settings.tls12_signature_schemes()
-    }));
+    if !groups.is_empty() {
+        extensions.push(E::SupportedGroups(groups.clone()));
+    }
+    // TLS 1.2 以前的用戶端不能送（RFC 5246 第 7.4.1.4.1 節）
+    if !versions.iter().all(|version| version.is_below_tls12()) {
+        extensions.push(E::SignatureAlgorithms(if tls13 {
+            settings.signature_schemes().to_vec()
+        } else {
+            settings.tls12_signature_schemes()
+        }));
+    }
     if params
         .verifier()
         .is_some_and(CertificateVerifier::requests_ocsp_response)
@@ -438,14 +487,16 @@ fn start<'a>(
             let mki = Vec::new();
             extensions.push(E::UseSrtp { profiles, mki });
         }
-        extensions.extend(settings.new_connection_id()?.map(E::ConnectionId));
+        if versions.contains(&ProtocolVersion::DTLS_1_2) {
+            extensions.extend(settings.new_connection_id()?.map(E::ConnectionId));
+        }
     }
     if let Some(protocols) = settings.protocols() {
         extensions.push(E::Alpn(protocols.clone()));
     }
     let mut key_shares = Vec::new();
     if tls13 {
-        extensions.push(E::SupportedVersions(settings.tls_versions()));
+        extensions.push(E::SupportedVersions(versions.clone()));
         // 多數伺服器還不支援後量子的群組，所以多送一把傳統的，不必為此多一次往返
         let mut candidates = groups
             .iter()
@@ -485,10 +536,11 @@ fn start<'a>(
     };
 
     let hello = ClientHello {
-        legacy_version: if dtls {
-            ProtocolVersion::DTLS_1_2
-        } else {
+        // TLS 1.3 也填 TLS 1.2（RFC 8446 第 4.1.2 節）
+        legacy_version: if tls13 {
             ProtocolVersion::TLS_1_2
+        } else {
+            versions[0]
         },
         random: crypto.random()?,
         legacy_session_id: match &session12 {
@@ -549,24 +601,22 @@ fn session_key(params: &TlsClientParams, dtls: bool) -> Result<ClientSessionKey,
 
 // 憑證可能過期、信任錨與金鑰可能換過，所以照現在的設定重新判斷
 fn still_trusted(params: &TlsClientParams, session: &StoredSession) -> bool {
+    let identity = &session.peer_identity;
+    let certificate = || {
+        params.verifier().is_some_and(|verifier| {
+            let response = session.ocsp_response.as_deref();
+            identity
+                .verify_server(verifier, params.server_name(), response)
+                .is_ok()
+        })
+    };
     match &session.psk_identity {
-        Some(identity) => params
-            .pre_shared_keys()
-            .iter()
-            .any(|key| key.identity() == identity),
-        None => {
-            !session.peer_identity.is_empty()
-                && params.verifier().is_some_and(|verifier| {
-                    session
-                        .peer_identity
-                        .verify_server(
-                            verifier,
-                            params.server_name(),
-                            session.ocsp_response.as_deref(),
-                        )
-                        .is_ok()
-                })
+        // RSA_PSK 的還有憑證
+        Some(name) => {
+            let mut keys = params.pre_shared_keys().iter();
+            keys.any(|key| key.identity() == name) && (identity.is_empty() || certificate())
         }
+        None => !identity.is_empty() && certificate(),
     }
 }
 
@@ -582,6 +632,9 @@ fn selected_version(
     hello: &ServerHello,
 ) -> Result<ProtocolVersion, TlsError> {
     let settings = state.params.settings();
+    let mut offered = state.hello.extensions.iter().flatten();
+    let offers_tls13 =
+        offered.any(|extension| matches!(extension, ClientHelloExtension::SupportedVersions(_)));
     let unsupported = TlsError::fatal(
         AlertDescription::PROTOCOL_VERSION,
         "the server chose an unsupported version",
@@ -592,7 +645,7 @@ fn selected_version(
         reader.finish()?;
         // 只有 TLS 1.3 會用這個擴充回答（RFC 8446 第 4.2.1 節）
         if version != ProtocolVersion::TLS_1_3
-            || !settings.allows(version)
+            || !offers_tls13
             || hello.legacy_version != ProtocolVersion::TLS_1_2
         {
             return Err(TlsError::illegal("invalid version in supported_versions"));
@@ -603,18 +656,19 @@ fn selected_version(
         return Ok(version);
     }
 
-    if hello.legacy_version != ProtocolVersion::TLS_1_2
-        || !settings.allows(ProtocolVersion::TLS_1_2)
+    let version = hello.legacy_version;
+    let dtls = state.hello.legacy_version.is_dtls();
+    if version == ProtocolVersion::TLS_1_3 || version.is_dtls() != dtls || !settings.allows(version)
     {
         return Err(unsupported);
     }
+    // 有沒有提過更新的；看的是提過的而不是設定，因為沒有憑證驗證器也沒有 PSK 時不會提 TLS 1.3
+    let newer = offers_tls13 || state.hello.legacy_version.is_newer_than(version);
     let sentinel = &hello.random[24..];
-    if settings.allows(ProtocolVersion::TLS_1_3)
-        && (sentinel == DOWNGRADE_TO_TLS12 || sentinel == DOWNGRADE_BELOW_TLS12)
-    {
+    if newer && (sentinel == DOWNGRADE_TO_TLS12 || sentinel == DOWNGRADE_BELOW_TLS12) {
         return Err(TlsError::illegal("the connection was downgraded"));
     }
-    Ok(ProtocolVersion::TLS_1_2)
+    Ok(version)
 }
 
 // 照 HelloRetryRequest 改 ClientHello（RFC 8446 第 4.1.2 與 4.1.4 節）

@@ -20,8 +20,6 @@ const MAX_SEQUENCE: u64 = 1 << 48;
 // 還沒有金鑰就先到的加密記錄，最多替對方留幾筆
 const MAX_EARLY: usize = 8;
 
-const VERSION: ProtocolVersion = ProtocolVersion::DTLS_1_2;
-
 // 不重新協商，所以只有兩個 epoch：0 是明文，1 是握手換上的金鑰
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Epoch {
@@ -103,6 +101,8 @@ pub(crate) struct DtlsRecord {
 // 解不開、重播或格式不對的記錄一律安靜丟掉：任何人都能送來偽造的資料包，不能讓它中斷連線
 pub(crate) struct DtlsRecords<T> {
     transport: T,
+    // 協商出來的版本，之前是 DTLS 1.2
+    version: ProtocolVersion,
     // 最近收到的資料包，與其中還沒處理的範圍
     incoming: Vec<u8>,
     unread: Range<usize>,
@@ -127,6 +127,7 @@ impl<T> DtlsRecords<T> {
     pub(crate) fn new(transport: T, is_client: bool) -> Self {
         Self {
             transport,
+            version: ProtocolVersion::DTLS_1_2,
             incoming: vec![0; MAX_DATAGRAM],
             unread: 0..0,
             early: VecDeque::new(),
@@ -140,6 +141,14 @@ impl<T> DtlsRecords<T> {
             peer_id: Vec::new(),
             id_offered: false,
         }
+    }
+
+    pub(crate) fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+
+    pub(crate) fn set_version(&mut self, version: ProtocolVersion) {
+        self.version = version;
     }
 
     // 回應以 cookie 驗證過的 ClientHello 時，序號由它的接下去（RFC 6347 第 4.2.1 節）
@@ -206,15 +215,20 @@ impl<T> DtlsRecords<T> {
         usize::from(!self.peer_id.is_empty())
     }
 
-    fn overhead(&self, epoch: Epoch) -> usize {
-        let cipher = match epoch {
-            Epoch::Plain => 0,
-            Epoch::Protected => {
-                let cipher = self.write_cipher.as_ref().map_or(0, RecordCipher::overhead);
-                cipher + self.peer_id.len() + self.inner_type_len()
-            }
+    // 資料包裡已經有 used 位元組時，一筆記錄最多還能帶多少內容
+    fn content_room(&self, epoch: Epoch, used: usize) -> usize
+    where
+        T: DatagramTransport,
+    {
+        let datagram = self.transport.max_datagram_len().min(MAX_DATAGRAM);
+        let room = datagram.saturating_sub(used + HEADER_LEN);
+        let content = match (epoch, &self.write_cipher) {
+            (Epoch::Protected, Some(cipher)) => cipher
+                .max_content_len(room.saturating_sub(self.peer_id.len()))
+                .saturating_sub(self.inner_type_len()),
+            _ => room,
         };
-        HEADER_LEN + cipher
+        content.min(MAX_PLAINTEXT)
     }
 
     fn next_raw(&mut self) -> Option<RawRecord> {
@@ -244,19 +258,19 @@ impl<T> DtlsRecords<T> {
             );
         }
         if record.epoch != 1
-            || record.version != VERSION
+            || !record.version.is_dtls()
             || record.body.len() > MAX_PLAINTEXT + MAX_EXPANSION
         {
             return None;
         }
-        let Some(cipher) = &self.read_cipher else {
+        let Some(cipher) = &mut self.read_cipher else {
             // 資料包亂序：Finished 比它之前的訊息先到
             if self.early.len() < MAX_EARLY {
                 self.early.push_back(record);
             }
             return None;
         };
-        if self.window.is_replay(record.sequence) {
+        if record.version != self.version || self.window.is_replay(record.sequence) {
             return None;
         }
         // 說好要帶編號的就一定要帶，也不能是別的；沒說好的不會有 tls12_cid（RFC 9146 第 3 節）
@@ -269,7 +283,7 @@ impl<T> DtlsRecords<T> {
             cipher.open_cid(sequence, &self.local_id, &record.body)
         } else {
             cipher
-                .open_12(VERSION, sequence, content_type, &record.body)
+                .open_12(sequence, content_type, &record.body)
                 .map(|payload| (content_type, payload))
         }
         .ok()?;
@@ -310,20 +324,12 @@ impl<T: DatagramTransport> DtlsRecords<T> {
 
     // 一筆記錄在空的資料包裡最多能帶多少內容
     pub(crate) fn max_content_len(&self, epoch: Epoch) -> usize {
-        self.transport
-            .max_datagram_len()
-            .min(MAX_DATAGRAM)
-            .saturating_sub(self.overhead(epoch))
-            .min(MAX_PLAINTEXT)
+        self.content_room(epoch, 0)
     }
 
     // 組到一半的資料包還放得下多少內容
     pub(crate) fn room(&self, epoch: Epoch) -> usize {
-        self.transport
-            .max_datagram_len()
-            .min(MAX_DATAGRAM)
-            .saturating_sub(self.outgoing.len() + self.overhead(epoch))
-            .min(MAX_PLAINTEXT)
+        self.content_room(epoch, self.outgoing.len())
     }
 
     // 把一筆記錄放進組到一半的資料包；長度由呼叫處以 room 先看過
@@ -333,21 +339,21 @@ impl<T: DatagramTransport> DtlsRecords<T> {
         content_type: ContentType,
         content: &[u8],
     ) -> Result<(), TlsError> {
-        let overhead = self.overhead(epoch) - HEADER_LEN;
+        let inner_len = content.len() + self.inner_type_len();
         let next = &mut self.sequences[epoch as usize];
         let sequence = *next;
         if sequence >= MAX_SEQUENCE {
             return Err(TlsError::internal("record sequence number exhausted"));
         }
         *next += 1;
-        let len = content.len() + overhead;
-        match (epoch, &self.write_cipher) {
+        match (epoch, &mut self.write_cipher) {
             (Epoch::Plain, _) => {
                 let version = if self.initial {
                     ProtocolVersion::DTLS_1_0
                 } else {
-                    VERSION
+                    self.version
                 };
+                let len = content.len();
                 put_header(
                     &mut self.outgoing,
                     content_type,
@@ -361,11 +367,12 @@ impl<T: DatagramTransport> DtlsRecords<T> {
             }
             (Epoch::Protected, Some(cipher)) => {
                 let sequence = MAX_SEQUENCE | sequence;
+                let version = self.version;
+                let len = cipher.sealed_len(inner_len);
                 let id = &self.peer_id;
                 if !id.is_empty() {
-                    let len = len - id.len();
                     let outer = ContentType::TLS12_CID;
-                    put_header(&mut self.outgoing, outer, VERSION, sequence, id, len);
+                    put_header(&mut self.outgoing, outer, version, sequence, id, len);
                     return cipher.seal_cid(
                         sequence,
                         id,
@@ -377,12 +384,12 @@ impl<T: DatagramTransport> DtlsRecords<T> {
                 put_header(
                     &mut self.outgoing,
                     content_type,
-                    VERSION,
+                    version,
                     sequence,
                     &[],
                     len,
                 );
-                cipher.seal_12(VERSION, sequence, content_type, content, &mut self.outgoing)
+                cipher.seal_12(sequence, content_type, content, &mut self.outgoing)
             }
             (Epoch::Protected, None) => Err(TlsError::internal("no key to write with")),
         }

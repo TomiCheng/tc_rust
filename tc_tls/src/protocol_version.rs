@@ -41,6 +41,20 @@ impl ProtocolVersion {
         self.major() == 0xfe
     }
 
+    // 比 (D)TLS 1.2 舊：PRF、簽章與 cipher suite 都不同
+    pub(crate) const fn is_below_tls12(self) -> bool {
+        matches!(self, Self::TLS_1_0 | Self::TLS_1_1 | Self::DTLS_1_0)
+    }
+
+    // 兩者同屬 TLS 或 DTLS 時，是否比較新；DTLS 的號碼愈新愈小
+    pub(crate) const fn is_newer_than(self, other: Self) -> bool {
+        if self.is_dtls() {
+            self.0 < other.0
+        } else {
+            self.0 > other.0
+        }
+    }
+
     /// Returns the first version byte.
     ///
     /// 常數時間。

@@ -4,7 +4,7 @@ use tc_x509::cert::X509Certificate;
 
 use super::post_handshake::PostHandshake;
 use crate::channel_binding::server_end_point;
-use crate::crypto::{CipherSuiteInfo, Exporter, Secret, TlsCrypto};
+use crate::crypto::{CipherSuiteInfo, Exporter, Secret, TlsCrypto, TlsHash};
 use crate::identity::Identity;
 use crate::protocol::{NamedGroup, ProtocolName, SrtpProtectionProfile};
 use crate::sessions::{CachedSession, ClientSessionKey, TlsClientSessions};
@@ -30,6 +30,8 @@ pub(crate) struct Peer {
     // 伺服器附上的 OCSP 回應，只有用戶端這一側有；恢復之前要拿它重新驗證
     pub(crate) ocsp_response: Option<Vec<u8>>,
     pub(crate) psk_identity: Option<Vec<u8>>,
+    #[cfg(feature = "legacy")]
+    pub(crate) srp_identity: Option<Vec<u8>>,
     pub(crate) resumed: bool,
 }
 
@@ -37,7 +39,7 @@ pub(crate) struct Peer {
 pub(crate) struct Session {
     pub(crate) version: ProtocolVersion,
     pub(crate) suite: &'static CipherSuiteInfo,
-    // 恢復 TLS 1.2 的 session 不交換金鑰
+    // 恢復 TLS 1.2 的 session 不交換金鑰；也可能是對方自訂的 DHE 群組，或沒有群組可言
     pub(crate) group: Option<NamedGroup>,
     pub(crate) protocol: Option<ProtocolName>,
     pub(crate) server_name: Option<String>,
@@ -52,13 +54,18 @@ pub(crate) struct Session {
     pub(crate) early_data_accepted: bool,
     // 伺服器自己出示的憑證，channel binding 要用；恢復的連線沿用當初的。用戶端看 peer
     pub(crate) own_certificate: Option<X509Certificate>,
-    // TLS 1.2 與 DTLS 1.2 的第一則 Finished
+    // (D)TLS 1.2 以下的第一則 Finished
     pub(crate) first_finished: Option<Secret>,
     pub(crate) srtp_profile: Option<SrtpProtectionProfile>,
     pub(crate) is_client: bool,
 }
 
 impl Session {
+    // 匯出金鑰材料的 PRF 用的
+    pub(crate) fn hash(&self) -> TlsHash {
+        self.suite.hash_for(self.version)
+    }
+
     // None 是這條連線沒有這種值，或不足以區分兩條連線
     pub(crate) fn channel_binding(
         &self,
@@ -69,7 +76,7 @@ impl Session {
             ChannelBinding::TlsExporter if self.exporter.is_unique() => {
                 // RFC 9266 第 4.1 節
                 let label = "EXPORTER-Channel-Binding";
-                let hash = self.suite.hash;
+                let hash = self.hash();
                 let value = self.exporter.export(crypto, hash, label, Some(&[]), 32)?;
                 Ok(Some(value.to_vec()))
             }

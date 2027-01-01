@@ -39,6 +39,22 @@ impl NamedGroup {
     /// P-384 與 ML-KEM-1024 的混合，只要其中一個沒有被破解就安全；只能用在 TLS 1.3。
     pub const SECP384R1_MLKEM1024: Self = Self(0x11ED);
 
+    /// 2048 位元的有限體 Diffie-Hellman（RFC 7919），只用在 TLS 1.2 以下的 DHE。
+    #[cfg(feature = "legacy")]
+    pub const FFDHE2048: Self = Self(0x0100);
+    /// 3072 位元的有限體 Diffie-Hellman（RFC 7919），只用在 TLS 1.2 以下的 DHE。
+    #[cfg(feature = "legacy")]
+    pub const FFDHE3072: Self = Self(0x0101);
+    /// 4096 位元的有限體 Diffie-Hellman（RFC 7919），只用在 TLS 1.2 以下的 DHE。
+    #[cfg(feature = "legacy")]
+    pub const FFDHE4096: Self = Self(0x0102);
+    /// 6144 位元的有限體 Diffie-Hellman（RFC 7919），只用在 TLS 1.2 以下的 DHE。
+    #[cfg(feature = "legacy")]
+    pub const FFDHE6144: Self = Self(0x0103);
+    /// 8192 位元的有限體 Diffie-Hellman（RFC 7919），只用在 TLS 1.2 以下的 DHE。
+    #[cfg(feature = "legacy")]
+    pub const FFDHE8192: Self = Self(0x0104);
+
     /// 由數值建立。常數時間。
     pub const fn from_u16(id: u16) -> Self {
         Self(id)
@@ -81,6 +97,16 @@ impl fmt::Display for NamedGroup {
             Self::SECP256R1_MLKEM768 => "SecP256r1MLKEM768",
             Self::X25519_MLKEM768 => "X25519MLKEM768",
             Self::SECP384R1_MLKEM1024 => "SecP384r1MLKEM1024",
+            #[cfg(feature = "legacy")]
+            Self::FFDHE2048 => "ffdhe2048",
+            #[cfg(feature = "legacy")]
+            Self::FFDHE3072 => "ffdhe3072",
+            #[cfg(feature = "legacy")]
+            Self::FFDHE4096 => "ffdhe4096",
+            #[cfg(feature = "legacy")]
+            Self::FFDHE6144 => "ffdhe6144",
+            #[cfg(feature = "legacy")]
+            Self::FFDHE8192 => "ffdhe8192",
             _ => return write!(f, "UNKNOWN 0x{:04X}", self.0),
         };
         f.write_str(name)

@@ -9,7 +9,9 @@ use super::server12::accept12;
 use super::server13::accept13;
 use super::session::Session;
 use super::unfinished::Unfinished;
-use crate::crypto::{CipherSuiteInfo, KeyKind, SuiteAuthentication, find_suite};
+#[cfg(feature = "legacy")]
+use crate::crypto::IMPLIED_SCHEMES;
+use crate::crypto::{CipherSuiteInfo, KeyKind, SuiteAuthentication};
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, NameType, NamedGroup,
     OfferedPsks, ProtocolName, SignatureScheme,
@@ -31,12 +33,13 @@ pub(crate) async fn accept<S: Read + Write>(
         .expect_message(HandshakeType::CLIENT_HELLO, false)
         .await?;
     let hello = read_client_hello(message.body())?;
-    let version = select_version(params, &hello)?;
+    let version = select_version(params, &hello, false)?;
     layer.record_message(&message);
     if version == ProtocolVersion::TLS_1_3 {
         let (session, unfinished) = accept13(layer, params, hello).await?;
         Ok((session, Some(unfinished)))
     } else {
+        layer.set_version(version);
         Ok((accept12(layer, params, &hello).await?, None))
     }
 }
@@ -48,21 +51,8 @@ pub(crate) async fn accept_dtls<T: DatagramTransport>(
     check_params(params, true)?;
     let message = layer.expect_message(HandshakeType::CLIENT_HELLO).await?;
     let hello = read_client_hello(message.body())?;
-    // DTLS 的版本號碼愈新愈小；沒有 supported_versions 時 legacy_version 是用戶端的上限
-    let version = ProtocolVersion::DTLS_1_2;
-    let offered = Offer::new(&hello).versions();
-    let legacy = hello.legacy_version;
-    let fits = legacy.major() == version.major()
-        && match offered {
-            Some(offered) => offered.contains(&version),
-            None => legacy.as_u16() <= version.as_u16(),
-        };
-    if !fits {
-        return Err(TlsError::fatal(
-            AlertDescription::PROTOCOL_VERSION,
-            "no common protocol version",
-        ));
-    }
+    let version = select_version(params, &hello, true)?;
+    layer.set_version(version);
     layer.record_message(&message);
     accept12(layer, params, &hello).await
 }
@@ -78,7 +68,19 @@ fn check_params(params: &TlsServerParams, dtls: bool) -> Result<(), TlsError> {
             "the server has credentials with an unsupported key",
         ));
     }
-    if params.credentials().is_empty() && params.pre_shared_keys().is_none() {
+    #[cfg(feature = "legacy")]
+    if let Some(srp) = params.srp()
+        && srp.decoy_seed.is_empty()
+    {
+        return Err(invalid_settings(
+            "the seed for unknown SRP identities is empty",
+        ));
+    }
+    #[cfg(feature = "legacy")]
+    let other = params.srp().is_some() || params.settings().lists_anonymous_suite();
+    #[cfg(not(feature = "legacy"))]
+    let other = false;
+    if params.credentials().is_empty() && params.pre_shared_keys().is_none() && !other {
         return Err(invalid_settings(
             "the server needs credentials or pre-shared keys",
         ));
@@ -117,29 +119,31 @@ pub(super) fn read_client_hello(body: &[u8]) -> Result<ClientHello, TlsError> {
 fn select_version(
     params: &TlsServerParams,
     hello: &ClientHello,
+    dtls: bool,
 ) -> Result<ProtocolVersion, TlsError> {
-    let settings = params.settings();
-    let offered = Offer::new(hello).versions();
-    let version = match offered {
-        Some(offered) => settings
-            .tls_versions()
-            .into_iter()
-            .find(|version| offered.contains(version)),
-        // 沒有 supported_versions 就是 TLS 1.2 以下的用戶端，legacy_version 是它的上限
-        None => Some(ProtocolVersion::TLS_1_2).filter(|&version| {
-            settings.allows(version) && hello.legacy_version.as_u16() >= version.as_u16()
-        }),
-    }
-    .ok_or(TlsError::fatal(
-        AlertDescription::PROTOCOL_VERSION,
-        "no common protocol version",
-    ))?;
+    let versions = params.settings().versions(dtls);
+    let legacy = hello.legacy_version;
+    let version = versions
+        .iter()
+        .copied()
+        .find(|&version| match Offer::new(hello).versions() {
+            Some(offered) => offered.contains(&version) && legacy.is_dtls() == dtls,
+            // 沒有 supported_versions 就是 TLS 1.2 以下的用戶端，legacy_version 是它的上限
+            None => {
+                version != ProtocolVersion::TLS_1_3
+                    && legacy.is_dtls() == dtls
+                    && !version.is_newer_than(legacy)
+            }
+        })
+        .ok_or(TlsError::fatal(
+            AlertDescription::PROTOCOL_VERSION,
+            "no common protocol version",
+        ))?;
     // RFC 7507：用戶端說這是降版重試，但其實可以談到更高的版本
     if hello
         .cipher_suites
         .contains(&CipherSuite::TLS_FALLBACK_SCSV)
-        && version == ProtocolVersion::TLS_1_2
-        && settings.allows(ProtocolVersion::TLS_1_3)
+        && versions.iter().any(|other| other.is_newer_than(version))
     {
         return Err(TlsError::fatal(
             AlertDescription::INAPPROPRIATE_FALLBACK,
@@ -240,25 +244,30 @@ impl<'a> Offer<'a> {
             ))
     }
 
-    // 用戶端驗得了的身分，憑證名稱符合 SNI 的優先；原始公鑰沒有名稱，一律算符合
+    // 用戶端驗得了的身分，憑證名稱符合 SNI 的優先；原始公鑰沒有名稱，一律算符合。
+    // 不簽章的金鑰交換沒有簽章演算法
     pub(super) fn select_credentials<'p>(
         self,
         params: &'p TlsServerParams,
         server_name: Option<&str>,
         suite: &CipherSuiteInfo,
-    ) -> Option<(&'p TlsCredentials, SignatureScheme)> {
-        let accepted = self.schemes()?;
+        version: ProtocolVersion,
+    ) -> Option<(&'p TlsCredentials, Option<SignatureScheme>)> {
+        let accepted = self.accepted_schemes(version);
         let types = self.server_certificate_types();
         let mut usable = params.credentials().iter().filter_map(|credentials| {
             if !types.contains(&credentials.identity().certificate_type()) {
                 return None;
             }
             let kind = key_kind(credentials)?;
-            if !suits(kind, suite.authentication) || !self.takes_curve(kind, suite) {
+            if !suits(kind, suite) || !self.takes_curve(kind, suite) {
                 return None;
             }
-            let scheme = select_scheme(credentials, params.settings(), accepted, suite.is_tls13())?;
-            Some((credentials, scheme))
+            if !suite.is_signed() {
+                return Some((credentials, None));
+            }
+            let scheme = select_scheme(credentials, params.settings(), accepted?, version)?;
+            Some((credentials, Some(scheme)))
         });
         let first = usable.next()?;
         let matches = |credentials: &TlsCredentials| {
@@ -275,6 +284,26 @@ impl<'a> Offer<'a> {
                 .find(|(credentials, _)| matches(credentials))
                 .unwrap_or(first),
         )
+    }
+
+    // 用戶端驗得了的簽章演算法。TLS 1.2 沒有說就是 SHA-1 的（RFC 5246 第 7.4.1.4.1 節）
+    fn accepted_schemes(self, version: ProtocolVersion) -> Option<&'a [SignatureScheme]> {
+        #[cfg(feature = "legacy")]
+        {
+            const SHA1: &[SignatureScheme] = &[
+                SignatureScheme::RSA_PKCS1_SHA1,
+                SignatureScheme::ECDSA_SHA1,
+                SignatureScheme::DSA_SHA1,
+            ];
+            if version.is_below_tls12() {
+                return Some(&IMPLIED_SCHEMES);
+            }
+            if version != ProtocolVersion::TLS_1_3 {
+                return self.schemes().or(Some(SHA1));
+            }
+        }
+        let _ = version;
+        self.schemes()
     }
 
     // 選不出身分的原因
@@ -295,9 +324,14 @@ impl<'a> Offer<'a> {
     // TLS 1.2 的 supported_groups 也限制 ECDSA 憑證的曲線（RFC 8422 第 5.1 節）
     fn takes_curve(self, kind: KeyKind, suite: &CipherSuiteInfo) -> bool {
         match kind {
-            KeyKind::Ec(curve) if suite.authentication == SuiteAuthentication::Ecdsa => curve
-                .and_then(|curve| curve.group(false))
-                .is_some_and(|curve| self.groups().is_none_or(|groups| groups.contains(&curve))),
+            KeyKind::Ec(curve)
+                if suite.authentication == SuiteAuthentication::Ecdsa
+                    || suite.uses_static_ecdh() =>
+            {
+                curve
+                    .and_then(|curve| curve.group(false))
+                    .is_some_and(|curve| self.groups().is_none_or(|groups| groups.contains(&curve)))
+            }
             _ => true,
         }
     }
@@ -320,19 +354,13 @@ impl<'a> Offer<'a> {
     pub(super) fn common_suites(
         self,
         params: &TlsServerParams,
-        tls13: bool,
+        version: ProtocolVersion,
     ) -> Vec<&'static CipherSuiteInfo> {
         params
             .settings()
-            .usable_cipher_suites(
-                tls13,
-                !tls13,
-                !params.credentials().is_empty(),
-                params.pre_shared_keys().is_some(),
-            )
+            .usable_cipher_suites(&[version], params.means())
             .into_iter()
-            .filter(|suite| self.0.cipher_suites.contains(suite))
-            .filter_map(find_suite)
+            .filter(|suite| self.0.cipher_suites.contains(&suite.suite))
             .collect()
     }
 }

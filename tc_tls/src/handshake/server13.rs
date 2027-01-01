@@ -56,7 +56,7 @@ pub(super) async fn accept13<S: Read + Write>(
 
     let offer = Offer::new(&hello);
     let server_name = offer.server_name()?;
-    let suites = offer.common_suites(params, true);
+    let suites = offer.common_suites(params, ProtocolVersion::TLS_1_3);
     let (suite, mut authentication) = select(params, offer, server_name.as_deref(), &suites)?;
     let hash = suite.hash;
     let compatible = !hello.legacy_session_id.is_empty();
@@ -374,8 +374,10 @@ fn select<'p>(
     suites
         .iter()
         .find_map(|suite| {
-            let (credentials, scheme) = offer.select_credentials(params, server_name, suite)?;
-            Some((*suite, Authentication::Certificate(credentials, scheme)))
+            let version = ProtocolVersion::TLS_1_3;
+            let (credentials, scheme) =
+                offer.select_credentials(params, server_name, suite, version)?;
+            Some((*suite, Authentication::Certificate(credentials, scheme?)))
         })
         .ok_or_else(|| offer.no_credentials(params))
 }

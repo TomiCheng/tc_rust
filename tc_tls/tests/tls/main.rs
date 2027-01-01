@@ -3,6 +3,8 @@ mod connection;
 mod dtls;
 mod early_data;
 mod failures;
+#[cfg(feature = "legacy")]
+mod legacy;
 mod negotiation;
 mod nonblocking;
 mod ocsp;

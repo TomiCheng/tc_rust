@@ -2,9 +2,12 @@ use tc_algo::cipher::CipherDirection;
 use tc_algo::params::cipher::AeadParamsOwned;
 use tc_zeroize::Zeroize;
 
-use super::{CipherSuiteInfo, Secret, TlsCrypto};
+use super::{CipherSuiteInfo, Protection, Secret, TlsCrypto};
 use crate::protocol::{AlertDescription, ContentType};
 use crate::{ProtocolVersion, TlsError};
+
+#[cfg(feature = "legacy")]
+mod cbc;
 
 pub(crate) const MAX_PLAINTEXT: usize = 1 << 14;
 pub(crate) const RECORD_HEADER_LEN: usize = 5;
@@ -50,7 +53,9 @@ pub(crate) struct RecordCipher {
     key: Secret,
     iv: Secret,
     sequence: u64,
-    tls13: bool,
+    version: ProtocolVersion,
+    #[cfg(feature = "legacy")]
+    cbc: Option<cbc::Cbc>,
 }
 
 impl RecordCipher {
@@ -66,24 +71,31 @@ impl RecordCipher {
             key,
             iv,
             sequence: 0,
-            tls13: true,
+            version: ProtocolVersion::TLS_1_3,
+            #[cfg(feature = "legacy")]
+            cbc: None,
         }
     }
 
+    // TLS 1.2 以下；AEAD 沒有 MAC 金鑰
     pub(crate) fn tls12(
         crypto: &TlsCrypto,
-        suite: &'static CipherSuiteInfo,
+        protection: Protection,
+        mac_key: Secret,
         key: Secret,
         iv: Secret,
     ) -> Self {
+        debug_assert_eq!(mac_key.is_empty(), protection.suite.tag_len > 0);
         Self {
-            tls13: false,
-            ..Self::tls13(crypto, suite, key, iv)
+            #[cfg(feature = "legacy")]
+            cbc: cbc::Cbc::new(protection, mac_key, &key, &iv),
+            version: protection.version,
+            ..Self::tls13(crypto, protection.suite, key, iv)
         }
     }
 
     pub(crate) fn is_tls13(&self) -> bool {
-        self.tls13
+        self.version == ProtocolVersion::TLS_1_3
     }
 
     pub(crate) fn sequence(&self) -> u64 {
@@ -95,14 +107,41 @@ impl RecordCipher {
         self.iv.len() == 4
     }
 
-    // 密文比明文多出的長度
-    pub(crate) fn overhead(&self) -> usize {
+    // AEAD 的密文比明文多出的長度
+    fn overhead(&self) -> usize {
         let nonce = if self.has_explicit_nonce() {
             EXPLICIT_NONCE_LEN
         } else {
             0
         };
         nonce + self.suite.tag_len
+    }
+
+    // 這麼長的內容加密之後的長度，不含標頭
+    pub(crate) fn sealed_len(&self, len: usize) -> usize {
+        #[cfg(feature = "legacy")]
+        if let Some(cbc) = &self.cbc {
+            return cbc.sealed_len(len);
+        }
+        len + self.overhead()
+    }
+
+    // 加密之後不超過 room 的話，內容最長多少
+    pub(crate) fn max_content_len(&self, room: usize) -> usize {
+        #[cfg(feature = "legacy")]
+        if let Some(cbc) = &self.cbc {
+            return cbc.max_content_len(room);
+        }
+        room.saturating_sub(self.overhead())
+    }
+
+    // TLS 1.0 的 CBC 以前一筆的密文當 IV，對手能選明文時猜得出內容（BEAST）；應用資料先送一個位元組
+    // 自成一筆，它的 MAC 讓接下來的 IV 猜不到
+    pub(crate) fn splits_application_data(&self) -> bool {
+        #[cfg(feature = "legacy")]
+        return self.cbc.as_ref().is_some_and(cbc::Cbc::is_chained);
+        #[cfg(not(feature = "legacy"))]
+        false
     }
 
     // 序號用盡就不能再用這把金鑰；nonce 重複會毀掉 AEAD
@@ -177,18 +216,20 @@ impl RecordCipher {
         record: &mut Vec<u8>,
     ) -> Result<(), TlsError> {
         let sequence = self.next_sequence()?;
-        let inner_type = usize::from(self.tls13);
-        let len = plaintext.len() + inner_type + self.overhead();
-        let outer_type = if self.tls13 {
+        let tls13 = self.is_tls13();
+        let len = self.sealed_len(plaintext.len() + usize::from(tls13));
+        let outer_type = if tls13 {
             ContentType::APPLICATION_DATA
         } else {
             content_type
         };
         let [high, low] = (len as u16).to_be_bytes();
-        let header = [outer_type.as_u8(), 3, 3, high, low];
+        // TLS 1.3 的記錄看起來和 TLS 1.2 的一樣（RFC 8446 第 5.2 節）
+        let minor = self.version.minor().min(3);
+        let header = [outer_type.as_u8(), 3, minor, high, low];
         record.extend_from_slice(&header);
 
-        if self.tls13 {
+        if tls13 {
             let inner = inner_plaintext(content_type, plaintext);
             let nonce = self.implicit_nonce(sequence);
             self.run(
@@ -200,31 +241,36 @@ impl RecordCipher {
             )?;
             return Ok(());
         }
-        let version = ProtocolVersion::TLS_1_2;
-        self.seal_12(version, sequence, content_type, plaintext, record)
+        self.seal_12(sequence, content_type, plaintext, record)
     }
 
-    // TLS 1.2 與 DTLS 1.2 的記錄內容，不含標頭。同一把金鑰的 sequence 不可以重複；
+    // TLS 1.2 與 DTLS 1.2 以下的記錄內容，不含標頭。同一把金鑰的 sequence 不可以重複；
     // DTLS 的前 16 位元是 epoch（RFC 6347 第 4.1.2.1 節）
     pub(crate) fn seal_12(
-        &self,
-        version: ProtocolVersion,
+        &mut self,
         sequence: u64,
         content_type: ContentType,
         plaintext: &[u8],
         output: &mut Vec<u8>,
     ) -> Result<(), TlsError> {
-        let aad = Self::aad_12(version, sequence, content_type, plaintext.len());
+        let version = self.version;
+        let aad = |len| Self::aad_12(version, sequence, content_type, len);
         self.seal_with(sequence, aad, plaintext, output)
     }
 
+    // aad 由長度得到：AEAD 是明文的，CBC 則是 MAC 涵蓋的內容的
     fn seal_with(
-        &self,
+        &mut self,
         sequence: u64,
-        aad: Vec<u8>,
+        aad: impl Fn(usize) -> Vec<u8>,
         plaintext: &[u8],
         output: &mut Vec<u8>,
     ) -> Result<(), TlsError> {
+        #[cfg(feature = "legacy")]
+        if let Some(cbc) = &mut self.cbc {
+            return cbc.seal(&self.crypto, aad, plaintext, output);
+        }
+        let aad = aad(plaintext.len());
         let nonce = if self.has_explicit_nonce() {
             // 以序號當明寫的 nonce，同一把金鑰下必不重複
             let explicit = sequence.to_be_bytes();
@@ -239,7 +285,7 @@ impl RecordCipher {
 
     // 帶 connection ID 的 DTLS 1.2 記錄的內容：真正的類型接在明文後面一起加密（RFC 9146 第 4 節）
     pub(crate) fn seal_cid(
-        &self,
+        &mut self,
         sequence: u64,
         connection_id: &[u8],
         content_type: ContentType,
@@ -247,13 +293,13 @@ impl RecordCipher {
         output: &mut Vec<u8>,
     ) -> Result<(), TlsError> {
         let inner = inner_plaintext(content_type, plaintext);
-        let aad = Self::aad_cid(sequence, connection_id, inner.len());
+        let aad = |len| Self::aad_cid(sequence, connection_id, len);
         self.seal_with(sequence, aad, &inner, output)
     }
 
     // seal_cid 的反向，得到真正的類型；補零見 open
     pub(crate) fn open_cid(
-        &self,
+        &mut self,
         sequence: u64,
         connection_id: &[u8],
         body: &[u8],
@@ -266,12 +312,12 @@ impl RecordCipher {
 
     // seal_12 的反向；驗證失敗一律是 bad_record_mac
     pub(crate) fn open_12(
-        &self,
-        version: ProtocolVersion,
+        &mut self,
         sequence: u64,
         content_type: ContentType,
         body: &[u8],
     ) -> Result<Secret, TlsError> {
+        let version = self.version;
         let aad = |len| Self::aad_12(version, sequence, content_type, len);
         let plaintext = self.open_with(sequence, aad, body)?;
         check_len(&plaintext, MAX_PLAINTEXT)?;
@@ -279,11 +325,15 @@ impl RecordCipher {
     }
 
     fn open_with(
-        &self,
+        &mut self,
         sequence: u64,
-        aad: impl FnOnce(usize) -> Vec<u8>,
+        aad: impl Fn(usize) -> Vec<u8>,
         body: &[u8],
     ) -> Result<Secret, TlsError> {
+        #[cfg(feature = "legacy")]
+        if let Some(cbc) = &mut self.cbc {
+            return cbc.open(&self.crypto, aad, body);
+        }
         let aad = aad(body.len().checked_sub(self.overhead()).ok_or(BAD_MAC)?);
         let (nonce, input) = if self.has_explicit_nonce() {
             let (explicit, input) = body.split_at(EXPLICIT_NONCE_LEN);
@@ -332,10 +382,9 @@ impl RecordCipher {
         body: &[u8],
     ) -> Result<(ContentType, Secret), TlsError> {
         let sequence = self.next_sequence()?;
-        if !self.tls13 {
+        if !self.is_tls13() {
             let content_type = ContentType::from_u8(header[0]);
-            let version = ProtocolVersion::TLS_1_2;
-            let plaintext = self.open_12(version, sequence, content_type, body)?;
+            let plaintext = self.open_12(sequence, content_type, body)?;
             return Ok((content_type, plaintext));
         }
         if body.len() < self.overhead() {

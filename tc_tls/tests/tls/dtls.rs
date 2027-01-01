@@ -19,6 +19,8 @@ use crate::support::{
 };
 
 mod extensions;
+#[cfg(feature = "legacy")]
+mod legacy;
 
 const P256: Key = Key::Ec("secp256r1");
 const DTLS: ProtocolVersion = ProtocolVersion::DTLS_1_2;

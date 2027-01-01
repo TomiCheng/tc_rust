@@ -1,9 +1,13 @@
+use std::borrow::Cow;
+
 use tc_algo::Params;
 use tc_algo::params::signer::{Sm2PrivateKey, Sm2PublicKey, Sm2SignerParams};
 use tc_asn1::Asn1Object;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 
 use super::TlsCrypto;
+#[cfg(feature = "legacy")]
+use super::TlsHash;
 use super::key_exchange::Curve;
 use crate::TlsError;
 use crate::protocol::{AlertDescription, NamedGroup, SignatureScheme};
@@ -23,6 +27,8 @@ pub(crate) enum KeyKind {
     // 每個參數集只有一個代碼能用
     MlDsa(SignatureScheme),
     SlhDsa(SignatureScheme),
+    #[cfg(feature = "legacy")]
+    Dsa,
 }
 
 impl KeyKind {
@@ -38,6 +44,8 @@ impl KeyKind {
                 };
                 Some(Self::Ec(Curve::by_oid(&oid)))
             }
+            #[cfg(feature = "legacy")]
+            "1.2.840.10040.4.1" => Some(Self::Dsa),
             "1.3.101.112" => Some(Self::Ed25519),
             "1.3.101.113" => Some(Self::Ed448),
             "2.16.840.1.101.3.4.3.17" => Some(Self::MlDsa(SignatureScheme::MLDSA44)),
@@ -82,6 +90,12 @@ impl KeyKind {
             S::SM2SIG_SM3 => self.is_on(NamedGroup::CURVE_SM2, tls13),
             S::ED25519 => self == Self::Ed25519,
             S::ED448 => self == Self::Ed448,
+            #[cfg(feature = "legacy")]
+            S::RSA_PKCS1_SHA1 | S::RSA_PKCS1_MD5_SHA1 => self == Self::Rsa && !tls13,
+            #[cfg(feature = "legacy")]
+            S::DSA_SHA1 | S::DSA_SHA256 => self == Self::Dsa && !tls13,
+            #[cfg(feature = "legacy")]
+            S::ECDSA_SHA1 => !tls13 && self.allows_ecdsa(NamedGroup::SECP256R1, false),
             S::MLDSA44 | S::MLDSA65 | S::MLDSA87 => tls13 && self == Self::MlDsa(scheme),
             _ => tls13 && self == Self::SlhDsa(scheme),
         }
@@ -110,6 +124,22 @@ impl KeyKind {
         matches!(self, Self::Ec(_) | Self::Ed25519 | Self::Ed448)
     }
 }
+
+// TLS 1.2 以前不協商簽章演算法，由金鑰的種類決定（RFC 4346 第 7.4.3 節與 RFC 8422 第 5.4 節）；
+// None 是那時還沒有定義
+#[cfg(feature = "legacy")]
+pub(crate) fn implied_scheme(kind: KeyKind) -> Option<SignatureScheme> {
+    IMPLIED_SCHEMES
+        .into_iter()
+        .find(|&scheme| kind.allows(scheme, false))
+}
+
+#[cfg(feature = "legacy")]
+pub(crate) const IMPLIED_SCHEMES: [SignatureScheme; 3] = [
+    SignatureScheme::RSA_PKCS1_MD5_SHA1,
+    SignatureScheme::DSA_SHA1,
+    SignatureScheme::ECDSA_SHA1,
+];
 
 fn algorithm(scheme: SignatureScheme) -> Option<&'static str> {
     type S = SignatureScheme;
@@ -142,11 +172,40 @@ fn algorithm(scheme: SignatureScheme) -> Option<&'static str> {
         S::SLHDSA_SHAKE_192F => "SLH-DSA-SHAKE-192F",
         S::SLHDSA_SHAKE_256S => "SLH-DSA-SHAKE-256S",
         S::SLHDSA_SHAKE_256F => "SLH-DSA-SHAKE-256F",
+        #[cfg(feature = "legacy")]
+        S::RSA_PKCS1_SHA1 => "SHA-1withRSA",
+        // 簽的是兩個 hash 本身，沒有 DigestInfo
+        #[cfg(feature = "legacy")]
+        S::RSA_PKCS1_MD5_SHA1 => "NONEwithRSA",
+        #[cfg(feature = "legacy")]
+        S::DSA_SHA1 => "SHA-1withDSA",
+        #[cfg(feature = "legacy")]
+        S::DSA_SHA256 => "SHA-256withDSA",
+        #[cfg(feature = "legacy")]
+        S::ECDSA_SHA1 => "SHA-1withECDSA",
         _ => return None,
     })
 }
 
+// 交給演算法的內容
+fn signed_content<'a>(
+    crypto: &TlsCrypto,
+    scheme: SignatureScheme,
+    message: &'a [u8],
+) -> Result<Cow<'a, [u8]>, TlsError> {
+    #[cfg(feature = "legacy")]
+    if scheme == SignatureScheme::RSA_PKCS1_MD5_SHA1 {
+        return Ok(Cow::Owned(TlsHash::Md5Sha1.digest(crypto, message)?));
+    }
+    let _ = (crypto, scheme);
+    Ok(Cow::Borrowed(message))
+}
+
 pub(crate) fn is_supported_scheme(scheme: SignatureScheme) -> bool {
+    #[cfg(feature = "legacy")]
+    if scheme == SignatureScheme::RSA_PKCS1_MD5_SHA1 {
+        return false;
+    }
     algorithm(scheme).is_some()
 }
 
@@ -158,6 +217,8 @@ pub(crate) fn is_tls12_scheme(scheme: SignatureScheme) -> bool {
         KeyKind::Ec(None),
         KeyKind::Ed25519,
         KeyKind::Ed448,
+        #[cfg(feature = "legacy")]
+        KeyKind::Dsa,
     ]
     .iter()
     .any(|kind| kind.allows(scheme, false))
@@ -177,7 +238,7 @@ pub(crate) fn sign(
         }
         _ => signer.init(private_key)?,
     }
-    signer.update(message)?;
+    signer.update(&signed_content(crypto, scheme, message)?)?;
     Ok(signer.sign()?)
 }
 
@@ -214,7 +275,7 @@ pub(crate) fn verify(
         }
         _ => signer.init(key.as_ref())?,
     }
-    signer.update(message)?;
+    signer.update(&signed_content(crypto, scheme, message)?)?;
     // 長度或編碼不對的簽章是 Err，和驗不過一樣處理
     match signer.verify_signature(signature) {
         Ok(true) => Ok(()),

@@ -1,6 +1,8 @@
+#[cfg(feature = "legacy")]
+use super::tls_hash::hmac;
 use super::{CipherSuiteInfo, RecordCipher, Secret, TlsCrypto, TlsHash};
-use crate::TlsError;
 use crate::codec::put_vec16;
+use crate::{ProtocolVersion, TlsError};
 
 const MASTER_SECRET_LEN: usize = 48;
 const VERIFY_DATA_LEN: usize = 12;
@@ -15,13 +17,40 @@ pub(super) fn prf(
     len: usize,
 ) -> Result<Secret, TlsError> {
     let seed = [label, seed].concat();
-    let mut a = hash.hmac(crypto, secret, &seed)?;
+    #[cfg(feature = "legacy")]
+    if hash == TlsHash::Md5Sha1 {
+        // RFC 2246 第 5 節：前後兩半各用一種 hash，長度是奇數時中間那個位元組共用
+        let half = secret.len().div_ceil(2);
+        let md5 = |key: &[u8], input: &[u8]| hmac(crypto, "HMAC-MD5", key, input);
+        let sha1 = |key: &[u8], input: &[u8]| hmac(crypto, "HMAC-SHA1", key, input);
+        let mut output = p_hash(md5, &secret[..half], &seed, len)?;
+        let mask = p_hash(sha1, &secret[secret.len() - half..], &seed, len)?;
+        for (byte, mask) in output.iter_mut().zip(mask.iter()) {
+            *byte ^= mask;
+        }
+        return Ok(output);
+    }
+    p_hash(
+        |key, input| hash.hmac(crypto, key, input),
+        secret,
+        &seed,
+        len,
+    )
+}
+
+fn p_hash(
+    hmac: impl Fn(&[u8], &[u8]) -> Result<Secret, TlsError>,
+    secret: &[u8],
+    seed: &[u8],
+    len: usize,
+) -> Result<Secret, TlsError> {
+    let mut a = hmac(secret, seed)?;
     // 先配足容量，之後不會搬移而留下未清除的複本
-    let mut output = Secret::new(Vec::with_capacity(len + hash.size()));
+    let mut output = Secret::new(Vec::with_capacity(len + a.len()));
     while output.len() < len {
-        let input = Secret::new([a.as_slice(), &seed].concat());
-        output.extend_from_slice(&hash.hmac(crypto, secret, &input)?);
-        a = hash.hmac(crypto, secret, &a)?;
+        let input = Secret::new([a.as_slice(), seed].concat());
+        output.extend_from_slice(&hmac(secret, &input)?);
+        a = hmac(secret, &a)?;
     }
     output.truncate(len);
     Ok(output)
@@ -54,7 +83,7 @@ pub(crate) fn master_secret(
     )
 }
 
-// RFC 5489 第 2 節：ECDHE 的秘密與 PSK 各帶 16 位元長度串接
+// RFC 4279 第 2 節：另一個秘密與 PSK 各帶 16 位元長度串接
 pub(crate) fn psk_pre_master_secret(shared_secret: &[u8], psk: &[u8]) -> Result<Secret, TlsError> {
     let mut output = Secret::new(Vec::with_capacity(4 + shared_secret.len() + psk.len()));
     put_vec16(&mut output, shared_secret)?;
@@ -84,7 +113,7 @@ pub(crate) fn finished_verify_data_12(
     )
 }
 
-// RFC 5246 第 6.3 節的 key block，切成兩個方向的記錄加密；AEAD 沒有 MAC 金鑰
+// RFC 5246 第 6.3 節的 key block，切成兩個方向的記錄加密
 pub(crate) struct KeyBlock {
     pub(crate) client_write: RecordCipher,
     pub(crate) server_write: RecordCipher,
@@ -93,34 +122,91 @@ pub(crate) struct KeyBlock {
 impl KeyBlock {
     pub(crate) fn derive(
         crypto: &TlsCrypto,
-        suite: &'static CipherSuiteInfo,
+        protection: Protection,
         master_secret: &[u8],
         client_random: &[u8; 32],
         server_random: &[u8; 32],
     ) -> Result<Self, TlsError> {
-        let iv_len = suite.fixed_iv_len_12();
+        // 依序是兩邊的 MAC 金鑰、加密金鑰與 IV；AEAD 沒有 MAC 金鑰
+        let suite = protection.suite;
+        let lengths = [protection.mac_key_len(), suite.key_len, protection.iv_len()];
         let block = prf(
             crypto,
-            suite.hash,
+            protection.hash(),
             master_secret,
             b"key expansion",
             &[*server_random, *client_random].concat(),
-            2 * (suite.key_len + iv_len),
+            2 * lengths.iter().sum::<usize>(),
         )?;
-        let (keys, ivs) = block.split_at(2 * suite.key_len);
-        let (client_key, server_key) = keys.split_at(suite.key_len);
-        let (client_iv, server_iv) = ivs.split_at(iv_len);
-        let cipher = |key: &[u8], iv: &[u8]| {
-            RecordCipher::tls12(
-                crypto,
-                suite,
-                Secret::new(key.to_vec()),
-                Secret::new(iv.to_vec()),
-            )
+        let cipher = |index: usize| {
+            let mut start = 0;
+            let [mac_key, key, iv] = lengths.map(|len| {
+                let part = &block[start + index * len..][..len];
+                start += 2 * len;
+                Secret::new(part.to_vec())
+            });
+            RecordCipher::tls12(crypto, protection, mac_key, key, iv)
         };
         Ok(Self {
-            client_write: cipher(client_key, client_iv),
-            server_write: cipher(server_key, server_iv),
+            client_write: cipher(0),
+            server_write: cipher(1),
         })
+    }
+}
+
+// TLS 1.2 以下的記錄怎麼保護，由握手協商
+#[derive(Clone, Copy)]
+pub(crate) struct Protection {
+    pub(crate) version: ProtocolVersion,
+    pub(crate) suite: &'static CipherSuiteInfo,
+    // CBC 先加密再算 MAC（RFC 7366）
+    #[cfg(feature = "legacy")]
+    encrypt_then_mac: bool,
+}
+
+impl Protection {
+    pub(crate) fn new(
+        version: ProtocolVersion,
+        suite: &'static CipherSuiteInfo,
+        encrypt_then_mac: bool,
+    ) -> Self {
+        #[cfg(not(feature = "legacy"))]
+        debug_assert!(!encrypt_then_mac);
+        Self {
+            version,
+            suite,
+            #[cfg(feature = "legacy")]
+            encrypt_then_mac,
+        }
+    }
+
+    #[cfg(feature = "legacy")]
+    pub(super) fn encrypt_then_mac(&self) -> bool {
+        self.encrypt_then_mac
+    }
+
+    // transcript 與 PRF 的 hash
+    pub(crate) fn hash(&self) -> TlsHash {
+        self.suite.hash_for(self.version)
+    }
+
+    fn mac_key_len(&self) -> usize {
+        #[cfg(feature = "legacy")]
+        if let Some(mac) = self.suite.cbc {
+            return mac.size();
+        }
+        0
+    }
+
+    fn iv_len(&self) -> usize {
+        // TLS 1.1 起 CBC 的 IV 放在記錄裡，不由這裡來
+        #[cfg(feature = "legacy")]
+        if self.suite.cbc.is_some() {
+            return match self.version {
+                ProtocolVersion::TLS_1_0 => self.suite.cbc_block_len(),
+                _ => 0,
+            };
+        }
+        self.suite.fixed_iv_len_12()
     }
 }

@@ -254,6 +254,35 @@ impl EphemeralKey {
     }
 }
 
+// 伺服器以憑證的私鑰和用戶端的一次性公鑰做 ECDH；私鑰外洩之後，過去的連線都解得開
+#[cfg(feature = "legacy")]
+pub(crate) fn static_agree(
+    crypto: &TlsCrypto,
+    private_key: &dyn Params,
+    group: NamedGroup,
+    peer: &[u8],
+) -> Result<Secret, TlsError> {
+    ecdh(crypto, "ECDH", private_key, group, peer)
+}
+
+fn ecdh(
+    crypto: &TlsCrypto,
+    name: &str,
+    private_key: &dyn Params,
+    group: NamedGroup,
+    peer: &[u8],
+) -> Result<Secret, TlsError> {
+    let peer = decode_public(crypto, group, peer)?;
+    let mut agreement = crypto.algo().agreement().get_by_name(name)?;
+    agreement.init(private_key)?;
+    let mut secret = Secret::new(vec![0; agreement.agreement_size()]);
+    // X25519 與 X448 的低階點會得到全零的秘密，由演算法拒絕（RFC 8446 第 7.4.2 節）
+    agreement
+        .calculate_agreement(peer.as_ref(), &mut secret)
+        .map_err(unusable)?;
+    Ok(secret)
+}
+
 // 收到對方公鑰的一方：得到要送回的回應與共享秘密。傳統的群組產生自己的公鑰，ML-KEM 則封裝秘密
 pub(crate) fn respond(
     crypto: &TlsCrypto,
@@ -375,20 +404,12 @@ impl ClassicalKey {
 
     // 有曲線名稱的得到定長的 x 座標，前導零保留
     fn agree(self, crypto: &TlsCrypto, peer: &[u8]) -> Result<Secret, TlsError> {
-        let peer = decode_public(crypto, self.group, peer)?;
         let name = match self.group {
             NamedGroup::X25519 => "X25519",
             NamedGroup::X448 => "X448",
             _ => "ECDH",
         };
-        let mut agreement = crypto.algo().agreement().get_by_name(name)?;
-        agreement.init(self.pair.private())?;
-        let mut secret = Secret::new(vec![0; agreement.agreement_size()]);
-        // X25519 與 X448 的低階點會得到全零的秘密，由演算法拒絕（RFC 8446 第 7.4.2 節）
-        agreement
-            .calculate_agreement(peer.as_ref(), &mut secret)
-            .map_err(unusable)?;
-        Ok(secret)
+        ecdh(crypto, name, self.pair.private(), self.group, peer)
     }
 }
 

@@ -5,11 +5,13 @@ use crate::crypto::{RecordCipher, TlsCrypto, TlsHash};
 use crate::protocol::HandshakeType;
 use crate::{ProtocolVersion, TlsError};
 
-// TLS 1.2 的握手流程需要的訊息收送，TLS 與 DTLS 各有一份：訊息的內容幾乎相同，
+// TLS 1.2 以下的握手流程需要的訊息收送，TLS 與 DTLS 各有一份：訊息的內容幾乎相同，
 // 差別在怎麼送達、transcript 的標頭，以及 change_cipher_spec 的意義
 pub(super) trait Channel {
-    // 寫進訊息與 session 的版本，TLS 1.2 或 DTLS 1.2
+    // 協商出來的版本，寫進訊息、記錄與 session
     fn version(&self) -> ProtocolVersion;
+
+    fn set_version(&mut self, version: ProtocolVersion);
 
     fn transcript(&self) -> &[u8];
 
@@ -50,7 +52,11 @@ pub(super) trait Channel {
 
 impl<S: Read + Write> Channel for HandshakeLayer<S> {
     fn version(&self) -> ProtocolVersion {
-        ProtocolVersion::TLS_1_2
+        self.records().version()
+    }
+
+    fn set_version(&mut self, version: ProtocolVersion) {
+        self.records_mut().set_version(version);
     }
 
     fn transcript(&self) -> &[u8] {

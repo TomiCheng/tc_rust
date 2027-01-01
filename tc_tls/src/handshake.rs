@@ -8,6 +8,7 @@ mod dtls_extensions;
 mod dtls_layer;
 mod extensions;
 mod handshake_layer;
+mod key_exchange12;
 mod messages;
 mod post_handshake;
 mod secrets12;

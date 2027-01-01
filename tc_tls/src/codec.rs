@@ -12,6 +12,11 @@ impl<'a> Reader<'a> {
         self.0.is_empty()
     }
 
+    // 還沒有讀的部分
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.0
+    }
+
     pub(crate) fn finish(self) -> Result<(), TlsError> {
         if self.0.is_empty() {
             Ok(())

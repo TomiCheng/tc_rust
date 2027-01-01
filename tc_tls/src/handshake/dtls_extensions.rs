@@ -15,6 +15,9 @@ pub(super) fn read_dtls_extensions(
     extensions: &Extensions,
 ) -> Result<Option<SrtpProtectionProfile>, TlsError> {
     if let Some(data) = extensions.get(ExtensionType::CONNECTION_ID) {
+        if layer.version() != ProtocolVersion::DTLS_1_2 {
+            return Err(TlsError::illegal("a connection ID before DTLS 1.2"));
+        }
         let mut reader = Reader::new(data);
         let peer = reader.vec8()?.to_vec();
         reader.finish()?;
@@ -44,10 +47,12 @@ pub(super) fn answer_dtls_extensions(
     offer: Offer<'_>,
     extensions: &mut Extensions,
 ) -> Result<Option<SrtpProtectionProfile>, TlsError> {
-    if layer.version() != ProtocolVersion::DTLS_1_2 {
+    if !layer.version().is_dtls() {
         return Ok(None);
     }
-    if let Some(peer) = offer.connection_id()
+    // connection ID 只定義在 DTLS 1.2
+    if layer.version() == ProtocolVersion::DTLS_1_2
+        && let Some(peer) = offer.connection_id()
         && let Some(local) = settings.new_connection_id()?
     {
         let mut data = Vec::new();

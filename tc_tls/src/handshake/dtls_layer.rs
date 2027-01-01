@@ -389,7 +389,11 @@ fn send_message<T: DatagramTransport>(
 
 impl<T: DatagramTransport> Channel for DtlsLayer<T> {
     fn version(&self) -> ProtocolVersion {
-        ProtocolVersion::DTLS_1_2
+        self.records.version()
+    }
+
+    fn set_version(&mut self, version: ProtocolVersion) {
+        self.records.set_version(version);
     }
 
     fn transcript(&self) -> &[u8] {
