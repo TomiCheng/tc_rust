@@ -327,7 +327,7 @@ async fn read_server_certificate(
     certificate_type: CertificateType,
 ) -> Result<ServerCertificate, TlsError> {
     let message = layer.expect_message(HandshakeType::CERTIFICATE).await?;
-    let identity = decode_certificates(message.body(), certificate_type)?;
+    let identity = decode_certificates(message.body(), certificate_type, params.settings())?;
     let public_key = identity
         .public_key()
         .ok_or(TlsError::decode("the server sent no certificate"))?;

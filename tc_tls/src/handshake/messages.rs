@@ -8,7 +8,7 @@ use crate::identity::Identity;
 use crate::protocol::{
     AlertDescription, CertificateType, ExtensionType, ProtocolName, SignatureScheme,
 };
-use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
+use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead, TlsSettings};
 
 // PSK 加 ECDHE；不支援沒有前向保密的 psk_ke（RFC 8446 第 4.2.9 節）
 pub(super) const PSK_DHE_KE: u8 = 1;
@@ -127,6 +127,18 @@ fn decode_certificate(der: &[u8]) -> Result<X509Certificate, TlsError> {
     })
 }
 
+// 驗證的工作量隨張數快速增加，所以先數過再解碼
+fn decode_chain(entries: &[&[u8]], settings: &TlsSettings) -> Result<Identity, TlsError> {
+    if entries.len() > settings.max_certificate_chain_length() {
+        return Err(TlsError::fatal(
+            AlertDescription::BAD_CERTIFICATE,
+            "the peer sent too many certificates",
+        ));
+    }
+    let chain = entries.iter().map(|entry| decode_certificate(entry));
+    Ok(Identity::from_chain(chain.collect::<Result<_, _>>()?))
+}
+
 fn cannot_encode(error: io::Error) -> TlsError {
     TlsError::fatal_with_source(
         AlertDescription::INTERNAL_ERROR,
@@ -176,6 +188,7 @@ pub(super) fn encode_ocsp_response(response: &[u8]) -> Result<Vec<u8>, TlsError>
 pub(super) fn decode_certificates(
     body: &[u8],
     certificate_type: CertificateType,
+    settings: &TlsSettings,
 ) -> Result<Identity, TlsError> {
     let mut reader = Reader::new(body);
     let content = reader.vec24()?;
@@ -184,11 +197,11 @@ pub(super) fn decode_certificates(
         return Identity::decode_raw_public_key(content);
     }
     let mut list = Reader::new(content);
-    let mut chain = Vec::new();
+    let mut entries = Vec::new();
     while !list.is_empty() {
-        chain.push(decode_certificate(list.vec24()?)?);
+        entries.push(list.vec24()?);
     }
-    Ok(Identity::from_chain(chain))
+    decode_chain(&entries, settings)
 }
 
 pub(super) fn encode_certificates(identity: &Identity) -> Result<Vec<u8>, TlsError> {
@@ -220,6 +233,7 @@ impl Certificates13 {
         body: &[u8],
         certificate_type: CertificateType,
         ocsp_requested: bool,
+        settings: &TlsSettings,
     ) -> Result<Self, TlsError> {
         let mut reader = Reader::new(body);
         let context = reader.vec8()?.to_vec();
@@ -252,10 +266,7 @@ impl Certificates13 {
             [_, ..] if certificate_type == CertificateType::RAW_PUBLIC_KEY => {
                 return Err(TlsError::decode("several raw public keys"));
             }
-            _ => {
-                let chain = entries.into_iter().map(decode_certificate);
-                Identity::from_chain(chain.collect::<Result<_, _>>()?)
-            }
+            _ => decode_chain(&entries, settings)?,
         };
         Ok(Self {
             context,

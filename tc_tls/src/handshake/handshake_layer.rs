@@ -54,6 +54,9 @@ pub(crate) struct HandshakeLayer<S> {
     records: RecordStream<S>,
     // 握手訊息只含公開值，不需要清除
     partial: Vec<u8>,
+    // partial 開頭已經取走的部分。一筆記錄可以塞幾千則訊息，不能每取一則就搬移一次；全部取完時
+    // 兩者都歸零
+    taken: usize,
     // 到目前為止的握手訊息原文。hash 演算法要等 cipher suite 選定才知道，TLS 1.2 的
     // CertificateVerify 又可能用別的 hash，所以留原文
     transcript: Vec<u8>,
@@ -64,6 +67,7 @@ impl<S> HandshakeLayer<S> {
         Self {
             records: RecordStream::new(transport, is_client),
             partial: Vec::new(),
+            taken: 0,
             transcript: Vec::new(),
         }
     }
@@ -141,6 +145,11 @@ impl<S: Write> HandshakeLayer<S> {
         kind: HandshakeType,
         body: &[u8],
     ) -> Result<(), TlsError> {
+        #[cfg(fuzzing)]
+        let (kind, body) =
+            crate::fuzzing::tamper(crate::fuzzing::Unit::Message, kind.as_u8(), body);
+        #[cfg(fuzzing)]
+        let (kind, body) = (HandshakeType::from_u8(kind), &body[..]);
         let start = self.transcript.len();
         self.transcript.push(kind.as_u8());
         put_vec24(&mut self.transcript, body)?;
@@ -154,6 +163,11 @@ impl<S: Write> HandshakeLayer<S> {
         kind: HandshakeType,
         body: &[u8],
     ) -> Result<(), TlsError> {
+        #[cfg(fuzzing)]
+        let (kind, body) =
+            crate::fuzzing::tamper(crate::fuzzing::Unit::Message, kind.as_u8(), body);
+        #[cfg(fuzzing)]
+        let (kind, body) = (HandshakeType::from_u8(kind), &body[..]);
         let mut raw = vec![kind.as_u8()];
         put_vec24(&mut raw, body)?;
         self.records.queue(ContentType::HANDSHAKE, &raw)
@@ -190,7 +204,8 @@ impl<S: Write> HandshakeLayer<S> {
 
 impl<S: Read> HandshakeLayer<S> {
     fn take_message(&mut self) -> Result<Option<Message>, TlsError> {
-        let Some((header, _)) = self.partial.split_first_chunk::<HEADER_LEN>() else {
+        let rest = &self.partial[self.taken..];
+        let Some((header, _)) = rest.split_first_chunk::<HEADER_LEN>() else {
             return Ok(None);
         };
         let [_, a, b, c] = *header;
@@ -199,10 +214,14 @@ impl<S: Read> HandshakeLayer<S> {
             return Err(TlsError::illegal("handshake message is too long"));
         }
         let end = HEADER_LEN + len;
-        if self.partial.len() < end {
+        let Some(raw) = rest.get(..end).map(<[u8]>::to_vec) else {
             return Ok(None);
+        };
+        self.taken += end;
+        if self.taken == self.partial.len() {
+            self.partial.clear();
+            self.taken = 0;
         }
-        let raw = self.partial.drain(..end).collect();
         Ok(Some(Message::new(raw, HEADER_LEN)))
     }
 
@@ -223,7 +242,10 @@ impl<S: Read> HandshakeLayer<S> {
                 ));
             }
             match record.content_type {
-                ContentType::HANDSHAKE => self.partial.extend_from_slice(&record.payload),
+                ContentType::HANDSHAKE => {
+                    self.partial.drain(..std::mem::take(&mut self.taken));
+                    self.partial.extend_from_slice(&record.payload);
+                }
                 ContentType::ALERT => {
                     let [level, description] = record.payload[..] else {
                         return Err(TlsError::decode("malformed alert"));

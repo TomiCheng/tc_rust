@@ -243,7 +243,7 @@ pub(super) async fn accept12(
     let mut peer = Peer::default();
     if let (Some(verifier), Some(client_type)) = (verifier, client_type) {
         let message = layer.expect_message(HandshakeType::CERTIFICATE).await?;
-        peer.identity = decode_certificates(message.body(), client_type)?;
+        peer.identity = decode_certificates(message.body(), client_type, settings)?;
         if !peer.identity.is_empty() {
             peer.identity.verify_client(verifier)?;
         } else if params.is_client_certificate_required() {

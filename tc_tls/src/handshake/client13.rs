@@ -256,7 +256,12 @@ async fn read_server_authentication<S: Read>(
         message = layer.next_message(true).await?;
     }
     expect(&message, HandshakeType::CERTIFICATE)?;
-    let certificates = Certificates13::decode(message.body(), certificate_type, ocsp_requested)?;
+    let certificates = Certificates13::decode(
+        message.body(),
+        certificate_type,
+        ocsp_requested,
+        params.settings(),
+    )?;
     if !certificates.context.is_empty() {
         return Err(UNEXPECTED_CONTEXT);
     }

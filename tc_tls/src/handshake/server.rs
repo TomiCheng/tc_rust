@@ -9,6 +9,7 @@ use super::server12::accept12;
 use super::server13::accept13;
 use super::session::Session;
 use super::unfinished::Unfinished;
+use crate::codec::has_duplicates;
 #[cfg(feature = "legacy")]
 use crate::crypto::IMPLIED_SCHEMES;
 use crate::crypto::{CipherSuiteInfo, KeyKind, SuiteAuthentication};
@@ -97,17 +98,14 @@ pub(super) fn read_client_hello(body: &[u8]) -> Result<ClientHello, TlsError> {
             error,
         )
     })?;
-    let mut seen: Vec<ExtensionType> = Vec::new();
-    for extension in hello.extensions.iter().flatten() {
-        let extension_type = extension.extension_type();
-        if seen.contains(&extension_type) {
-            return Err(TlsError::illegal("duplicate extension"));
-        }
-        seen.push(extension_type);
+    let types = hello.extensions.iter().flatten();
+    let types: Vec<ExtensionType> = types.map(|extension| extension.extension_type()).collect();
+    if has_duplicates(&types) {
+        return Err(TlsError::illegal("duplicate extension"));
     }
     // binder 涵蓋它之前的全部，所以它必須在最後（RFC 8446 第 4.2.11 節）
-    if seen.contains(&ExtensionType::PRE_SHARED_KEY)
-        && seen.last() != Some(&ExtensionType::PRE_SHARED_KEY)
+    if types.contains(&ExtensionType::PRE_SHARED_KEY)
+        && types.last() != Some(&ExtensionType::PRE_SHARED_KEY)
     {
         return Err(TlsError::illegal(
             "pre_shared_key is not the last extension",

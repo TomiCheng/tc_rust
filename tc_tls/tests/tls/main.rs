@@ -10,5 +10,6 @@ mod nonblocking;
 mod ocsp;
 mod post_handshake;
 mod raw_public_key;
+mod resource_limits;
 mod resumption;
 mod support;

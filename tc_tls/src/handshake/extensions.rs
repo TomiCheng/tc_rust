@@ -1,5 +1,5 @@
 use crate::TlsError;
-use crate::codec::{Reader, put_vec16};
+use crate::codec::{Reader, has_duplicates, put_vec16};
 use crate::protocol::{AlertDescription, ExtensionType};
 
 // ClientHello 以外的訊息裡的擴充，內容留待各訊息自行解讀
@@ -13,11 +13,11 @@ impl Extensions {
         let mut extensions = Self::default();
         while !block.is_empty() {
             let extension_type = ExtensionType::from_be_bytes(block.array()?);
-            if extensions.get(extension_type).is_some() {
-                return Err(TlsError::illegal("duplicate extension"));
-            }
             let data = block.vec16()?.to_vec();
             extensions.0.push((extension_type, data));
+        }
+        if has_duplicates(extensions.0.iter().map(|entry| entry.0)) {
+            return Err(TlsError::illegal("duplicate extension"));
         }
         Ok(extensions)
     }

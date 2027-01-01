@@ -1,4 +1,13 @@
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use crate::TlsError;
+
+// 清單的長度由對方決定，可以有上萬項，所以不兩兩相比
+pub(crate) fn has_duplicates<T: Eq + Hash>(items: impl IntoIterator<Item = T>) -> bool {
+    let mut seen = HashSet::new();
+    !items.into_iter().all(|item| seen.insert(item))
+}
 
 // 從切片讀 TLS 的定長整數與帶長度前綴的向量；不足或多餘都是 decode_error
 pub(crate) struct Reader<'a>(&'a [u8]);

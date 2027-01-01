@@ -506,6 +506,11 @@ fn a_server_with_cookies_keeps_no_state_until_the_address_is_confirmed() {
                         ] {
                             assert!(matches!(refused, Ok(DtlsVerification::Reply(_))));
                         }
+                        // 編號大到握手接不下去的
+                        let mut distant = datagram.to_vec();
+                        distant[17..19].fill(0xFF);
+                        let refused = verifier.verify(b"client", &distant);
+                        assert!(matches!(refused, Ok(DtlsVerification::Ignored)));
                         for len in 0..datagram.len() {
                             assert!(matches!(
                                 verifier.verify(b"client", &datagram[..len]),
@@ -572,6 +577,15 @@ fn a_silent_peer_ends_the_handshake_after_the_timeout_and_a_few_resends() {
         DtlsTransport::accept(right, &server).err(),
         Some(TlsError::Io(_))
     ));
+}
+
+#[test]
+fn the_longest_resend_timeout_still_lets_the_handshake_finish() {
+    let settings = TlsSettings::default().with_dtls_resend_timeout(Duration::MAX);
+    let client = client_params().with_settings(settings.clone());
+    let server = server_params(P256).with_settings(settings);
+    let (client, server) = handshake(Link::pair(), &client, &server);
+    converse(&mut client.unwrap(), &mut server.unwrap());
 }
 
 #[test]

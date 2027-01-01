@@ -71,6 +71,18 @@
 //!
 //! 就算開了也沒有的是靜態 DH，以及已經擋不住任何人的 NULL、RC4、DES、RC2、IDEA 與出口等級的加密。
 //!
+//! # 資源的上限
+//!
+//! 對方不必通過驗證就能送東西過來，所以它能讓這邊做多少事都有上限，超過就結束連線：
+//!
+//! - 憑證鏈的張數，可以用 [`TlsSettings::with_max_certificate_chain_length`] 調整；[`PkixCertificateVerifier`]
+//!   尋找路徑時另有嘗試次數的上限，同名的假憑證再多也不能讓它一直驗簽章。
+//! - 握手訊息的長度，以及 DTLS 同時重組的訊息數與碎片數。
+//! - 連續收到的警示與空記錄，以及兩段應用資料之間的握手後訊息。
+//!
+//! 慢慢送、或者連上了什麼都不送的對方，TLS 這一層看不出來；讀取的期限要由呼叫者設在傳輸上。DTLS 的握手
+//! 則有自己的期限。
+//!
 //! # 側通道
 //!
 //! 秘密的運算都交給 `tc_algo`，Finished、PSK 的 binder 與 DTLS 的 cookie 以常數時間比對。下面幾項攔不住：
@@ -96,6 +108,8 @@ mod codec;
 mod crypto;
 mod dtls_records;
 mod error;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 mod handshake;
 mod identity;
 mod pre_shared_key;

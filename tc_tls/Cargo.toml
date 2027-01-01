@@ -20,6 +20,10 @@ legacy = [
     "dep:tc_modular",
 ]
 
+[lints.rust]
+# 由 cargo-fuzz 設定
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 [dependencies]
 chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 # 現行的 cipher suite、群組與簽章演算法一律開啟；過時的才放在 legacy 後面

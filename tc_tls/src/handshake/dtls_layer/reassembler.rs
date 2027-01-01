@@ -2,6 +2,10 @@ use std::ops::Range;
 
 use super::FragmentHeader;
 
+// 缺的部分最多分成幾段。對方可以故意送許多不相連的小片段，讓每收一個都要看過所有的段；正常的亂序與遺失
+// 不會這麼零碎
+const MAX_GAPS: usize = 128;
+
 // 由片段拼回一則握手訊息（RFC 6347 第 4.2.3 節），對應 Bouncy Castle 的 DtlsReassembler
 pub(super) struct Reassembler {
     kind: u8,
@@ -30,6 +34,13 @@ impl Reassembler {
             return;
         }
         let received = header.offset..header.offset + fragment.len();
+        // 會把一段切成兩段的先丟掉，等它重送
+        let splits = |gap: &Range<usize>| gap.start < received.start && received.end < gap.end;
+        if fragment.is_empty()
+            || (self.missing.len() >= MAX_GAPS && self.missing.iter().any(splits))
+        {
+            return;
+        }
         let mut missing = Vec::with_capacity(self.missing.len() + 1);
         for range in &self.missing {
             let start = range.start.max(received.start);
@@ -87,5 +98,21 @@ mod tests {
         assert_eq!(reassembler.into_parts(), (11, body));
 
         assert!(Reassembler::new(&header(0, 0)).is_complete());
+    }
+
+    #[test]
+    fn scattered_fragments_cannot_make_the_list_of_gaps_grow_without_bound() {
+        let body = [7; 10_000];
+        let mut reassembler = Reassembler::new(&header(body.len(), 0));
+        for offset in (1..body.len()).step_by(2) {
+            reassembler.add(&header(body.len(), offset), &body[offset..offset + 1]);
+            assert!(reassembler.missing.len() <= MAX_GAPS);
+        }
+        // 滿了之後，能補上缺口的仍然要收
+        for (index, chunk) in body.chunks(1000).enumerate() {
+            reassembler.add(&header(body.len(), index * 1000), chunk);
+        }
+        assert!(reassembler.is_complete());
+        assert_eq!(reassembler.into_parts().1, body);
     }
 }

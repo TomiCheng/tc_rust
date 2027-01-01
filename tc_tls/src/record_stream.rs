@@ -12,6 +12,8 @@ const MAX_EXPANSION_12: usize = 2048;
 const MAX_EXPANSION_13: usize = 256;
 // 內層的類型與最短的 AEAD 標籤
 const MIN_EXPANSION_13: usize = 1 + 8;
+// 收了也沒有用的記錄最多連續幾筆；沒有上限的話，對方可以讓一次讀取永遠不回來
+const MAX_USELESS: u32 = 32;
 
 pub(crate) struct Record {
     pub(crate) content_type: ContentType,
@@ -35,6 +37,8 @@ pub(crate) struct RecordStream<S> {
     ignore_change_cipher_spec: bool,
     // 伺服器拒絕早期資料之後，還可以略過多少位元組解不開的記錄
     skippable: usize,
+    // 連續收了幾筆警示、空的應用資料與相容用的 change_cipher_spec
+    useless: u32,
     // 傳輸說 WouldBlock 時讓出而不是失敗，呼叫者之後會再輪詢
     yields: bool,
 }
@@ -64,6 +68,7 @@ impl<S> RecordStream<S> {
             version: ProtocolVersion::TLS_1_2,
             ignore_change_cipher_spec: false,
             skippable: 0,
+            useless: 0,
             yields: false,
         }
     }
@@ -119,6 +124,14 @@ impl<S> RecordStream<S> {
         Ok(None)
     }
 
+    fn count_useless(&mut self) -> Result<(), TlsError> {
+        self.useless += 1;
+        if self.useless > MAX_USELESS {
+            return Err(TlsError::unexpected("too many records without content"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_ignore_change_cipher_spec(&mut self, ignore: bool) {
         self.ignore_change_cipher_spec = ignore;
     }
@@ -130,11 +143,19 @@ impl<S> RecordStream<S> {
 
 impl<S: Write> RecordStream<S> {
     // 分段後排進送出佇列；空的內容也會成為一筆記錄
+    #[cfg_attr(fuzzing, allow(unused_mut))]
     pub(crate) fn queue(
         &mut self,
         content_type: ContentType,
         mut content: &[u8],
     ) -> Result<(), TlsError> {
+        #[cfg(fuzzing)]
+        let tampered =
+            crate::fuzzing::tamper(crate::fuzzing::Unit::Record, content_type.as_u8(), content);
+        #[cfg(fuzzing)]
+        let content_type = ContentType::from_u8(tampered.0);
+        #[cfg(fuzzing)]
+        let mut content = &tampered.1[..];
         let mut splits = content_type == ContentType::APPLICATION_DATA
             && self
                 .write_cipher
@@ -264,11 +285,11 @@ impl<S: Read> RecordStream<S> {
         let body = &incoming[HEADER_LEN..];
 
         if content_type == ContentType::CHANGE_CIPHER_SPEC && self.ignore_change_cipher_spec {
-            return if body == [1] {
-                Ok(None)
-            } else {
-                Err(TlsError::unexpected("malformed change_cipher_spec"))
-            };
+            if body != [1] {
+                return Err(TlsError::unexpected("malformed change_cipher_spec"));
+            }
+            self.count_useless()?;
+            return Ok(None);
         }
         let (content_type, payload) = match &mut self.read_cipher {
             None if self.skippable > 0 && content_type == ContentType::APPLICATION_DATA => {
@@ -300,6 +321,11 @@ impl<S: Read> RecordStream<S> {
         // 只有應用資料可以是空的（RFC 8446 第 5.1 節）
         if payload.is_empty() && content_type != ContentType::APPLICATION_DATA {
             return Err(TlsError::unexpected("empty record"));
+        }
+        if payload.is_empty() || content_type == ContentType::ALERT {
+            self.count_useless()?;
+        } else {
+            self.useless = 0;
         }
         Ok(Some(Record {
             content_type,

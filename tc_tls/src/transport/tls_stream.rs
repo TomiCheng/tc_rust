@@ -19,6 +19,8 @@ use crate::{
 const MAX_PLAINTEXT: usize = 1 << 14;
 // AES-GCM 一把金鑰建議的上限約是 2^24.5 筆（RFC 8446 第 5.5 節），提早換
 const RECORDS_PER_KEY: u64 = 1 << 24;
+// 兩段應用資料之間最多幾則握手後的訊息。每一則都要推導金鑰或回應，卻不給呼叫者任何東西
+const MAX_MESSAGES_WITHOUT_DATA: u32 = 64;
 // 七天，單位是秒
 const MAX_TICKET_LIFETIME: u32 = 7 * 24 * 60 * 60;
 
@@ -37,6 +39,8 @@ pub struct TlsStream<S> {
     // 解開了還沒被讀走的應用資料
     pending: Secret,
     consumed: usize,
+    // 上次收到應用資料以來的握手後訊息
+    messages: u32,
     // 對方要求我們也換金鑰，下次寫入前處理
     key_update_requested: bool,
     read_closed: bool,
@@ -126,6 +130,7 @@ impl<S: Read + Write> TlsStream<S> {
                 session,
                 pending: Secret::new(Vec::new()),
                 consumed: 0,
+                messages: 0,
                 key_update_requested: false,
                 read_closed: false,
                 write_closed: false,
@@ -156,10 +161,17 @@ impl<S: Read + Write> TlsStream<S> {
                 }
                 Event::ApplicationData(data) if data.is_empty() => {}
                 Event::ApplicationData(data) => {
+                    self.messages = 0;
                     self.put_pending(data);
                     return Ok(true);
                 }
-                Event::Message(message) => self.post_handshake(&message)?,
+                Event::Message(message) => {
+                    self.messages += 1;
+                    if self.messages > MAX_MESSAGES_WITHOUT_DATA {
+                        return Err(TlsError::unexpected("too many messages without data"));
+                    }
+                    self.post_handshake(&message)?;
+                }
                 Event::ChangeCipherSpec => {
                     return Err(TlsError::unexpected(
                         "change_cipher_spec after the handshake",

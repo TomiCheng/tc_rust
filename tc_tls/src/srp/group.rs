@@ -45,7 +45,33 @@ impl SrpGroup {
         };
         let (n, g) = (trim(n), trim(g));
         Self::ALL.into_iter().find(|group| {
-            group.bits() as usize == 8 * n.len() && group_prime(*group) == (n.clone(), g[0])
+            group.bits() as usize == 8 * n.len() && {
+                let (prime, generator) = group_prime(*group);
+                prime == n && g == [generator]
+            }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SrpGroup;
+    use crate::crypto::group_prime;
+
+    #[test]
+    fn only_the_exact_parameters_of_a_known_group_are_recognised() {
+        for group in SrpGroup::ALL {
+            let (n, g) = group_prime(group);
+            assert_eq!(SrpGroup::from_wire(&n, &[g]), Some(group));
+            assert_eq!(
+                SrpGroup::from_wire(&[&[0], &n[..]].concat(), &[0, g]),
+                Some(group)
+            );
+            for other in [&[][..], &[0], &[g ^ 1], &[g, 0]] {
+                assert_eq!(SrpGroup::from_wire(&n, other), None);
+            }
+            assert_eq!(SrpGroup::from_wire(&n[1..], &[g]), None);
+            assert_eq!(SrpGroup::from_wire(&[], &[g]), None);
+        }
     }
 }

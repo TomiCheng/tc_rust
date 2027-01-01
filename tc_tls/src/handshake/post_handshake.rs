@@ -123,7 +123,7 @@ impl ServerAuthentication {
         match (stage, message.kind()) {
             (Stage::Certificate { context }, HandshakeType::CERTIFICATE) => {
                 let certificates =
-                    Certificates13::decode(message.body(), self.certificate_type, false)?;
+                    Certificates13::decode(message.body(), self.certificate_type, false, settings)?;
                 if certificates.context != context {
                     return Err(TlsError::illegal(
                         "the client answered another certificate request",

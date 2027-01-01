@@ -7,6 +7,9 @@ use crate::handshake::FragmentHeader;
 use crate::protocol::{ContentType, HandshakeType};
 use crate::{ProtocolVersion, TlsError};
 
+// 訊息編號只有 16 位元，握手還要接著往下編，所以太大的不收；正常的用戶端由 0 開始，每被要求一次加一
+const MAX_MESSAGE_SEQUENCE: u16 = 255;
+
 /// 用 cookie 確認用戶端真的在它自稱的位址上（RFC 6347 第 4.2.1 節），對應 Bouncy Castle 的
 /// `DtlsVerifier`。
 ///
@@ -151,6 +154,7 @@ impl Hello {
         if header.kind != HandshakeType::CLIENT_HELLO.as_u8()
             || body.len() != header.length
             || !rest.is_empty()
+            || header.sequence > MAX_MESSAGE_SEQUENCE
         {
             return None;
         }

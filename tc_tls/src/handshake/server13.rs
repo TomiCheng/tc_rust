@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use super::messages::{
 use super::server::{Offer, read_client_hello, still_trusted};
 use super::session::{Peer, Session, TrafficSecrets};
 use super::unfinished::{EarlyData, Unfinished};
-use crate::codec::put_vec16;
+use crate::codec::{has_duplicates, put_vec16};
 use crate::crypto::{
     CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash, finished_verify_data,
     is_tls13_group, psk_binder, respond, resumption_psk, traffic_cipher,
@@ -526,14 +527,10 @@ fn select_share(params: &TlsServerParams, offer: Offer<'_>) -> Result<Share, Tls
         })
         .ok_or(MISSING_EXTENSION)?;
     // 每個公鑰都要對應提過的群組，而且不重複（RFC 8446 第 4.2.8 節）
-    for (index, entry) in entries.iter().enumerate() {
-        if !groups.contains(&entry.group)
-            || entries[..index]
-                .iter()
-                .any(|other| other.group == entry.group)
-        {
-            return Err(TlsError::illegal("inconsistent key shares"));
-        }
+    let offered: HashSet<NamedGroup> = groups.iter().copied().collect();
+    let shared = || entries.iter().map(|entry| entry.group);
+    if has_duplicates(shared()) || !shared().all(|group| offered.contains(&group)) {
+        return Err(TlsError::illegal("inconsistent key shares"));
     }
     let supported = params.settings().groups().iter().copied();
     let mut supported = supported.filter(|&group| is_tls13_group(group));
@@ -577,7 +574,8 @@ pub(super) async fn read_client_authentication<S: Read>(
     let message = layer
         .expect_message(HandshakeType::CERTIFICATE, true)
         .await?;
-    let certificates = Certificates13::decode(message.body(), certificate_type, false)?;
+    let certificates =
+        Certificates13::decode(message.body(), certificate_type, false, params.settings())?;
     if !certificates.context.is_empty() {
         return Err(TlsError::illegal("unexpected certificate request context"));
     }

@@ -24,6 +24,7 @@ pub struct TlsSettings {
     dtls_resend_timeout: Duration,
     dtls_handshake_timeout: Option<Duration>,
     srtp_profiles: Vec<SrtpProtectionProfile>,
+    max_certificate_chain_length: usize,
     dtls_connection_id_len: Option<u8>,
     #[cfg(feature = "legacy")]
     min_dh_prime_bits: u32,
@@ -114,6 +115,8 @@ impl Default for TlsSettings {
             dtls_resend_timeout: Duration::from_secs(1),
             dtls_handshake_timeout: Some(Duration::from_secs(60)),
             srtp_profiles: Vec::new(),
+            // 和 Bouncy Castle 的預設相同
+            max_certificate_chain_length: 10,
             dtls_connection_id_len: None,
             #[cfg(feature = "legacy")]
             min_dh_prime_bits: 2048,
@@ -210,6 +213,18 @@ impl TlsSettings {
     pub fn with_srtp_protection_profiles(mut self, profiles: Vec<SrtpProtectionProfile>) -> Self {
         self.srtp_profiles = profiles;
         self
+    }
+
+    /// 對方的憑證鏈最多幾張，連同它自己的那張，預設 10；超過的握手失敗。
+    ///
+    /// 沒有上限的話，對方可以用一大串假的憑證讓這邊做很久的驗證。常數時間。
+    pub fn with_max_certificate_chain_length(mut self, length: usize) -> Self {
+        self.max_certificate_chain_length = length;
+        self
+    }
+
+    pub(crate) fn max_certificate_chain_length(&self) -> usize {
+        self.max_certificate_chain_length
     }
 
     /// 協商 DTLS 的 connection ID（RFC 9146），並請對方在每筆記錄帶上這麼長的編號，每條連線各自隨機。

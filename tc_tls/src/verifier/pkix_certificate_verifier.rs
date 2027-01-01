@@ -10,6 +10,10 @@ use super::{CertificateVerifier, matches_host};
 use crate::protocol::AlertDescription;
 use crate::{TlsCrypto, TlsError};
 
+// 建立路徑時最多試幾張憑證。對方可以給一疊主體名稱都和信任錨相同的假憑證，讓搜尋試遍所有的排列，每一步都要
+// 驗一次簽章；真的鏈加上交叉簽署也遠用不到這麼多
+const MAX_BUILD_NODES: usize = 100;
+
 /// 以 RFC 5280 的路徑驗證決定信任，並檢查名稱、金鑰用途與有效期。
 ///
 /// Bouncy Castle 的 TLS 把這件事留給應用程式；這裡直接接上 `tc_pkix`，讓預設就是安全的。
@@ -81,9 +85,11 @@ impl PkixCertificateVerifier {
             "empty certificate chain",
         ))?;
         // 鏈上的憑證只是候選：順序錯或多餘都無妨，由建立路徑時挑選
+        let max_nodes = self.params.max_build_nodes().min(MAX_BUILD_NODES);
         let params = self
             .params
             .clone()
+            .with_max_build_nodes(max_nodes)
             .with_target_certificate(Some(leaf.clone()))
             .with_certificate_store(X509CertificateStore::new(rest.to_vec()));
         let built = PkixCertPathBuilder::new(self.crypto.x509().clone())

@@ -437,13 +437,14 @@ impl<T: DatagramTransport> Channel for DtlsLayer<T> {
             }
             let mut until = self.deadline;
             if !self.flight.is_empty() {
-                let resend = self.sent_at + self.timeout;
-                if now >= resend {
-                    self.timeout = (self.timeout * 2).min(MAX_RESEND_TIMEOUT);
+                // 設定得太長，超出時鐘能表示的範圍，就是不重送
+                let resend = self.sent_at.checked_add(self.timeout);
+                if resend.is_some_and(|resend| now >= resend) {
+                    self.timeout = self.timeout.saturating_mul(2).min(MAX_RESEND_TIMEOUT);
                     self.transmit(0)?;
                     continue;
                 }
-                until = Some(until.map_or(resend, |deadline| deadline.min(resend)));
+                until = until.into_iter().chain(resend).min();
             }
             if let Some(record) = self.records.receive(until)? {
                 self.receive_handshake(record.content_type, record.epoch, &record.payload)?;
