@@ -1,0 +1,113 @@
+# 模糊測試。先做出種子，再挑一個目標來跑，都在這個目錄下執行：
+#
+#     cargo +nightly run --example seeds
+#     cargo +nightly fuzz run -O -s none tls_session -- -dict=extremes.dict
+#
+# 種子要在協定或測試案例改變之後重做。要用 AddressSanitizer 就拿掉 `-s none`，速度慢很多。
+[package]
+name = "tc_tls_fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# 需要 nightly 與 cargo-fuzz，不跟著一般的建置走
+[workspace]
+
+[dependencies]
+chrono = { version = "0.4.38", default-features = false }
+libfuzzer-sys = "0.4"
+rand = { version = "0.10", default-features = false, features = ["std_rng"] }
+rand_core = "0.10"
+tc_algo = "0.1.0"
+tc_asn1 = "0.3.0"
+tc_asn1_ocsp = { path = "../../asn1/tc_asn1_ocsp" }
+tc_asn1_x509 = "0.3.0"
+tc_ocsp = { path = "../../security/tc_ocsp" }
+tc_pkix = { path = "../../security/tc_pkix" }
+tc_tls = { path = "..", features = ["legacy"] }
+tc_x509 = { path = "../../security/tc_x509" }
+
+[[bin]]
+name = "tls_server"
+path = "fuzz_targets/tls_server.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tls_client"
+path = "fuzz_targets/tls_client.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tls_session"
+path = "fuzz_targets/tls_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dtls"
+path = "fuzz_targets/dtls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificates"
+path = "fuzz_targets/certificates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_hello"
+path = "fuzz_targets/client_hello.rs"
+test = false
+doc = false
+bench = false
+
+# 演算法本身不是這裡的目標，只有處理對方資料的部分開檢查，否則一秒跑不了幾次。
+# 因此要以 `cargo fuzz run -O` 執行，不然所有的套件都會開
+#
+# 泛型的程式（例如整個握手層）在用到它的套件裡才編譯，檢查與否也看那個套件，所以這裡自己也要開
+[profile.release.package.tc_tls_fuzz]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_tls]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_asn1]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_asn1_ocsp]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_asn1_x500]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_asn1_x509]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_ocsp]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_pkix]
+debug-assertions = true
+overflow-checks = true
+
+[profile.release.package.tc_x509]
+debug-assertions = true
+overflow-checks = true
