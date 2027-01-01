@@ -34,6 +34,12 @@ impl PreSharedKey {
         self
     }
 
+    /// 改為在 TLS 1.3 搭配 SM3 的 cipher suite，其餘同 [`with_sha384`](Self::with_sha384)。常數時間。
+    pub fn with_sm3(mut self) -> Self {
+        self.hash = TlsHash::Sm3;
+        self
+    }
+
     /// 名稱。常數時間。
     pub fn identity(&self) -> &[u8] {
         &self.identity

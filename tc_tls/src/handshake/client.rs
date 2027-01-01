@@ -15,8 +15,8 @@ use super::messages::{
 use super::session::Session;
 use crate::codec::{Reader, put_vec24};
 use crate::crypto::{
-    CipherSuiteInfo, EphemeralKey, KeySchedule, TlsHash, find_suite, is_tls12_group, psk_binder,
-    traffic_cipher,
+    CipherSuiteInfo, EphemeralKey, KeySchedule, TlsHash, find_suite, is_classical_group,
+    is_tls12_group, is_tls13_group, psk_binder, traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
@@ -385,12 +385,12 @@ fn start<'a>(
             ));
         }
     }
-    // 只提 TLS 1.2 時，不提它用不到的群組
+    // 不提允許的版本用不到的群組
     let groups: Vec<_> = settings
         .groups()
         .iter()
         .copied()
-        .filter(|&group| tls13 || is_tls12_group(group))
+        .filter(|&group| (tls13 && is_tls13_group(group)) || (tls12 && is_tls12_group(group)))
         .collect();
     extensions.push(E::SupportedGroups(groups.clone()));
     extensions.push(E::SignatureAlgorithms(if tls13 {
@@ -411,9 +411,18 @@ fn start<'a>(
     if tls13 {
         extensions.push(E::SupportedVersions(settings.tls_versions()));
         // 多數伺服器還不支援後量子的群組，所以多送一把傳統的，不必為此多一次往返
-        let first = groups[0];
-        let classical = groups.iter().copied().find(|&group| is_tls12_group(group));
-        let shares = [Some(first), classical.filter(|&group| group != first)];
+        let mut candidates = groups
+            .iter()
+            .copied()
+            .filter(|&group| is_tls13_group(group));
+        let first = candidates.next();
+        let classical = match first {
+            Some(first) if !is_classical_group(first) => {
+                candidates.find(|&group| is_classical_group(group))
+            }
+            _ => None,
+        };
+        let shares = [first, classical];
         for group in shares.into_iter().flatten() {
             key_shares.push(EphemeralKey::generate(crypto, group)?);
         }
@@ -590,7 +599,7 @@ fn retry(state: &mut ClientState<'_>, hello: &ServerHello) -> Result<(), TlsErro
         let group = NamedGroup::from_be_bytes(reader.array()?);
         reader.finish()?;
         let already_sent = state.key_shares.iter().any(|key| key.group() == group);
-        if already_sent || !settings.groups().contains(&group) {
+        if already_sent || !is_tls13_group(group) || !settings.groups().contains(&group) {
             return Err(TlsError::illegal(
                 "HelloRetryRequest asks for an unsuitable group",
             ));

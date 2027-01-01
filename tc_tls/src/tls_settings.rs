@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::crypto::{
     SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
-    is_tls12_group, is_tls12_scheme,
+    is_tls12_group, is_tls12_scheme, is_tls13_group,
 };
 use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme};
 use crate::{CipherSuite, ProtocolVersion, TlsError};
@@ -24,8 +24,8 @@ pub struct TlsSettings {
 }
 
 impl Default for TlsSettings {
-    // TLS 1.3、TLS 1.2 與 DTLS 1.2，加上所有支援的簽章演算法（後量子的優先）、傳統的群組與 X25519MLKEM768，
-    // 以及 CCM 以外的 cipher suite
+    // TLS 1.3、TLS 1.2 與 DTLS 1.2，加上 X25519MLKEM768 與常用的傳統群組、ML-DSA 與傳統的簽章演算法，
+    // 以及 CCM 以外的 cipher suite。Brainpool、國密與 SLH-DSA 要自己列出來
     fn default() -> Self {
         Self {
             crypto: TlsCrypto::default(),
@@ -97,7 +97,11 @@ impl TlsSettings {
         self
     }
 
-    /// 允許的 cipher suite；只支援以 AEAD 加密、並有前向保密的。常數時間。
+    /// 允許的 cipher suite；只支援以 AEAD 加密、並有前向保密的。
+    ///
+    /// 國密的 `TLS_SM4_GCM_SM3` 與 `TLS_SM4_CCM_SM3`（RFC 8998）不在預設裡，原本就要和
+    /// [`NamedGroup::CURVE_SM2`] 與 [`SignatureScheme::SM2SIG_SM3`] 整組使用。這裡不強制：要符合規範，就
+    /// 三份清單都只列國密的，並只允許 TLS 1.3。常數時間。
     pub fn with_cipher_suites(mut self, cipher_suites: Vec<CipherSuite>) -> Self {
         self.cipher_suites = cipher_suites;
         self
@@ -106,13 +110,19 @@ impl TlsSettings {
     /// 允許的金鑰交換群組。含 ML-KEM 的群組只用在 TLS 1.3，允許 TLS 1.2 時至少還要有一個傳統的。
     ///
     /// 用戶端一開始只送第一個群組的公鑰；第一個含 ML-KEM 時，再送第一個傳統的。含 ML-KEM 的公鑰超過
-    /// 1 KB，ClientHello 會跨過一個 TCP 封包，有些舊的網路設備處理不了。常數時間。
+    /// 1 KB，ClientHello 會跨過一個 TCP 封包，有些舊的網路設備處理不了。
+    ///
+    /// Brainpool 與國密的曲線不在預設裡。Brainpool 在 TLS 1.2 與 1.3 的代碼不同，兩個版本都要用就兩個都列；
+    /// 每個允許的版本至少要有一個能用的群組。常數時間。
     pub fn with_groups(mut self, groups: Vec<NamedGroup>) -> Self {
         self.groups = groups;
         self
     }
 
-    /// 簽章與驗章時允許的演算法。ML-DSA 只用在 TLS 1.3，允許 TLS 1.2 時至少還要有一個傳統的。
+    /// 簽章與驗章時允許的演算法。ML-DSA 與 SLH-DSA 只用在 TLS 1.3，允許 TLS 1.2 時至少還要有一個傳統的。
+    ///
+    /// SLH-DSA 不在預設裡：它的安全只靠 hash，代價是一個簽章就有 8 到 50 KB，名稱結尾是 s 的簽章又要花上
+    /// 幾百毫秒以上。Brainpool 與國密的演算法也不在預設裡。
     ///
     /// 要求對方一定以 ML-DSA 證明身分，就只列 ML-DSA 並只允許 TLS 1.3。這只管握手的簽章，憑證鏈上的簽章
     /// 由憑證驗證器決定。常數時間。
@@ -235,6 +245,10 @@ impl TlsSettings {
             "unsupported or missing key exchange group in the settings"
         } else if tls12 && !self.groups.iter().any(|&group| is_tls12_group(group)) {
             "TLS 1.2 in the settings has no key exchange group"
+        } else if versions.contains(&ProtocolVersion::TLS_1_3)
+            && !self.groups.iter().any(|&group| is_tls13_group(group))
+        {
+            "TLS 1.3 in the settings has no key exchange group"
         } else if self.signature_schemes.is_empty()
             || !self
                 .signature_schemes

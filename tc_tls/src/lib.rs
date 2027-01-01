@@ -21,8 +21,11 @@
 //! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 (D)TLS 1.2 以 ECDHE 搭配 ECDSA、
 //! EdDSA、RSA 簽章或預先共享金鑰的 GCM、CCM 與 ChaCha20-Poly1305。群組有 X25519、X448 與 P-256、
 //! P-384、P-521；TLS 1.3 另有 ML-KEM，單獨使用或與 X25519、P-256、P-384 混合。預設優先使用
-//! X25519MLKEM768，現在錄下的連線之後才不會被量子電腦解開。TLS 1.3 的身分還可以用 ML-DSA 的憑證；
-//! 伺服器可以同時放一份傳統的憑證排在它後面，給不支援的用戶端。
+//! X25519MLKEM768，現在錄下的連線之後才不會被量子電腦解開。TLS 1.3 的身分還可以用 ML-DSA 或 SLH-DSA 的
+//! 憑證；伺服器可以同時放一份傳統的憑證排在它後面，給不支援的用戶端。
+//!
+//! 預設不提、要在 [`TlsSettings`] 自己列出來的有：Brainpool 的三條曲線（RFC 7027 與 8734）、國密的 SM2 與
+//! SM4（RFC 8998，只有 TLS 1.3），以及 SLH-DSA。
 //!
 //! 身分以憑證或 [`PreSharedKey`] 證明。[`TlsClientSessions`] 與 [`TlsServerSessions`] 讓之後的連線
 //! 恢復 session：TLS 1.3 用 ticket，TLS 1.2 用 session ID，用戶端另外支援 RFC 5077 的 ticket。
@@ -40,7 +43,7 @@
 //!
 //! 沒有 SSL 3.0 到 TLS 1.1、DTLS 1.0 與 1.3、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
 //! 重新協商、`status_request_v2`、早期資料的 exporter、
-//! SLH-DSA、DTLS 的 connection ID、SRTP 金鑰協商（`use_srtp`）與 heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
+//! DTLS 的 connection ID、SRTP 金鑰協商（`use_srtp`）與 heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
 //!
 //! # 側通道
 //!

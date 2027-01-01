@@ -17,7 +17,7 @@ use super::unfinished::{EarlyData, Unfinished};
 use crate::codec::put_vec16;
 use crate::crypto::{
     CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash, finished_verify_data,
-    psk_binder, respond, resumption_psk, traffic_cipher,
+    is_tls13_group, psk_binder, respond, resumption_psk, traffic_cipher,
 };
 use crate::protocol::{
     AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
@@ -506,17 +506,17 @@ fn select_share(params: &TlsServerParams, offer: Offer<'_>) -> Result<Share, Tls
             return Err(TlsError::illegal("inconsistent key shares"));
         }
     }
-    let supported = params.settings().groups();
+    let supported = params.settings().groups().iter().copied();
+    let mut supported = supported.filter(|&group| is_tls13_group(group));
     if let Some(entry) = supported
-        .iter()
-        .find_map(|&group| entries.iter().find(|entry| entry.group == group))
+        .clone()
+        .find_map(|group| entries.iter().find(|entry| entry.group == group))
     {
         return Ok(Share::Entry(entry.clone()));
     }
     supported
-        .iter()
         .find(|group| groups.contains(group))
-        .map(|&group| Share::Retry(group))
+        .map(Share::Retry)
         .ok_or(TlsError::failure("no common key exchange group"))
 }
 

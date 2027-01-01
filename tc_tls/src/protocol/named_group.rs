@@ -10,8 +10,22 @@ impl NamedGroup {
     pub const SECP256R1: Self = Self(0x0017);
     pub const SECP384R1: Self = Self(0x0018);
     pub const SECP521R1: Self = Self(0x0019);
+    /// 只能用在 TLS 1.2；TLS 1.3 用 [`BRAINPOOLP256R1_TLS13`](Self::BRAINPOOLP256R1_TLS13)。
+    pub const BRAINPOOLP256R1: Self = Self(0x001A);
+    /// 只能用在 TLS 1.2；TLS 1.3 用 [`BRAINPOOLP384R1_TLS13`](Self::BRAINPOOLP384R1_TLS13)。
+    pub const BRAINPOOLP384R1: Self = Self(0x001B);
+    /// 只能用在 TLS 1.2；TLS 1.3 用 [`BRAINPOOLP512R1_TLS13`](Self::BRAINPOOLP512R1_TLS13)。
+    pub const BRAINPOOLP512R1: Self = Self(0x001C);
     pub const X25519: Self = Self(0x001D);
     pub const X448: Self = Self(0x001E);
+    /// 只能用在 TLS 1.3（RFC 8734）。
+    pub const BRAINPOOLP256R1_TLS13: Self = Self(0x001F);
+    /// 只能用在 TLS 1.3（RFC 8734）。
+    pub const BRAINPOOLP384R1_TLS13: Self = Self(0x0020);
+    /// 只能用在 TLS 1.3（RFC 8734）。
+    pub const BRAINPOOLP512R1_TLS13: Self = Self(0x0021);
+    /// 國密的 sm2p256v1，只能用在 TLS 1.3（RFC 8998）。
+    pub const CURVE_SM2: Self = Self(0x0029);
     /// 只有 ML-KEM，沒有傳統的群組一起保護；只能用在 TLS 1.3。
     pub const MLKEM512: Self = Self(0x0200);
     /// 只有 ML-KEM，沒有傳統的群組一起保護；只能用在 TLS 1.3。
@@ -52,8 +66,15 @@ impl fmt::Display for NamedGroup {
             Self::SECP256R1 => "secp256r1",
             Self::SECP384R1 => "secp384r1",
             Self::SECP521R1 => "secp521r1",
+            Self::BRAINPOOLP256R1 => "brainpoolP256r1",
+            Self::BRAINPOOLP384R1 => "brainpoolP384r1",
+            Self::BRAINPOOLP512R1 => "brainpoolP512r1",
             Self::X25519 => "x25519",
             Self::X448 => "x448",
+            Self::BRAINPOOLP256R1_TLS13 => "brainpoolP256r1tls13",
+            Self::BRAINPOOLP384R1_TLS13 => "brainpoolP384r1tls13",
+            Self::BRAINPOOLP512R1_TLS13 => "brainpoolP512r1tls13",
+            Self::CURVE_SM2 => "curveSM2",
             Self::MLKEM512 => "MLKEM512",
             Self::MLKEM768 => "MLKEM768",
             Self::MLKEM1024 => "MLKEM1024",

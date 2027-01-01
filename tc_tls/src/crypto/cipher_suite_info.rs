@@ -37,6 +37,8 @@ impl CipherSuiteInfo {
 
 const GCM: &str = "AES/GCM/NOPADDING";
 const CCM: &str = "AES/CCM/NOPADDING";
+const SM4_GCM: &str = "SM4/GCM/NOPADDING";
+const SM4_CCM: &str = "SM4/CCM/NOPADDING";
 const CHACHA: &str = "CHACHA20-POLY1305";
 
 const fn row(
@@ -62,7 +64,7 @@ pub(crate) fn find_suite(suite: CipherSuite) -> Option<&'static CipherSuiteInfo>
 }
 
 use SuiteAuthentication::{Any, Ecdsa, Psk, Rsa};
-use TlsHash::{Sha256, Sha384};
+use TlsHash::{Sha256, Sha384, Sm3};
 
 type S = CipherSuite;
 
@@ -73,6 +75,8 @@ static SUITES: &[CipherSuiteInfo] = &[
     row(S::TLS_CHACHA20_POLY1305_SHA256, Any, Sha256, CHACHA, 32, 16),
     row(S::TLS_AES_128_CCM_SHA256, Any, Sha256, CCM, 16, 16),
     row(S::TLS_AES_128_CCM_8_SHA256, Any, Sha256, CCM, 16, 8),
+    row(S::TLS_SM4_GCM_SM3, Any, Sm3, SM4_GCM, 16, 16),
+    row(S::TLS_SM4_CCM_SM3, Any, Sm3, SM4_CCM, 16, 16),
     row(
         S::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
         Ecdsa,

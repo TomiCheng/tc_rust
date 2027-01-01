@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use tc_algo::params::generate::MlDsaParameters;
+use tc_algo::params::generate::{MlDsaParameters, SlhDsaParameters};
 use tc_asn1_x509::ext::KeyPurposeId;
 use tc_tls::protocol::{
     AlertDescription, ClientHelloExtension, NamedGroup, ProtocolName, ProtocolNameList,
@@ -299,6 +299,132 @@ fn ml_dsa_is_not_offered_where_only_tls12_is_allowed() {
     let (left, _right) = Pipe::pair();
     let error = TlsStream::connect(left, &client_params().with_settings(settings));
     assert!(matches!(error.err(), Some(TlsError::Io(_))));
+}
+
+#[test]
+fn slh_dsa_authenticates_both_sides_but_only_when_it_is_asked_for() {
+    let key = Key::SlhDsa(SlhDsaParameters::SHA2_128F);
+    let settings = only(ProtocolVersion::TLS_1_3)
+        .with_signature_schemes(vec![SignatureScheme::SLHDSA_SHA2_128F]);
+    let identity = CA.client(key);
+    let server = server_params(key)
+        .with_settings(settings.clone())
+        .with_required_client_certificate(CA.verifier());
+    let client = client_params()
+        .with_settings(settings)
+        .with_credentials(identity.clone());
+    let (mut client, mut server) = connected(&client, &server);
+    assert_eq!(server.peer_certificates(), identity.chain());
+    exchange(&mut client, &mut server);
+
+    // 預設沒有提出 SLH-DSA
+    let (_, refused) = handshake(&client_params(), &server_params(key));
+    assert_eq!(sent_alert(refused), AlertDescription::HANDSHAKE_FAILURE);
+}
+
+#[test]
+fn brainpool_uses_a_different_code_in_each_version() {
+    type G = NamedGroup;
+    type S = SignatureScheme;
+    for (curve, groups, schemes) in [
+        (
+            "brainpoolP256r1",
+            [G::BRAINPOOLP256R1_TLS13, G::BRAINPOOLP256R1],
+            [
+                S::ECDSA_BRAINPOOLP256R1_TLS13_SHA256,
+                S::ECDSA_SECP256R1_SHA256,
+            ],
+        ),
+        (
+            "brainpoolP384r1",
+            [G::BRAINPOOLP384R1_TLS13, G::BRAINPOOLP384R1],
+            [
+                S::ECDSA_BRAINPOOLP384R1_TLS13_SHA384,
+                S::ECDSA_SECP384R1_SHA384,
+            ],
+        ),
+        (
+            "brainpoolP512r1",
+            [G::BRAINPOOLP512R1_TLS13, G::BRAINPOOLP512R1],
+            [
+                S::ECDSA_BRAINPOOLP512R1_TLS13_SHA512,
+                S::ECDSA_SECP521R1_SHA512,
+            ],
+        ),
+    ] {
+        // 兩個版本的代碼都列出來，各版本只用自己的
+        let settings = |version| {
+            only(version)
+                .with_groups(groups.to_vec())
+                .with_signature_schemes(schemes.to_vec())
+        };
+        let key = Key::Ec(curve);
+        for (version, group) in VERSIONS.into_iter().zip(groups) {
+            let (mut client, mut server) = connected(
+                &client_params()
+                    .with_settings(settings(version))
+                    .with_credentials(CA.client(key)),
+                &server_params(key)
+                    .with_settings(settings(version))
+                    .with_required_client_certificate(CA.verifier()),
+            );
+            assert_eq!(client.named_group(), Some(group));
+            assert_eq!(server.peer_certificates().len(), 1);
+            exchange(&mut client, &mut server);
+        }
+
+        // TLS 1.3 的 ecdsa_secp* 代碼綁定 NIST 的曲線
+        let nist = only(ProtocolVersion::TLS_1_3).with_signature_schemes(vec![schemes[1]]);
+        let (_, refused) = handshake(&client_params().with_settings(nist), &server_params(key));
+        assert_eq!(sent_alert(refused), AlertDescription::HANDSHAKE_FAILURE);
+    }
+}
+
+#[test]
+fn every_allowed_version_needs_a_group_of_its_own() {
+    for (version, group) in [
+        (ProtocolVersion::TLS_1_3, NamedGroup::BRAINPOOLP256R1),
+        (ProtocolVersion::TLS_1_2, NamedGroup::BRAINPOOLP256R1_TLS13),
+        (ProtocolVersion::TLS_1_2, NamedGroup::CURVE_SM2),
+    ] {
+        for settings in [only(version), TlsSettings::default()] {
+            let client = client_params().with_settings(settings.with_groups(vec![group]));
+            let (left, _right) = Pipe::pair();
+            let error = TlsStream::connect(left, &client);
+            assert!(matches!(error.err(), Some(TlsError::Io(_))));
+        }
+    }
+}
+
+#[test]
+fn the_shangmi_algorithms_work_together() {
+    let key = Key::Ec("sm2p256v1");
+    for suite in [CipherSuite::TLS_SM4_GCM_SM3, CipherSuite::TLS_SM4_CCM_SM3] {
+        let settings = only(ProtocolVersion::TLS_1_3)
+            .with_cipher_suites(vec![suite])
+            .with_groups(vec![NamedGroup::CURVE_SM2])
+            .with_signature_schemes(vec![SignatureScheme::SM2SIG_SM3]);
+        let ca = Ca::with_key(key, "SM3withSM2");
+        let (mut client, mut server) = connected(
+            &TlsClientParams::new(HOST, ca.verifier())
+                .with_settings(settings.clone())
+                .with_credentials(ca.client(key)),
+            &TlsServerParams::new(vec![ca.server(key)])
+                .with_settings(settings)
+                .with_required_client_certificate(ca.verifier()),
+        );
+        assert_eq!(client.cipher_suite(), suite);
+        assert_eq!(client.named_group(), Some(NamedGroup::CURVE_SM2));
+        assert_eq!(server.peer_certificates().len(), 1);
+        exchange(&mut client, &mut server);
+    }
+
+    // SM2 的金鑰不用來簽 ECDSA
+    for version in VERSIONS {
+        let client = client_params().with_settings(only(version));
+        let (_, refused) = handshake(&client, &server_params(key));
+        assert_eq!(sent_alert(refused), AlertDescription::HANDSHAKE_FAILURE);
+    }
 }
 
 #[test]

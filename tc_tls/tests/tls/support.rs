@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tc_algo::Params;
 use tc_algo::generate::KeyPair;
-use tc_algo::params::generate::{EcKeyGenParams, MlDsaParameters, RsaKeyGenParams};
+use tc_algo::params::generate::{
+    EcKeyGenParams, MlDsaParameters, RsaKeyGenParams, SlhDsaParameters,
+};
 use tc_asn1::Asn1OctetString;
 use tc_asn1_x509::ext::{BasicConstraints, ExtendedKeyUsage, Extension, KeyPurposeId};
 use tc_asn1_x509::name::{GeneralName, GeneralNames};
@@ -96,6 +98,7 @@ pub enum Key {
     Ed25519,
     Ed448,
     MlDsa(MlDsaParameters),
+    SlhDsa(SlhDsaParameters),
     Rsa,
 }
 
@@ -106,6 +109,7 @@ fn generate(crypto: &TlsCrypto, key: Key) -> KeyPair {
         Key::Ed25519 => generators.generate_by_name("Ed25519"),
         Key::Ed448 => generators.generate_by_name("Ed448"),
         Key::MlDsa(set) => generators.generate_by_name_with("ML-DSA", &set),
+        Key::SlhDsa(set) => generators.generate_by_name_with("SLH-DSA", &set),
         Key::Rsa => generators.generate_by_name_with("RSA", &RsaKeyGenParams::new(2048)),
     }
     .unwrap()

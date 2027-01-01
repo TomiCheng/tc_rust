@@ -272,6 +272,7 @@ impl<'a> Offer<'a> {
     fn takes_curve(self, kind: KeyKind, suite: &CipherSuiteInfo) -> bool {
         match kind {
             KeyKind::Ec(curve) if suite.authentication == SuiteAuthentication::Ecdsa => curve
+                .and_then(|curve| curve.group(false))
                 .is_some_and(|curve| self.groups().is_none_or(|groups| groups.contains(&curve))),
             _ => true,
         }

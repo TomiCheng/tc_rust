@@ -8,12 +8,14 @@ use crate::TlsError;
 pub(crate) enum TlsHash {
     Sha256,
     Sha384,
+    // 只有國密的 suite（RFC 8998）
+    Sm3,
 }
 
 impl TlsHash {
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Sha256 => 32,
+            Self::Sha256 | Self::Sm3 => 32,
             Self::Sha384 => 48,
         }
     }
@@ -22,6 +24,7 @@ impl TlsHash {
         match self {
             Self::Sha256 => "HKDF-SHA256",
             Self::Sha384 => "HKDF-SHA384",
+            Self::Sm3 => "HKDF-SM3",
         }
     }
 
@@ -29,6 +32,7 @@ impl TlsHash {
         let name = match self {
             Self::Sha256 => "SHA-256",
             Self::Sha384 => "SHA-384",
+            Self::Sm3 => "SM3",
         };
         Ok(crypto.algo().digest().calculate_by_name(name, input)?)
     }
@@ -42,6 +46,7 @@ impl TlsHash {
         let name = match self {
             Self::Sha256 => "HMAC-SHA256",
             Self::Sha384 => "HMAC-SHA384",
+            Self::Sm3 => "HMAC-SM3",
         };
         let key = KeyOwned::new(key.to_vec());
         let tag = crypto.algo().mac().calculate_by_name(name, &key, input)?;

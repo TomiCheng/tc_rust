@@ -1,11 +1,15 @@
 use tc_algo::Params;
+use tc_algo::params::signer::{Sm2PrivateKey, Sm2PublicKey, Sm2SignerParams};
 use tc_asn1::Asn1Object;
 use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 
 use super::TlsCrypto;
-use super::key_exchange::CURVES;
+use super::key_exchange::Curve;
 use crate::TlsError;
 use crate::protocol::{AlertDescription, NamedGroup, SignatureScheme};
+
+// RFC 8998 第 3.2.1 節：CertificateVerify 的 SM2 簽章以這個 user ID 計算
+const SM2_USER_ID: &[u8] = b"TLSv1.3+GM+Cipher+Suite";
 
 // 憑證公鑰的種類，決定哪些 SignatureScheme 能用
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,37 +17,44 @@ pub(crate) enum KeyKind {
     Rsa,
     RsaPss,
     // 曲線不是 TLS 認得的就是 None
-    Ec(Option<NamedGroup>),
+    Ec(Option<&'static Curve>),
     Ed25519,
     Ed448,
     // 每個參數集只有一個代碼能用
     MlDsa(SignatureScheme),
+    SlhDsa(SignatureScheme),
 }
 
 impl KeyKind {
     pub(crate) fn of(spki: &SubjectPublicKeyInfo) -> Option<Self> {
-        match spki.algorithm().algorithm().to_string().as_str() {
+        let algorithm = spki.algorithm().algorithm().to_string();
+        match algorithm.as_str() {
             "1.2.840.113549.1.1.1" => Some(Self::Rsa),
             "1.2.840.113549.1.1.10" => Some(Self::RsaPss),
             "1.2.840.10045.2.1" => {
-                let curve = match spki.algorithm().parameters() {
+                let oid = match spki.algorithm().parameters() {
                     Some(Asn1Object::Oid(oid)) => oid.to_string(),
                     _ => return None,
                 };
-                let group = CURVES.iter().find(|entry| entry.2 == curve);
-                Some(Self::Ec(group.map(|entry| entry.0)))
+                Some(Self::Ec(Curve::by_oid(&oid)))
             }
             "1.3.101.112" => Some(Self::Ed25519),
             "1.3.101.113" => Some(Self::Ed448),
             "2.16.840.1.101.3.4.3.17" => Some(Self::MlDsa(SignatureScheme::MLDSA44)),
             "2.16.840.1.101.3.4.3.18" => Some(Self::MlDsa(SignatureScheme::MLDSA65)),
             "2.16.840.1.101.3.4.3.19" => Some(Self::MlDsa(SignatureScheme::MLDSA87)),
-            _ => None,
+            // RFC 9909 的十二個參數集，順序和 TLS 的代碼一樣
+            other => {
+                let arc: u16 = other.strip_prefix("2.16.840.1.101.3.4.3.")?.parse().ok()?;
+                let index = arc.checked_sub(20).filter(|index| *index < 12)?;
+                let first = SignatureScheme::SLHDSA_SHA2_128S.as_u16();
+                Some(Self::SlhDsa(SignatureScheme::from_u16(first + index)))
+            }
         }
     }
 
     // TLS 1.3 不准握手簽章用 PKCS#1 v1.5，並把 ECDSA 的曲線綁進代碼（RFC 8446 第 4.2.3 節）；
-    // ML-DSA 只用在 TLS 1.3（draft-ietf-tls-mldsa）
+    // 後量子的只用在 TLS 1.3（draft-ietf-tls-mldsa 與 draft-reddy-tls-slhdsa）
     pub(crate) fn allows(self, scheme: SignatureScheme, tls13: bool) -> bool {
         type S = SignatureScheme;
         match scheme {
@@ -59,18 +70,35 @@ impl KeyKind {
             S::ECDSA_SECP256R1_SHA256 => self.allows_ecdsa(NamedGroup::SECP256R1, tls13),
             S::ECDSA_SECP384R1_SHA384 => self.allows_ecdsa(NamedGroup::SECP384R1, tls13),
             S::ECDSA_SECP521R1_SHA512 => self.allows_ecdsa(NamedGroup::SECP521R1, tls13),
+            S::ECDSA_BRAINPOOLP256R1_TLS13_SHA256 => {
+                self.is_on(NamedGroup::BRAINPOOLP256R1_TLS13, tls13)
+            }
+            S::ECDSA_BRAINPOOLP384R1_TLS13_SHA384 => {
+                self.is_on(NamedGroup::BRAINPOOLP384R1_TLS13, tls13)
+            }
+            S::ECDSA_BRAINPOOLP512R1_TLS13_SHA512 => {
+                self.is_on(NamedGroup::BRAINPOOLP512R1_TLS13, tls13)
+            }
+            S::SM2SIG_SM3 => self.is_on(NamedGroup::CURVE_SM2, tls13),
             S::ED25519 => self == Self::Ed25519,
             S::ED448 => self == Self::Ed448,
             S::MLDSA44 | S::MLDSA65 | S::MLDSA87 => tls13 && self == Self::MlDsa(scheme),
+            _ => tls13 && self == Self::SlhDsa(scheme),
+        }
+    }
+
+    // TLS 1.2 的代碼只指定 hash，不指定曲線；SM2 的金鑰不拿來做 ECDSA
+    fn allows_ecdsa(self, group: NamedGroup, tls13: bool) -> bool {
+        match self {
+            Self::Ec(_) if tls13 => self.is_on(group, true),
+            Self::Ec(curve) => curve.is_none_or(|curve| curve.group(false).is_some()),
             _ => false,
         }
     }
 
-    fn allows_ecdsa(self, curve: NamedGroup, tls13: bool) -> bool {
-        match self {
-            Self::Ec(group) => !tls13 || group == Some(curve),
-            _ => false,
-        }
+    // TLS 1.3 的這條曲線
+    fn is_on(self, group: NamedGroup, tls13: bool) -> bool {
+        matches!(self, Self::Ec(Some(curve)) if tls13 && curve.group(true) == Some(group))
     }
 
     pub(crate) fn is_rsa(self) -> bool {
@@ -92,15 +120,28 @@ fn algorithm(scheme: SignatureScheme) -> Option<&'static str> {
         S::RSA_PSS_RSAE_SHA256 | S::RSA_PSS_PSS_SHA256 => "SHA-256withRSAandMGF1",
         S::RSA_PSS_RSAE_SHA384 | S::RSA_PSS_PSS_SHA384 => "SHA-384withRSAandMGF1",
         S::RSA_PSS_RSAE_SHA512 | S::RSA_PSS_PSS_SHA512 => "SHA-512withRSAandMGF1",
-        S::ECDSA_SECP256R1_SHA256 => "SHA-256withECDSA",
-        S::ECDSA_SECP384R1_SHA384 => "SHA-384withECDSA",
-        S::ECDSA_SECP521R1_SHA512 => "SHA-512withECDSA",
+        S::ECDSA_SECP256R1_SHA256 | S::ECDSA_BRAINPOOLP256R1_TLS13_SHA256 => "SHA-256withECDSA",
+        S::ECDSA_SECP384R1_SHA384 | S::ECDSA_BRAINPOOLP384R1_TLS13_SHA384 => "SHA-384withECDSA",
+        S::ECDSA_SECP521R1_SHA512 | S::ECDSA_BRAINPOOLP512R1_TLS13_SHA512 => "SHA-512withECDSA",
+        S::SM2SIG_SM3 => "SM3withSM2",
         S::ED25519 => "Ed25519",
         S::ED448 => "Ed448",
         // 沒有預先雜湊，context 是空的
         S::MLDSA44 => "ML-DSA-44",
         S::MLDSA65 => "ML-DSA-65",
         S::MLDSA87 => "ML-DSA-87",
+        S::SLHDSA_SHA2_128S => "SLH-DSA-SHA2-128S",
+        S::SLHDSA_SHA2_128F => "SLH-DSA-SHA2-128F",
+        S::SLHDSA_SHA2_192S => "SLH-DSA-SHA2-192S",
+        S::SLHDSA_SHA2_192F => "SLH-DSA-SHA2-192F",
+        S::SLHDSA_SHA2_256S => "SLH-DSA-SHA2-256S",
+        S::SLHDSA_SHA2_256F => "SLH-DSA-SHA2-256F",
+        S::SLHDSA_SHAKE_128S => "SLH-DSA-SHAKE-128S",
+        S::SLHDSA_SHAKE_128F => "SLH-DSA-SHAKE-128F",
+        S::SLHDSA_SHAKE_192S => "SLH-DSA-SHAKE-192S",
+        S::SLHDSA_SHAKE_192F => "SLH-DSA-SHAKE-192F",
+        S::SLHDSA_SHAKE_256S => "SLH-DSA-SHAKE-256S",
+        S::SLHDSA_SHAKE_256F => "SLH-DSA-SHAKE-256F",
         _ => return None,
     })
 }
@@ -109,10 +150,17 @@ pub(crate) fn is_supported_scheme(scheme: SignatureScheme) -> bool {
     algorithm(scheme).is_some()
 }
 
-// 含 ML-DSA 的代碼不在 TLS 1.2 提出
+// RFC 5246 與 8422 定義的，和 TLS 1.3 也能用的 RSA-PSS；其餘的代碼不在 TLS 1.2 提出
 pub(crate) fn is_tls12_scheme(scheme: SignatureScheme) -> bool {
-    type S = SignatureScheme;
-    !matches!(scheme, S::MLDSA44 | S::MLDSA65 | S::MLDSA87)
+    [
+        KeyKind::Rsa,
+        KeyKind::RsaPss,
+        KeyKind::Ec(None),
+        KeyKind::Ed25519,
+        KeyKind::Ed448,
+    ]
+    .iter()
+    .any(|kind| kind.allows(scheme, false))
 }
 
 pub(crate) fn sign(
@@ -123,7 +171,12 @@ pub(crate) fn sign(
 ) -> Result<Vec<u8>, TlsError> {
     let name = algorithm(scheme).ok_or(TlsError::internal("unsupported signature scheme"))?;
     let mut signer = crypto.algo().signer().get_by_name(name)?;
-    signer.init(private_key)?;
+    match private_key.as_any().downcast_ref::<Sm2PrivateKey>() {
+        Some(key) if scheme == SignatureScheme::SM2SIG_SM3 => {
+            signer.init(&Sm2SignerParams::new(key.clone()).with_user_id(SM2_USER_ID.to_vec()))?;
+        }
+        _ => signer.init(private_key)?,
+    }
     signer.update(message)?;
     Ok(signer.sign()?)
 }
@@ -155,7 +208,12 @@ pub(crate) fn verify(
     };
     let key = crypto.x509().spki().decode(spki).map_err(bad_key)?;
     let mut signer = crypto.algo().signer().get_by_name(name)?;
-    signer.init(key.as_ref())?;
+    match key.as_any().downcast_ref::<Sm2PublicKey>() {
+        Some(key) if scheme == SignatureScheme::SM2SIG_SM3 => {
+            signer.init(&Sm2SignerParams::new(key.clone()).with_user_id(SM2_USER_ID.to_vec()))?;
+        }
+        _ => signer.init(key.as_ref())?,
+    }
     signer.update(message)?;
     // 長度或編碼不對的簽章是 Err，和驗不過一樣處理
     match signer.verify_signature(signature) {

@@ -12,16 +12,84 @@ use crate::protocol::{AlertDescription, NamedGroup};
 
 const ID_EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
 
-// NIST 曲線的名稱、X.509 的 OID 與未壓縮點的長度
-pub(super) const CURVES: &[(NamedGroup, &str, &str, usize)] = &[
-    (
-        NamedGroup::SECP256R1,
-        "secp256r1",
-        "1.2.840.10045.3.1.7",
+// 憑證與金鑰交換都用得到的曲線
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Curve {
+    name: &'static str,
+    // X.509 的 OID
+    oid: &'static str,
+    // 未壓縮點的長度
+    point_len: usize,
+    // 各版本的代碼；沒有就不能用在那個版本
+    tls12: Option<NamedGroup>,
+    tls13: Option<NamedGroup>,
+}
+
+impl Curve {
+    pub(crate) fn by_oid(oid: &str) -> Option<&'static Self> {
+        CURVES.iter().find(|curve| curve.oid == oid)
+    }
+
+    pub(crate) fn group(&self, tls13: bool) -> Option<NamedGroup> {
+        if tls13 { self.tls13 } else { self.tls12 }
+    }
+}
+
+type G = NamedGroup;
+
+const fn curve(
+    name: &'static str,
+    oid: &'static str,
+    point_len: usize,
+    tls12: Option<NamedGroup>,
+    tls13: Option<NamedGroup>,
+) -> Curve {
+    Curve {
+        name,
+        oid,
+        point_len,
+        tls12,
+        tls13,
+    }
+}
+
+const fn nist(name: &'static str, oid: &'static str, point_len: usize, group: NamedGroup) -> Curve {
+    curve(name, oid, point_len, Some(group), Some(group))
+}
+
+// Brainpool 在 TLS 1.3 換了一組代碼，舊伺服器才不會誤以為舊的代碼也能用（RFC 8734）
+static CURVES: &[Curve] = &[
+    nist("secp256r1", "1.2.840.10045.3.1.7", 65, G::SECP256R1),
+    nist("secp384r1", "1.3.132.0.34", 97, G::SECP384R1),
+    nist("secp521r1", "1.3.132.0.35", 133, G::SECP521R1),
+    curve(
+        "brainpoolP256r1",
+        "1.3.36.3.3.2.8.1.1.7",
         65,
+        Some(G::BRAINPOOLP256R1),
+        Some(G::BRAINPOOLP256R1_TLS13),
     ),
-    (NamedGroup::SECP384R1, "secp384r1", "1.3.132.0.34", 97),
-    (NamedGroup::SECP521R1, "secp521r1", "1.3.132.0.35", 133),
+    curve(
+        "brainpoolP384r1",
+        "1.3.36.3.3.2.8.1.1.11",
+        97,
+        Some(G::BRAINPOOLP384R1),
+        Some(G::BRAINPOOLP384R1_TLS13),
+    ),
+    curve(
+        "brainpoolP512r1",
+        "1.3.36.3.3.2.8.1.1.13",
+        129,
+        Some(G::BRAINPOOLP512R1),
+        Some(G::BRAINPOOLP512R1_TLS13),
+    ),
+    curve(
+        "sm2p256v1",
+        "1.2.156.10197.1.301",
+        65,
+        None,
+        Some(G::CURVE_SM2),
+    ),
 ];
 
 // 一個 ML-KEM 參數組在線上的長度
@@ -71,7 +139,10 @@ fn parts(group: NamedGroup) -> Option<Parts> {
             Parts::ClassicalThenKem(NamedGroup::SECP384R1, &MLKEM1024)
         }
         NamedGroup::X25519 | NamedGroup::X448 => Parts::Classical(group),
-        _ => Parts::Classical(curve(group)?.0),
+        _ => {
+            find_curve(group)?;
+            Parts::Classical(group)
+        }
     })
 }
 
@@ -79,13 +150,30 @@ pub(crate) fn is_supported_group(group: NamedGroup) -> bool {
     parts(group).is_some()
 }
 
-// ML-KEM 的群組只有 TLS 1.3 定義；TLS 1.2 的 ServerKeyExchange 裝不下它的公鑰
-pub(crate) fn is_tls12_group(group: NamedGroup) -> bool {
+pub(crate) fn is_classical_group(group: NamedGroup) -> bool {
     matches!(parts(group), Some(Parts::Classical(_)))
 }
 
-fn curve(group: NamedGroup) -> Option<&'static (NamedGroup, &'static str, &'static str, usize)> {
-    CURVES.iter().find(|curve| curve.0 == group)
+// ML-KEM 的群組只有 TLS 1.3 定義；TLS 1.2 的 ServerKeyExchange 裝不下它的公鑰
+pub(crate) fn is_tls12_group(group: NamedGroup) -> bool {
+    match find_curve(group) {
+        Some(curve) => curve.tls12 == Some(group),
+        None => is_classical_group(group),
+    }
+}
+
+pub(crate) fn is_tls13_group(group: NamedGroup) -> bool {
+    match find_curve(group) {
+        Some(curve) => curve.tls13 == Some(group),
+        None => is_supported_group(group),
+    }
+}
+
+fn find_curve(group: NamedGroup) -> Option<&'static Curve> {
+    let group = Some(group);
+    CURVES
+        .iter()
+        .find(|curve| curve.tls12 == group || curve.tls13 == group)
 }
 
 const UNSUPPORTED: TlsError = TlsError::internal("unsupported key exchange group");
@@ -139,7 +227,7 @@ impl EphemeralKey {
         self.group
     }
 
-    // 公鑰的線上編碼：NIST 曲線是未壓縮點，X25519 與 X448 是 u 座標，ML-KEM 是封裝金鑰
+    // 公鑰的線上編碼：有曲線名稱的是未壓縮點，X25519 與 X448 是 u 座標，ML-KEM 是封裝金鑰
     pub(crate) fn public(&self) -> &[u8] {
         &self.public
     }
@@ -277,15 +365,15 @@ impl ClassicalKey {
             NamedGroup::X25519 => generators.generate_by_name("X25519")?,
             NamedGroup::X448 => generators.generate_by_name("X448")?,
             _ => {
-                let (_, name, ..) = curve(group).ok_or(UNSUPPORTED)?;
-                generators.generate_by_name_with("EC", &EcKeyGenParams::new(*name))?
+                let name = find_curve(group).ok_or(UNSUPPORTED)?.name;
+                generators.generate_by_name_with("EC", &EcKeyGenParams::new(name))?
             }
         };
         let public = encode_public(crypto, pair.public())?;
         Ok((Self { group, pair }, public))
     }
 
-    // NIST 曲線得到定長的 x 座標，前導零保留
+    // 有曲線名稱的得到定長的 x 座標，前導零保留
     fn agree(self, crypto: &TlsCrypto, peer: &[u8]) -> Result<Secret, TlsError> {
         let peer = decode_public(crypto, self.group, peer)?;
         let name = match self.group {
@@ -329,15 +417,15 @@ fn decode_public(
             bytes.try_into().map_err(|_| MALFORMED)?,
         ))),
         _ => {
-            let (_, _, oid, len) = curve(group).ok_or(MALFORMED)?;
+            let curve = find_curve(group).ok_or(MALFORMED)?;
             // 只收未壓縮點（RFC 8446 第 4.2.8.2 節）；點在曲線上由解碼驗證
-            if bytes.len() != *len || bytes[0] != 4 {
+            if bytes.len() != curve.point_len || bytes[0] != 4 {
                 return Err(MALFORMED);
             }
             let spki = SubjectPublicKeyInfo::new(
                 AlgorithmIdentifier::with_parameters(
                     ID_EC_PUBLIC_KEY.parse::<Asn1Oid>().expect("a valid OID"),
-                    Asn1Object::Oid(oid.parse().expect("a valid OID")),
+                    Asn1Object::Oid(curve.oid.parse().expect("a valid OID")),
                 ),
                 Asn1BitString::from_bytes(bytes),
             );
