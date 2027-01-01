@@ -8,7 +8,8 @@ use tc_asn1_x509::alg::AlgorithmIdentifier;
 use tc_pkcs::{DefaultPkcsOperatorBuilder, PkcsError, PkcsOperator, PkcsOperatorBuilder};
 use tc_x509::operator::params::{
     generate::EcKeyGenParams, generate::RsaKeyGenParams, key::Ed448PrivateKey,
-    key::Ed25519PrivateKey, key::MlDsaParameters, key::MlDsaPrivateKey, key::RsaKey, key::RsaKeyParams, key::X25519PrivateKey,
+    key::Ed25519PrivateKey, key::MlDsaParameters, key::MlDsaPrivateKey, key::RsaKey, key::RsaKeyParams,
+    key::SlhDsaParameters, key::SlhDsaPrivateKey, key::X25519PrivateKey,
 };
 use tc_x509::{DefaultX509OperatorBuilder, X509Operator, X509OperatorBuilder};
 
@@ -194,7 +195,7 @@ const OPENSSL_ML_DSA: [(MlDsaParameters, &[u8]); 3] = [
     ),
 ];
 
-fn ml_dsa_info(der: &[u8]) -> PrivateKeyInfo {
+fn openssl_info(der: &[u8]) -> PrivateKeyInfo {
     let (used, info) = PrivateKeyInfo::decode(der, &DecodingOptions::default()).unwrap();
     assert_eq!(used, der.len());
     info
@@ -204,7 +205,7 @@ fn ml_dsa_info(der: &[u8]) -> PrivateKeyInfo {
 fn an_ml_dsa_key_of_openssl_expands_to_the_same_key_and_is_written_byte_for_byte() {
     let oper = DefaultPkcsOperatorBuilder::default().build();
     for (set, der) in OPENSSL_ML_DSA {
-        let key = oper.private_key_info().decode(&ml_dsa_info(der)).unwrap();
+        let key = oper.private_key_info().decode(&openssl_info(der)).unwrap();
         let info = oper.private_key_info().encode(key.as_ref()).unwrap();
         assert_eq!(info.encode_to_vec(&EncodingOptions::DER).unwrap(), der);
         let key = key.as_any().downcast_ref::<MlDsaPrivateKey>().unwrap();
@@ -218,7 +219,7 @@ fn an_ml_dsa_key_reads_in_every_form_but_not_when_seed_and_key_disagree() {
     let oper = DefaultPkcsOperatorBuilder::default().build();
     let octets = |bytes: &[u8]| Asn1OctetString::new(bytes);
     for (set, file) in OPENSSL_ML_DSA {
-        let info = ml_dsa_info(file);
+        let info = openssl_info(file);
         let decode = |inner: &[u8]| {
             let algorithm = info.algorithm().clone();
             let info = PrivateKeyInfo::new(algorithm, octets(inner));
@@ -268,6 +269,66 @@ fn an_ml_dsa_key_reads_in_every_form_but_not_when_seed_and_key_disagree() {
             let error = decode(&wrong).err().unwrap();
             assert!(matches!(error, PkcsError::InvalidPrivateKey));
         }
+    }
+}
+
+const OPENSSL_SLH_DSA: [(SlhDsaParameters, &[u8]); 4] = [
+    (
+        SlhDsaParameters::SHA2_128S,
+        include_bytes!("data/slh_dsa_sha2_128s.der"),
+    ),
+    (
+        SlhDsaParameters::SHA2_192S,
+        include_bytes!("data/slh_dsa_sha2_192s.der"),
+    ),
+    (
+        SlhDsaParameters::SHAKE_128F,
+        include_bytes!("data/slh_dsa_shake_128f.der"),
+    ),
+    (
+        SlhDsaParameters::SHAKE_256F,
+        include_bytes!("data/slh_dsa_shake_256f.der"),
+    ),
+];
+
+#[test]
+fn an_slh_dsa_key_of_openssl_is_read_and_written_byte_for_byte() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    for (set, der) in OPENSSL_SLH_DSA {
+        let info = openssl_info(der);
+        let key = oper.private_key_info().decode(&info).unwrap();
+        let written = oper.private_key_info().encode(key.as_ref()).unwrap();
+        assert_eq!(written.encode_to_vec(&EncodingOptions::DER).unwrap(), der);
+        let key = key.as_any().downcast_ref::<SlhDsaPrivateKey>().unwrap();
+        assert_eq!(key.params(), set);
+        assert_eq!(key.encoding(), info.private_key().as_bytes());
+    }
+}
+
+#[test]
+fn an_slh_dsa_key_reads_bare_or_in_an_octet_string_but_only_at_its_own_length() {
+    let oper = DefaultPkcsOperatorBuilder::default().build();
+    let (_, der) = OPENSSL_SLH_DSA[0];
+    let info = openssl_info(der);
+    let bare = info.private_key().as_bytes();
+    let decode = |inner: &[u8]| {
+        let inner = Asn1OctetString::new(inner);
+        oper.private_key_info()
+            .decode(&PrivateKeyInfo::new(info.algorithm().clone(), inner))
+    };
+    let wrapped = |bytes: &[u8]| {
+        let octets = Asn1OctetString::new(bytes);
+        octets.encode_to_vec(&EncodingOptions::DER).unwrap()
+    };
+    let key = decode(&wrapped(bare)).unwrap();
+    assert_eq!(oper.private_key_info().encode(key.as_ref()).unwrap(), info);
+    for wrong in [
+        bare[1..].to_vec(),
+        wrapped(&[bare, &[0]].concat()),
+        [bare, &[0]].concat(),
+        Vec::new(),
+    ] {
+        assert!(decode(&wrong).is_err());
     }
 }
 
