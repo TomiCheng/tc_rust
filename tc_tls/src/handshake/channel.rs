@@ -31,6 +31,9 @@ pub(super) trait Channel {
     // 等到對方的 change_cipher_spec，之後讀的都用這把金鑰
     async fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError>;
 
+    // 之後以新的金鑰收與送的記錄各自帶著的編號；只有 DTLS 會協商
+    fn set_connection_ids(&mut self, _local: Vec<u8>, _peer: Vec<u8>) {}
+
     fn transcript_hash(&self, crypto: &TlsCrypto, hash: TlsHash) -> Result<Vec<u8>, TlsError> {
         hash.digest(crypto, self.transcript())
     }

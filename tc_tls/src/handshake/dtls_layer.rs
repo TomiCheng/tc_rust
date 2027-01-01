@@ -454,6 +454,10 @@ impl<T: DatagramTransport> Channel for DtlsLayer<T> {
         Ok(())
     }
 
+    fn set_connection_ids(&mut self, local: Vec<u8>, peer: Vec<u8>) {
+        self.records.set_connection_ids(local, peer);
+    }
+
     // 不等 change_cipher_spec。之前收下的明文訊息不能混進新的 epoch
     async fn start_reading(&mut self, cipher: RecordCipher) -> Result<(), TlsError> {
         self.incoming.clear();

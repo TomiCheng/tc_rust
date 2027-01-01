@@ -6,6 +6,7 @@ use tc_x509::cert::X509Certificate;
 use super::{ClientSessionKey, TlsClientSessions, TlsServerSessions};
 use crate::ProtocolVersion;
 use crate::crypto::{CipherSuiteInfo, Secret};
+use crate::identity::Identity;
 use crate::protocol::ProtocolName;
 
 // 恢復一條連線需要的東西
@@ -26,7 +27,9 @@ pub(crate) struct StoredSession {
     pub(crate) protocol: Option<ProtocolName>,
     pub(crate) server_name: Option<String>,
     // 對方原本怎麼證明身分；恢復時重新檢查，信任才不會比設定活得久
-    pub(crate) peer_certificates: Vec<X509Certificate>,
+    pub(crate) peer_identity: Identity,
+    // 伺服器當初出示的憑證，只有伺服器這一側有
+    pub(crate) own_certificate: Option<X509Certificate>,
     // 伺服器當初附上的 OCSP 回應，只有用戶端這一側有
     pub(crate) ocsp_response: Option<Vec<u8>>,
     pub(crate) psk_identity: Option<Vec<u8>>,

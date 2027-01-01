@@ -1,15 +1,14 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use tc_x509::cert::X509Certificate;
-
 use super::certificates::{
     check_finished, queue_client_authentication_13, read_certificate_verify_13,
 };
 use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{CertificateRequest13, Certificates13};
 use crate::crypto::{SignedBy, TlsHash, finished_verify_data};
-use crate::protocol::HandshakeType;
+use crate::identity::Identity;
+use crate::protocol::{CertificateType, HandshakeType};
 use crate::{CertificateVerifier, TlsCredentials, TlsError, TlsSettings};
 
 // 握手後的用戶端驗證（RFC 8446 第 4.6.2 節）。兩邊的 transcript 都是主握手到用戶端的 Finished 為止，
@@ -53,14 +52,15 @@ impl ClientAuthentication {
 enum Stage {
     Idle,
     Certificate { context: Vec<u8> },
-    CertificateVerify { chain: Vec<X509Certificate> },
-    Finished { chain: Vec<X509Certificate> },
+    CertificateVerify { identity: Identity },
+    Finished { identity: Identity },
 }
 
 // 伺服器提出要求並檢查回應。回應到齊之前，layer 的 transcript 屬於它
 pub(crate) struct ServerAuthentication {
     settings: TlsSettings,
     verifier: Arc<dyn CertificateVerifier>,
+    certificate_type: CertificateType,
     transcript: Vec<u8>,
     stage: Stage,
 }
@@ -69,11 +69,13 @@ impl ServerAuthentication {
     pub(super) fn new(
         settings: TlsSettings,
         verifier: Arc<dyn CertificateVerifier>,
+        certificate_type: CertificateType,
         transcript: Vec<u8>,
     ) -> Self {
         Self {
             settings,
             verifier,
+            certificate_type,
             transcript,
             stage: Stage::Idle,
         }
@@ -108,53 +110,57 @@ impl ServerAuthentication {
         layer.flush()
     }
 
-    // 收到回應裡的一則訊息；到齊時回傳用戶端的憑證鏈，用戶端拒絕出示就是空的
+    // 收到回應裡的一則訊息；到齊時回傳用戶端的身分，用戶端拒絕出示就是空的
     pub(crate) fn receive<S>(
         &mut self,
         layer: &mut HandshakeLayer<S>,
         hash: TlsHash,
         read_secret: &[u8],
         message: &Message,
-    ) -> Result<Option<Vec<X509Certificate>>, TlsError> {
+    ) -> Result<Option<Identity>, TlsError> {
         let settings = &self.settings;
         let stage = std::mem::replace(&mut self.stage, Stage::Idle);
         match (stage, message.kind()) {
             (Stage::Certificate { context }, HandshakeType::CERTIFICATE) => {
-                let certificates = Certificates13::decode(message.body(), false)?;
+                let certificates =
+                    Certificates13::decode(message.body(), self.certificate_type, false)?;
                 if certificates.context != context {
                     return Err(TlsError::illegal(
                         "the client answered another certificate request",
                     ));
                 }
-                let chain = certificates.chain;
+                let identity = certificates.identity;
                 layer.record_message(message);
-                self.stage = if chain.is_empty() {
-                    Stage::Finished { chain }
+                self.stage = if identity.is_empty() {
+                    Stage::Finished { identity }
                 } else {
-                    self.verifier.verify_client_certificate(&chain)?;
-                    Stage::CertificateVerify { chain }
+                    identity.verify_client(&*self.verifier)?;
+                    Stage::CertificateVerify { identity }
                 };
                 Ok(None)
             }
-            (Stage::CertificateVerify { chain }, HandshakeType::CERTIFICATE_VERIFY) => {
+            (Stage::CertificateVerify { identity }, HandshakeType::CERTIFICATE_VERIFY) => {
+                let public_key = identity
+                    .public_key()
+                    .ok_or(TlsError::internal("no key to verify with"))?;
                 read_certificate_verify_13(
                     layer,
                     settings,
                     hash,
                     SignedBy::Client,
-                    &chain[0],
+                    public_key,
                     message,
                 )?;
-                self.stage = Stage::Finished { chain };
+                self.stage = Stage::Finished { identity };
                 Ok(None)
             }
-            (Stage::Finished { chain }, HandshakeType::FINISHED) => {
+            (Stage::Finished { identity }, HandshakeType::FINISHED) => {
                 let transcript_hash = layer.transcript_hash(settings.crypto(), hash)?;
                 let expected =
                     finished_verify_data(settings.crypto(), hash, read_secret, &transcript_hash)?;
                 check_finished(message, &expected)?;
                 layer.clear_transcript();
-                Ok(Some(chain))
+                Ok(Some(identity))
             }
             _ => Err(TlsError::unexpected(
                 "handshake message after the handshake",
@@ -166,6 +172,8 @@ impl ServerAuthentication {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+
+    use tc_x509::cert::X509Certificate;
 
     use super::*;
     use crate::codec::put_vec24;
@@ -209,8 +217,12 @@ mod tests {
         Vec<u8>,
     ) {
         let mut layer = HandshakeLayer::new(Cursor::new(Vec::new()), false);
-        let mut server =
-            ServerAuthentication::new(TlsSettings::default(), Arc::new(Trusting), vec![1, 2, 3]);
+        let mut server = ServerAuthentication::new(
+            TlsSettings::default(),
+            Arc::new(Trusting),
+            CertificateType::X509,
+            vec![1, 2, 3],
+        );
         server.request(&mut layer).unwrap();
         let Stage::Certificate { context } = &server.stage else {
             panic!("the server does not wait for a certificate");

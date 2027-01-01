@@ -1,6 +1,7 @@
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
+use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_x509::cert::X509Certificate;
 use tc_zeroize::Zeroizing;
 
@@ -11,7 +12,9 @@ use crate::handshake::{
 };
 use crate::protocol::{AlertDescription, HandshakeType, NamedGroup, ProtocolName};
 use crate::sessions::StoredSession;
-use crate::{CipherSuite, ProtocolVersion, TlsClientParams, TlsError, TlsServerParams};
+use crate::{
+    ChannelBinding, CipherSuite, ProtocolVersion, TlsClientParams, TlsError, TlsServerParams,
+};
 
 const MAX_PLAINTEXT: usize = 1 << 14;
 // AES-GCM 一把金鑰建議的上限約是 2^24.5 筆（RFC 8446 第 5.5 節），提早換
@@ -241,8 +244,8 @@ impl<S: Read + Write> TlsStream<S> {
             }
             (Some(PostHandshake::Server(server)), Some(traffic)) => {
                 let answer = server.receive(&mut self.layer, hash, &traffic.read, message)?;
-                if let Some(chain) = answer {
-                    session.peer.certificates = chain;
+                if let Some(identity) = answer {
+                    session.peer.identity = identity;
                 }
                 Ok(())
             }
@@ -274,7 +277,8 @@ impl<S: Read + Write> TlsStream<S> {
             max_early_data: ticket.max_early_data,
             protocol: session.protocol.clone(),
             server_name: None,
-            peer_certificates: session.peer.certificates.clone(),
+            peer_identity: session.peer.identity.clone(),
+            own_certificate: None,
             ocsp_response: session.peer.ocsp_response.clone(),
             psk_identity: session.peer.psk_identity.clone(),
             created: Instant::now(),
@@ -444,11 +448,16 @@ impl<S> TlsStream<S> {
         self.session.server_name.as_deref()
     }
 
-    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證就是空的。
+    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證，或只給原始公鑰時是空的。
     ///
     /// 恢復的連線沿用當初的憑證鏈，恢復時重新驗證過；握手之後才出示的不會留到恢復的連線。常數時間。
     pub fn peer_certificates(&self) -> &[X509Certificate] {
-        &self.session.peer.certificates
+        self.session.peer.identity.chain()
+    }
+
+    /// 對方用來證明身分的原始公鑰（RFC 7250），已經通過驗證；以憑證或預先共享金鑰驗證時是 `None`。常數時間。
+    pub fn peer_raw_public_key(&self) -> Option<&SubjectPublicKeyInfo> {
+        self.session.peer.identity.raw_public_key()
     }
 
     /// 伺服器是否還在等用戶端回應握手後的憑證要求。常數時間。
@@ -486,6 +495,14 @@ impl<S> TlsStream<S> {
         self.session
             .exporter
             .export(&self.crypto, hash, label, context, len)
+    }
+
+    /// 把上層的驗證綁定到這條連線的值；這條連線沒有這一種時是 `None`，原因見 [`ChannelBinding`]。
+    ///
+    /// 沒有協商 extended master secret 的連線只有 [`ChannelBinding::TlsServerEndPoint`]，因為其餘兩種不足以
+    /// 區分兩條連線。秘密以常數時間處理；整體時間隨公開的憑證而變。
+    pub fn channel_binding(&self, binding: ChannelBinding) -> Result<Option<Vec<u8>>, TlsError> {
+        self.session.channel_binding(&self.crypto, binding)
     }
 
     /// 底層的傳輸，可以用來設逾時。常數時間。

@@ -2,8 +2,6 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tc_x509::cert::X509Certificate;
-
 use super::certificates::{queue_certificate_verify_13, read_certificate_verify_13};
 use super::extensions::Extensions;
 use super::handshake_layer::HandshakeLayer;
@@ -19,9 +17,10 @@ use crate::crypto::{
     CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsCrypto, TlsHash, finished_verify_data,
     is_tls13_group, psk_binder, respond, resumption_psk, traffic_cipher,
 };
+use crate::identity::Identity;
 use crate::protocol::{
-    AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
-    NamedGroup, ProtocolName, SignatureScheme,
+    AlertDescription, CertificateType, ClientHelloExtension, ExtensionType, HandshakeType,
+    KeyShareEntry, NamedGroup, ProtocolName, SignatureScheme,
 };
 use crate::sessions::StoredSession;
 use crate::{
@@ -185,19 +184,39 @@ pub(super) async fn accept13<S: Read + Write>(
     if early_data.is_some() {
         extensions.push(ExtensionType::EARLY_DATA, Vec::new());
     }
+    // 以 PSK 驗證時不送憑證，也不能要求憑證（RFC 8446 第 4.3.2 節），但握手之後可以
+    let offer = Offer::new(&hello);
+    let requested_type = match params.client_verifier() {
+        Some(verifier) if psk.is_none() => offer
+            .select_client_certificate_type(verifier, params.is_client_certificate_required())?,
+        _ => None,
+    };
+    let client_type = match params.post_handshake_verifier() {
+        Some(verifier)
+            if requested_type.is_none() && offer.has(ExtensionType::POST_HANDSHAKE_AUTH) =>
+        {
+            offer.select_client_certificate_type(&**verifier, false)?
+        }
+        _ => requested_type,
+    };
+    let own_identity = match &authentication {
+        Authentication::Certificate(credentials, _) => Some(credentials.identity()),
+        Authentication::PreSharedKey(_) => None,
+    };
+    let server_type = own_identity.map(Identity::certificate_type);
+    offer.answer_certificate_types(client_type, server_type, &mut extensions);
     let mut body = Vec::new();
     extensions.encode(&mut body)?;
     layer.queue_message(HandshakeType::ENCRYPTED_EXTENSIONS, &body)?;
-    // 以 PSK 驗證時不送憑證，也不能要求憑證（RFC 8446 第 4.3.2 節）
     if let Authentication::Certificate(credentials, scheme) = &authentication {
-        if params.client_verifier().is_some() {
+        if requested_type.is_some() {
             let body = CertificateRequest13::encode(&[], settings.signature_schemes())?;
             layer.queue_message(HandshakeType::CERTIFICATE_REQUEST, &body)?;
         }
         let ocsp_response = credentials
-            .ocsp_response()
-            .filter(|_| Offer::new(&hello).wants_ocsp_response());
-        let body = encode_certificates_13(&[], credentials.chain(), ocsp_response)?;
+            .stapled_response()
+            .filter(|_| offer.wants_ocsp_response());
+        let body = encode_certificates_13(&[], credentials.identity(), ocsp_response)?;
         layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
         queue_certificate_verify_13(layer, crypto, hash, SignedBy::Server, credentials, *scheme)?;
     }
@@ -224,17 +243,21 @@ pub(super) async fn accept13<S: Read + Write>(
             ..Peer::default()
         },
         Some(PskSource::Ticket(session)) => Peer {
-            certificates: session.peer_certificates.clone(),
+            identity: session.peer_identity.clone(),
             psk_identity: session.psk_identity.clone(),
             resumed: true,
             ..Peer::default()
         },
     };
-    let offer = Offer::new(&hello);
+    let own_certificate = match psk.map(|psk| &psk.source) {
+        Some(PskSource::Ticket(session)) => session.own_certificate.clone(),
+        _ => own_identity.and_then(|identity| identity.chain().first().cloned()),
+    };
     let unfinished = Unfinished {
         client_secret,
         schedule,
-        requested_certificate: psk.is_none() && params.client_verifier().is_some(),
+        requested_type,
+        client_type,
         used_ticket: psk.and_then(|psk| match &psk.source {
             PskSource::Ticket(session) => Some(session.id.clone()),
             PskSource::External(_) => None,
@@ -256,6 +279,9 @@ pub(super) async fn accept13<S: Read + Write>(
         cached: None,
         post_handshake: None,
         early_data_accepted: early_secret.is_some(),
+        own_certificate,
+        first_finished: None,
+        srtp_profile: None,
         is_client: false,
     };
     Ok((session, unfinished))
@@ -351,9 +377,7 @@ fn select<'p>(
             let (credentials, scheme) = offer.select_credentials(params, server_name, suite)?;
             Some((*suite, Authentication::Certificate(credentials, scheme)))
         })
-        .ok_or(TlsError::failure(
-            "no common cipher suite and way to authenticate",
-        ))
+        .ok_or_else(|| offer.no_credentials(params))
 }
 
 // 用戶端清單裡第一把認得、hash 有 suite 可以搭配的 PSK
@@ -454,7 +478,8 @@ pub(super) fn queue_ticket<S: Write>(
         max_early_data: ticket.max_early_data,
         protocol: session.protocol.clone(),
         server_name: session.server_name.clone(),
-        peer_certificates: session.peer.certificates.clone(),
+        peer_identity: session.peer.identity.clone(),
+        own_certificate: session.own_certificate.clone(),
         ocsp_response: None,
         psk_identity: session.peer.psk_identity.clone(),
         created: Instant::now(),
@@ -542,29 +567,30 @@ pub(super) async fn read_client_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsServerParams,
     hash: TlsHash,
-) -> Result<Vec<X509Certificate>, TlsError> {
-    let Some(verifier) = params.client_verifier() else {
-        return Ok(Vec::new());
-    };
+    certificate_type: CertificateType,
+) -> Result<Identity, TlsError> {
+    let verifier = params
+        .client_verifier()
+        .ok_or(TlsError::internal("no certificate verifier"))?;
     let message = layer
         .expect_message(HandshakeType::CERTIFICATE, true)
         .await?;
-    let certificates = Certificates13::decode(message.body(), false)?;
+    let certificates = Certificates13::decode(message.body(), certificate_type, false)?;
     if !certificates.context.is_empty() {
         return Err(TlsError::illegal("unexpected certificate request context"));
     }
-    let chain = certificates.chain;
+    let identity = certificates.identity;
     layer.record_message(&message);
-    let Some(certificate) = chain.first() else {
+    let Some(public_key) = identity.public_key() else {
         if params.is_client_certificate_required() {
             return Err(TlsError::fatal(
                 AlertDescription::CERTIFICATE_REQUIRED,
                 "the client sent no certificate",
             ));
         }
-        return Ok(chain);
+        return Ok(identity);
     };
-    verifier.verify_client_certificate(&chain)?;
+    identity.verify_client(verifier)?;
 
     let message = layer
         .expect_message(HandshakeType::CERTIFICATE_VERIFY, true)
@@ -575,8 +601,8 @@ pub(super) async fn read_client_authentication<S: Read>(
         settings,
         hash,
         SignedBy::Client,
-        certificate,
+        public_key,
         &message,
     )?;
-    Ok(chain)
+    Ok(identity)
 }

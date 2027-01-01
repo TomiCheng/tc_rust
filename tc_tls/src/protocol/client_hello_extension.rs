@@ -1,8 +1,9 @@
 use std::io::{self, Read, Write};
 
 use super::{
-    ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup, OcspStatusRequest, OfferedPsks,
-    ProtocolNameList, PskIdentity, ServerNameList, SignatureScheme,
+    CertificateType, ExtensionType, KeyShareEntry, MaxFragmentLength, NamedGroup,
+    OcspStatusRequest, OfferedPsks, ProtocolNameList, PskIdentity, ServerNameList, SignatureScheme,
+    SrtpProtectionProfile,
 };
 use crate::codec::{Reader, put_vec8, put_vec16};
 use crate::{ProtocolVersion, TlsError, TlsRead, TlsWrite};
@@ -47,6 +48,17 @@ pub enum ClientHelloExtension {
     PostHandshakeAuth,
     /// 緊接著會送早期資料（RFC 8446 第 4.2.10 節）。
     EarlyData,
+    /// 用戶端能出示的憑證種類，依偏好排序（RFC 7250）。
+    ClientCertificateTypes(Vec<CertificateType>),
+    /// 用戶端收得下的伺服器憑證種類，依偏好排序（RFC 7250）。
+    ServerCertificateTypes(Vec<CertificateType>),
+    /// 之後要以 SRTP 傳送媒體，支援這些保護方式（RFC 5764 第 4.1.1 節）；`mki` 通常是空的。
+    UseSrtp {
+        profiles: Vec<SrtpProtectionProfile>,
+        mki: Vec<u8>,
+    },
+    /// 伺服器送來的 DTLS 記錄要帶的 connection ID；空的表示不需要，但願意帶對方的（RFC 9146）。
+    ConnectionId(Vec<u8>),
     /// 預先共享金鑰，必須是最後一個擴充（RFC 8446 第 4.2.11 節）。
     PreSharedKey(OfferedPsks),
     /// An extension with an opaque payload.
@@ -79,6 +91,10 @@ impl ClientHelloExtension {
             Self::PskKeyExchangeModes(_) => ExtensionType::PSK_KEY_EXCHANGE_MODES,
             Self::PostHandshakeAuth => ExtensionType::POST_HANDSHAKE_AUTH,
             Self::EarlyData => ExtensionType::EARLY_DATA,
+            Self::ClientCertificateTypes(_) => ExtensionType::CLIENT_CERTIFICATE_TYPE,
+            Self::ServerCertificateTypes(_) => ExtensionType::SERVER_CERTIFICATE_TYPE,
+            Self::UseSrtp { .. } => ExtensionType::USE_SRTP,
+            Self::ConnectionId(_) => ExtensionType::CONNECTION_ID,
             Self::PreSharedKey(_) => ExtensionType::PRE_SHARED_KEY,
             Self::Raw { extension_type, .. } => *extension_type,
         }
@@ -106,6 +122,11 @@ impl ClientHelloExtension {
             Self::RenegotiationInfo(data) => 1 + data.len(),
             Self::SessionTicket(ticket) => ticket.len(),
             Self::PskKeyExchangeModes(modes) => 1 + modes.len(),
+            Self::ClientCertificateTypes(types) | Self::ServerCertificateTypes(types) => {
+                1 + types.len()
+            }
+            Self::UseSrtp { profiles, mki } => 2 + 2 * profiles.len() + 1 + mki.len(),
+            Self::ConnectionId(id) => 1 + id.len(),
             Self::PreSharedKey(offer) => offer.encoded_len(),
             Self::Raw { data, .. } => data.len(),
         }
@@ -147,6 +168,16 @@ impl ClientHelloExtension {
                 Ok(())
             }
             Self::PskKeyExchangeModes(modes) => put_vec8(&mut payload, modes),
+            Self::ClientCertificateTypes(types) | Self::ServerCertificateTypes(types) => {
+                let list = types.iter().map(|value| value.as_u8());
+                put_vec8(&mut payload, &list.collect::<Vec<_>>())
+            }
+            Self::UseSrtp { profiles, mki } => {
+                let list = profiles.iter().flat_map(|profile| profile.to_be_bytes());
+                put_vec16(&mut payload, &list.collect::<Vec<_>>())
+                    .and_then(|()| put_vec8(&mut payload, mki))
+            }
+            Self::ConnectionId(id) => put_vec8(&mut payload, id),
             Self::PreSharedKey(offer) => encode_psks(&mut payload, offer),
             _ => return None,
         };
@@ -197,12 +228,32 @@ impl ClientHelloExtension {
             }
             ExtensionType::POST_HANDSHAKE_AUTH => Self::PostHandshakeAuth,
             ExtensionType::EARLY_DATA => Self::EarlyData,
+            ExtensionType::CLIENT_CERTIFICATE_TYPE => {
+                Self::ClientCertificateTypes(certificate_types(&mut reader)?)
+            }
+            ExtensionType::SERVER_CERTIFICATE_TYPE => {
+                Self::ServerCertificateTypes(certificate_types(&mut reader)?)
+            }
+            ExtensionType::USE_SRTP => Self::UseSrtp {
+                profiles: pairs(reader.vec16()?, SrtpProtectionProfile::from_be_bytes)?,
+                mki: reader.vec8()?.to_vec(),
+            },
+            ExtensionType::CONNECTION_ID => Self::ConnectionId(reader.vec8()?.to_vec()),
             ExtensionType::PRE_SHARED_KEY => Self::PreSharedKey(decode_psks(&mut reader)?),
             _ => return Ok(None),
         };
         reader.finish()?;
         Ok(Some(extension))
     }
+}
+
+fn certificate_types(reader: &mut Reader<'_>) -> Result<Vec<CertificateType>, TlsError> {
+    let types = nonempty(reader.vec8()?)?;
+    Ok(types
+        .iter()
+        .copied()
+        .map(CertificateType::from_u8)
+        .collect())
 }
 
 fn encode_status_request(out: &mut Vec<u8>, request: &OcspStatusRequest) -> Result<(), TlsError> {

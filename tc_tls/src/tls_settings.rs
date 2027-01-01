@@ -5,7 +5,7 @@ use crate::crypto::{
     SuiteAuthentication, TlsCrypto, find_suite, is_supported_group, is_supported_scheme,
     is_tls12_group, is_tls12_scheme, is_tls13_group,
 };
-use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme};
+use crate::protocol::{NamedGroup, ProtocolNameList, SignatureScheme, SrtpProtectionProfile};
 use crate::{CipherSuite, ProtocolVersion, TlsError};
 
 /// 兩端共通的協商設定。每份清單都依偏好排序。
@@ -21,7 +21,12 @@ pub struct TlsSettings {
     protocols: Option<ProtocolNameList>,
     dtls_resend_timeout: Duration,
     dtls_handshake_timeout: Option<Duration>,
+    srtp_profiles: Vec<SrtpProtectionProfile>,
+    dtls_connection_id_len: Option<u8>,
 }
+
+// 一份 32 位元組的亂數就夠
+const MAX_CONNECTION_ID: u8 = 32;
 
 impl Default for TlsSettings {
     // TLS 1.3、TLS 1.2 與 DTLS 1.2，加上 X25519MLKEM768 與常用的傳統群組、ML-DSA 與傳統的簽章演算法，
@@ -78,6 +83,8 @@ impl Default for TlsSettings {
             protocols: None,
             dtls_resend_timeout: Duration::from_secs(1),
             dtls_handshake_timeout: Some(Duration::from_secs(60)),
+            srtp_profiles: Vec::new(),
+            dtls_connection_id_len: None,
         }
     }
 }
@@ -151,6 +158,38 @@ impl TlsSettings {
     pub fn with_dtls_handshake_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.dtls_handshake_timeout = timeout;
         self
+    }
+
+    /// 以 DTLS 握手替 SRTP 協商金鑰（DTLS-SRTP，RFC 5764），只用在 DTLS；預設沒有。
+    ///
+    /// 沒有共同的保護方式時連線照樣成立，所以兩邊都要看
+    /// [`DtlsTransport::srtp_protection_profile`](crate::DtlsTransport::srtp_protection_profile)。不支援
+    /// MKI。常數時間。
+    pub fn with_srtp_protection_profiles(mut self, profiles: Vec<SrtpProtectionProfile>) -> Self {
+        self.srtp_profiles = profiles;
+        self
+    }
+
+    /// 協商 DTLS 的 connection ID（RFC 9146），並請對方在每筆記錄帶上這麼長的編號，每條連線各自隨機。
+    ///
+    /// 用戶端換了位址，例如 NAT 重新對應之後，伺服器以編號而不是來源位址就能認出連線。需要認出對方的那一邊
+    /// 給長度，伺服器同時服務很多連線時至少 8；另一邊給 0，表示願意帶對方的編號，自己不需要。預設不協商，
+    /// 兩邊都設定才有；最長 32，再長在握手開始時回報 `InvalidInput`。常數時間。
+    pub fn with_dtls_connection_id(mut self, len: u8) -> Self {
+        self.dtls_connection_id_len = Some(len);
+        self
+    }
+
+    pub(crate) fn srtp_profiles(&self) -> &[SrtpProtectionProfile] {
+        &self.srtp_profiles
+    }
+
+    // 這條連線要對方帶上的 connection ID；沒有設定就不協商
+    pub(crate) fn new_connection_id(&self) -> Result<Option<Vec<u8>>, TlsError> {
+        match self.dtls_connection_id_len {
+            None => Ok(None),
+            Some(len) => Ok(Some(self.crypto.random()?[..usize::from(len)].to_vec())),
+        }
     }
 
     pub(crate) fn dtls_resend_timeout(&self) -> Duration {
@@ -260,6 +299,11 @@ impl TlsSettings {
             "TLS 1.2 in the settings has no signature scheme"
         } else if dtls && self.dtls_resend_timeout.is_zero() {
             "the DTLS resend timeout in the settings is zero"
+        } else if self
+            .dtls_connection_id_len
+            .is_some_and(|len| len > MAX_CONNECTION_ID)
+        {
+            "the DTLS connection ID in the settings is too long"
         } else {
             return Ok(());
         };

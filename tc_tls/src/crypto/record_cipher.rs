@@ -24,6 +24,25 @@ fn check_len(plaintext: &[u8], max: usize) -> Result<(), TlsError> {
     Ok(())
 }
 
+// 真正的內容類型接在明文後面，TLS 1.3 與帶 connection ID 的記錄相同；自己不補零
+fn inner_plaintext(content_type: ContentType, plaintext: &[u8]) -> Secret {
+    let mut inner = Secret::new(Vec::with_capacity(plaintext.len() + 1));
+    inner.extend_from_slice(plaintext);
+    inner.push(content_type.as_u8());
+    inner
+}
+
+// 去掉補零，取出真正的內容類型
+fn split_inner(mut plaintext: Secret) -> Result<(ContentType, Secret), TlsError> {
+    let end = plaintext
+        .iter()
+        .rposition(|&byte| byte != 0)
+        .ok_or(TlsError::unexpected("record without a content type"))?;
+    let content_type = ContentType::from_u8(plaintext[end]);
+    plaintext.truncate(end);
+    Ok((content_type, plaintext))
+}
+
 // 一個方向的記錄加密：金鑰、IV 與序號
 pub(crate) struct RecordCipher {
     crypto: TlsCrypto,
@@ -119,6 +138,18 @@ impl RecordCipher {
         aad
     }
 
+    // RFC 9146 第 5.3 節；len 是加密前的長度，含真正的類型與補零
+    fn aad_cid(sequence: u64, connection_id: &[u8], len: usize) -> Vec<u8> {
+        let outer = ContentType::TLS12_CID.as_u8();
+        let mut aad = vec![0xFF; 8];
+        aad.extend([outer, connection_id.len() as u8, outer]);
+        aad.extend(ProtocolVersion::DTLS_1_2.to_be_bytes());
+        aad.extend(sequence.to_be_bytes());
+        aad.extend_from_slice(connection_id);
+        aad.extend((len as u16).to_be_bytes());
+        aad
+    }
+
     fn run(
         &self,
         direction: CipherDirection,
@@ -158,9 +189,7 @@ impl RecordCipher {
         record.extend_from_slice(&header);
 
         if self.tls13 {
-            let mut inner = Secret::new(Vec::with_capacity(plaintext.len() + 1));
-            inner.extend_from_slice(plaintext);
-            inner.push(content_type.as_u8());
+            let inner = inner_plaintext(content_type, plaintext);
             let nonce = self.implicit_nonce(sequence);
             self.run(
                 CipherDirection::Encrypt,
@@ -185,6 +214,17 @@ impl RecordCipher {
         plaintext: &[u8],
         output: &mut Vec<u8>,
     ) -> Result<(), TlsError> {
+        let aad = Self::aad_12(version, sequence, content_type, plaintext.len());
+        self.seal_with(sequence, aad, plaintext, output)
+    }
+
+    fn seal_with(
+        &self,
+        sequence: u64,
+        aad: Vec<u8>,
+        plaintext: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<(), TlsError> {
         let nonce = if self.has_explicit_nonce() {
             // 以序號當明寫的 nonce，同一把金鑰下必不重複
             let explicit = sequence.to_be_bytes();
@@ -193,9 +233,35 @@ impl RecordCipher {
         } else {
             self.implicit_nonce(sequence)
         };
-        let aad = Self::aad_12(version, sequence, content_type, plaintext.len());
         self.run(CipherDirection::Encrypt, nonce, aad, plaintext, output)?;
         Ok(())
+    }
+
+    // 帶 connection ID 的 DTLS 1.2 記錄的內容：真正的類型接在明文後面一起加密（RFC 9146 第 4 節）
+    pub(crate) fn seal_cid(
+        &self,
+        sequence: u64,
+        connection_id: &[u8],
+        content_type: ContentType,
+        plaintext: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<(), TlsError> {
+        let inner = inner_plaintext(content_type, plaintext);
+        let aad = Self::aad_cid(sequence, connection_id, inner.len());
+        self.seal_with(sequence, aad, &inner, output)
+    }
+
+    // seal_cid 的反向，得到真正的類型；補零見 open
+    pub(crate) fn open_cid(
+        &self,
+        sequence: u64,
+        connection_id: &[u8],
+        body: &[u8],
+    ) -> Result<(ContentType, Secret), TlsError> {
+        let aad = |len| Self::aad_cid(sequence, connection_id, len);
+        let plaintext = self.open_with(sequence, aad, body)?;
+        check_len(&plaintext, MAX_PLAINTEXT + 1)?;
+        split_inner(plaintext)
     }
 
     // seal_12 的反向；驗證失敗一律是 bad_record_mac
@@ -206,17 +272,26 @@ impl RecordCipher {
         content_type: ContentType,
         body: &[u8],
     ) -> Result<Secret, TlsError> {
-        let len = body.len().checked_sub(self.overhead()).ok_or(BAD_MAC)?;
-        let aad = Self::aad_12(version, sequence, content_type, len);
+        let aad = |len| Self::aad_12(version, sequence, content_type, len);
+        let plaintext = self.open_with(sequence, aad, body)?;
+        check_len(&plaintext, MAX_PLAINTEXT)?;
+        Ok(plaintext)
+    }
+
+    fn open_with(
+        &self,
+        sequence: u64,
+        aad: impl FnOnce(usize) -> Vec<u8>,
+        body: &[u8],
+    ) -> Result<Secret, TlsError> {
+        let aad = aad(body.len().checked_sub(self.overhead()).ok_or(BAD_MAC)?);
         let (nonce, input) = if self.has_explicit_nonce() {
             let (explicit, input) = body.split_at(EXPLICIT_NONCE_LEN);
             ([self.iv.as_slice(), explicit].concat(), input)
         } else {
             (self.implicit_nonce(sequence), body)
         };
-        let plaintext = self.decrypt(nonce, aad, input)?;
-        check_len(&plaintext, MAX_PLAINTEXT)?;
-        Ok(plaintext)
+        self.decrypt(nonce, aad, input)
     }
 
     fn decrypt(&self, nonce: Vec<u8>, aad: Vec<u8>, input: &[u8]) -> Result<Secret, TlsError> {
@@ -267,14 +342,8 @@ impl RecordCipher {
             return Err(BAD_MAC);
         }
         let nonce = self.implicit_nonce(sequence);
-        let mut plaintext = self.decrypt(nonce, header.to_vec(), body)?;
+        let plaintext = self.decrypt(nonce, header.to_vec(), body)?;
         check_len(&plaintext, MAX_PLAINTEXT + 1)?;
-        let end = plaintext
-            .iter()
-            .rposition(|&byte| byte != 0)
-            .ok_or(TlsError::unexpected("record without a content type"))?;
-        let content_type = ContentType::from_u8(plaintext[end]);
-        plaintext.truncate(end);
-        Ok((content_type, plaintext))
+        split_inner(plaintext)
     }
 }

@@ -13,6 +13,7 @@ use replay_window::ReplayWindow;
 
 const MAX_PLAINTEXT: usize = 1 << 14;
 const MAX_EXPANSION: usize = 2048;
+// 不含 connection ID
 pub(crate) const HEADER_LEN: usize = 13;
 const MAX_DATAGRAM: usize = 65535;
 const MAX_SEQUENCE: u64 = 1 << 48;
@@ -34,23 +35,36 @@ pub(crate) struct RawRecord {
     version: ProtocolVersion,
     epoch: u16,
     pub(crate) sequence: u64,
+    // 只有 tls12_cid 的記錄有（RFC 9146 第 4 節）
+    connection_id: Vec<u8>,
     pub(crate) body: Vec<u8>,
 }
 
 impl RawRecord {
     // 取出資料包開頭的一筆；剩下的不成一筆時是 None
-    pub(crate) fn split_from(datagram: &[u8]) -> Option<(Self, &[u8])> {
-        let (header, rest) = datagram.split_first_chunk::<HEADER_LEN>()?;
-        let [content_type, major, minor, e0, e1, s @ .., l0, l1] = *header;
-        let (body, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes([l0, l1])))?;
+    //
+    // connection ID 沒有自己的長度，所以要先知道自己要對方帶多長的
+    pub(crate) fn split_from(datagram: &[u8], id_len: usize) -> Option<(Self, &[u8])> {
+        let (header, rest) = datagram.split_first_chunk::<{ HEADER_LEN - 2 }>()?;
+        let [content_type, major, minor, e0, e1, s @ ..] = *header;
+        let content_type = ContentType::from_u8(content_type);
+        let id_len = if content_type == ContentType::TLS12_CID {
+            id_len
+        } else {
+            0
+        };
+        let (connection_id, rest) = rest.split_at_checked(id_len)?;
+        let (len, rest) = rest.split_first_chunk()?;
+        let (body, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
         let sequence = s
             .iter()
             .fold(0, |value, &byte| value << 8 | u64::from(byte));
         let record = Self {
-            content_type: ContentType::from_u8(content_type),
+            content_type,
             version: ProtocolVersion::from_be_bytes([major, minor]),
             epoch: u16::from_be_bytes([e0, e1]),
             sequence,
+            connection_id: connection_id.to_vec(),
             body: body.to_vec(),
         };
         Some((record, rest))
@@ -68,11 +82,13 @@ pub(crate) fn put_header(
     version: ProtocolVersion,
     // 前 16 位元是 epoch
     sequence: u64,
+    connection_id: &[u8],
     len: usize,
 ) {
     out.push(content_type.as_u8());
     out.extend(version.to_be_bytes());
     out.extend(sequence.to_be_bytes());
+    out.extend_from_slice(connection_id);
     out.extend((len as u16).to_be_bytes());
 }
 
@@ -100,6 +116,11 @@ pub(crate) struct DtlsRecords<T> {
     sequences: [u64; 2],
     // 用戶端還不知道伺服器支援什麼，第一則 ClientHello 的記錄填 DTLS 1.0，和 Bouncy Castle 相同
     initial: bool,
+    // 對方與自己加密的記錄各自帶著的編號；空的就用一般的格式
+    local_id: Vec<u8>,
+    peer_id: Vec<u8>,
+    // 用戶端提了，伺服器還沒有回答
+    id_offered: bool,
 }
 
 impl<T> DtlsRecords<T> {
@@ -115,12 +136,30 @@ impl<T> DtlsRecords<T> {
             write_cipher: None,
             sequences: [0; 2],
             initial: is_client,
+            local_id: Vec::new(),
+            peer_id: Vec::new(),
+            id_offered: false,
         }
     }
 
     // 回應以 cookie 驗證過的 ClientHello 時，序號由它的接下去（RFC 6347 第 4.2.1 節）
     pub(crate) fn set_plain_sequence(&mut self, sequence: u64) {
         self.sequences[0] = sequence;
+    }
+
+    pub(crate) fn set_offered_connection_id(&mut self, id: Vec<u8>) {
+        self.local_id = id;
+        self.id_offered = true;
+    }
+
+    pub(crate) fn set_connection_ids(&mut self, local: Vec<u8>, peer: Vec<u8>) {
+        self.local_id = local;
+        self.peer_id = peer;
+        self.id_offered = false;
+    }
+
+    pub(crate) fn local_connection_id(&self) -> Option<&[u8]> {
+        Some(self.local_id.as_slice()).filter(|id| !id.is_empty())
     }
 
     pub(crate) fn transport(&self) -> &T {
@@ -137,6 +176,10 @@ impl<T> DtlsRecords<T> {
 
     pub(crate) fn set_read_cipher(&mut self, cipher: RecordCipher) {
         self.read_cipher = Some(cipher);
+        // 到這裡還沒有回答，就是伺服器不支援
+        if self.id_offered {
+            self.set_connection_ids(Vec::new(), Vec::new());
+        }
     }
 
     pub(crate) fn set_write_cipher(&mut self, cipher: RecordCipher) {
@@ -158,10 +201,18 @@ impl<T> DtlsRecords<T> {
         }
     }
 
+    // 帶著編號的記錄，真正的類型在密文裡
+    fn inner_type_len(&self) -> usize {
+        usize::from(!self.peer_id.is_empty())
+    }
+
     fn overhead(&self, epoch: Epoch) -> usize {
         let cipher = match epoch {
             Epoch::Plain => 0,
-            Epoch::Protected => self.write_cipher.as_ref().map_or(0, RecordCipher::overhead),
+            Epoch::Protected => {
+                let cipher = self.write_cipher.as_ref().map_or(0, RecordCipher::overhead);
+                cipher + self.peer_id.len() + self.inner_type_len()
+            }
         };
         HEADER_LEN + cipher
     }
@@ -173,7 +224,7 @@ impl<T> DtlsRecords<T> {
             return Some(record);
         }
         // 剩下的不成一筆記錄就整個丟掉
-        let split = RawRecord::split_from(&self.incoming[self.unread.clone()]);
+        let split = RawRecord::split_from(&self.incoming[self.unread.clone()], self.local_id.len());
         let rest = split.as_ref().map_or(0, |(_, rest)| rest.len());
         self.unread.start = self.unread.end - rest;
         split.map(|(record, _)| record)
@@ -208,10 +259,20 @@ impl<T> DtlsRecords<T> {
         if self.window.is_replay(record.sequence) {
             return None;
         }
+        // 說好要帶編號的就一定要帶，也不能是別的；沒說好的不會有 tls12_cid（RFC 9146 第 3 節）
+        let has_id = content_type == ContentType::TLS12_CID;
+        if has_id == self.local_id.is_empty() || record.connection_id != self.local_id {
+            return None;
+        }
         let sequence = MAX_SEQUENCE | record.sequence;
-        let payload = cipher
-            .open_12(VERSION, sequence, content_type, &record.body)
-            .ok()?;
+        let (content_type, payload) = if has_id {
+            cipher.open_cid(sequence, &self.local_id, &record.body)
+        } else {
+            cipher
+                .open_12(VERSION, sequence, content_type, &record.body)
+                .map(|payload| (content_type, payload))
+        }
+        .ok()?;
         self.window.accept(record.sequence);
         Some(DtlsRecord {
             content_type,
@@ -272,13 +333,14 @@ impl<T: DatagramTransport> DtlsRecords<T> {
         content_type: ContentType,
         content: &[u8],
     ) -> Result<(), TlsError> {
+        let overhead = self.overhead(epoch) - HEADER_LEN;
         let next = &mut self.sequences[epoch as usize];
         let sequence = *next;
         if sequence >= MAX_SEQUENCE {
             return Err(TlsError::internal("record sequence number exhausted"));
         }
         *next += 1;
-        let len = content.len() + self.overhead(epoch) - HEADER_LEN;
+        let len = content.len() + overhead;
         match (epoch, &self.write_cipher) {
             (Epoch::Plain, _) => {
                 let version = if self.initial {
@@ -286,13 +348,40 @@ impl<T: DatagramTransport> DtlsRecords<T> {
                 } else {
                     VERSION
                 };
-                put_header(&mut self.outgoing, content_type, version, sequence, len);
+                put_header(
+                    &mut self.outgoing,
+                    content_type,
+                    version,
+                    sequence,
+                    &[],
+                    len,
+                );
                 self.outgoing.extend_from_slice(content);
                 Ok(())
             }
             (Epoch::Protected, Some(cipher)) => {
                 let sequence = MAX_SEQUENCE | sequence;
-                put_header(&mut self.outgoing, content_type, VERSION, sequence, len);
+                let id = &self.peer_id;
+                if !id.is_empty() {
+                    let len = len - id.len();
+                    let outer = ContentType::TLS12_CID;
+                    put_header(&mut self.outgoing, outer, VERSION, sequence, id, len);
+                    return cipher.seal_cid(
+                        sequence,
+                        id,
+                        content_type,
+                        content,
+                        &mut self.outgoing,
+                    );
+                }
+                put_header(
+                    &mut self.outgoing,
+                    content_type,
+                    VERSION,
+                    sequence,
+                    &[],
+                    len,
+                );
                 cipher.seal_12(VERSION, sequence, content_type, content, &mut self.outgoing)
             }
             (Epoch::Protected, None) => Err(TlsError::internal("no key to write with")),

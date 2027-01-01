@@ -18,6 +18,8 @@ use crate::support::{
     server_params,
 };
 
+mod extensions;
+
 const P256: Key = Key::Ec("secp256r1");
 const DTLS: ProtocolVersion = ProtocolVersion::DTLS_1_2;
 const RESEND: Duration = Duration::from_millis(40);
@@ -182,6 +184,8 @@ fn echo(
             }
             assert!(Instant::now() < deadline, "no echo");
         }
+        // 結束的通知不重送，所以不能弄丟
+        client.get_mut().network = Box::new(|datagram| vec![datagram]);
         client.close().unwrap();
         (client, server.join().unwrap())
     })

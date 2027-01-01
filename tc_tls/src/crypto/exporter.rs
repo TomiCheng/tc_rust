@@ -18,6 +18,17 @@ pub(crate) enum Exporter {
 }
 
 impl Exporter {
+    // 匯出的值是否專屬於這條連線
+    pub(crate) fn is_unique(&self) -> bool {
+        match self {
+            Self::Tls13(_) => true,
+            Self::Tls12 {
+                extended_master_secret,
+                ..
+            } => *extended_master_secret,
+        }
+    }
+
     pub(crate) fn export(
         &self,
         crypto: &TlsCrypto,
@@ -37,11 +48,11 @@ impl Exporter {
                 master_secret,
                 client_random,
                 server_random,
-                extended_master_secret,
+                ..
             } => {
                 // 沒有 RFC 7627，兩條連線可以有同樣的 master secret，匯出的值就不專屬於這條連線；
                 // Bouncy Castle 同樣拒絕
-                if !extended_master_secret {
+                if !self.is_unique() {
                     return Err(TlsError::internal(
                         "cannot export keying material without extended_master_secret",
                     ));

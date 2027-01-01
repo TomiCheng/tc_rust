@@ -6,7 +6,7 @@ use super::post_handshake::{PostHandshake, ServerAuthentication};
 use super::server13::{queue_ticket, read_client_authentication};
 use super::session::Session;
 use crate::crypto::{KeySchedule, RecordCipher, Secret, finished_verify_data, traffic_cipher};
-use crate::protocol::{AlertDescription, HandshakeType};
+use crate::protocol::{AlertDescription, CertificateType, HandshakeType};
 use crate::{TlsError, TlsServerParams};
 
 // 收得下的早期資料還剩多少，與它結束之後要換上的握手金鑰
@@ -21,8 +21,10 @@ pub(crate) struct Unfinished {
     pub(super) early_data: Option<EarlyData>,
     pub(super) schedule: KeySchedule,
     pub(super) client_secret: Secret,
-    // 以憑證驗證的握手才能要求用戶端憑證（RFC 8446 第 4.3.2 節）
-    pub(super) requested_certificate: bool,
+    // 已經要求用戶端以哪一種憑證證明身分
+    pub(super) requested_type: Option<CertificateType>,
+    // 協商出來的種類，握手後的要求也用它
+    pub(super) client_type: Option<CertificateType>,
     // 這次恢復用掉的 ticket
     pub(super) used_ticket: Option<Vec<u8>>,
     pub(super) takes_tickets: bool,
@@ -77,8 +79,8 @@ impl Unfinished {
         let crypto = settings.crypto();
         let suite = session.suite;
         let hash = suite.hash;
-        if self.requested_certificate {
-            session.peer.certificates = read_client_authentication(layer, params, hash).await?;
+        if let Some(kind) = self.requested_type {
+            session.peer.identity = read_client_authentication(layer, params, hash, kind).await?;
         }
         let message = layer.expect_message(HandshakeType::FINISHED, true).await?;
         let transcript_hash = layer.transcript_hash(crypto, hash)?;
@@ -106,10 +108,13 @@ impl Unfinished {
         session.post_handshake = params
             .post_handshake_verifier()
             .filter(|_| self.allows_post_handshake)
-            .map(|verifier| {
+            .zip(self.client_type)
+            .filter(|(verifier, kind)| verifier.certificate_types().contains(kind))
+            .map(|(verifier, kind)| {
                 PostHandshake::Server(ServerAuthentication::new(
                     settings.clone(),
                     verifier.clone(),
+                    kind,
                     transcript,
                 ))
             });
@@ -165,7 +170,7 @@ mod tests {
 
             let key = ClientSessionKey {
                 server_name: "localhost".to_owned(),
-                client_certificate: None,
+                client_identity: None,
                 dtls: false,
             };
             let mut session = Arc::into_inner(sessions.take_tls13(&key).unwrap()).unwrap();

@@ -125,6 +125,7 @@ impl DtlsVerifier {
             ContentType::HANDSHAKE,
             version,
             sequence,
+            &[],
             message.len(),
         );
         reply.extend(message);
@@ -142,7 +143,7 @@ struct Hello {
 
 impl Hello {
     fn parse(datagram: &[u8]) -> Option<Self> {
-        let (record, _) = RawRecord::split_from(datagram)?;
+        let (record, _) = RawRecord::split_from(datagram, 0)?;
         if !record.is_plain() || record.content_type != ContentType::HANDSHAKE {
             return None;
         }

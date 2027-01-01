@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
 
+use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_x509::cert::X509Certificate;
 
 use super::TlsStream;
@@ -124,6 +125,13 @@ impl<S> TlsEarlyStream<'_, S> {
         } else {
             &[]
         }
+    }
+
+    /// 早期資料所屬的 session 當初的用戶端原始公鑰，恢復時重新驗證過；沒有接受早期資料時是 `None`。常數時間。
+    pub fn peer_raw_public_key(&self) -> Option<&SubjectPublicKeyInfo> {
+        self.stream
+            .peer_raw_public_key()
+            .filter(|_| self.is_early_data_accepted())
     }
 
     /// 早期資料所屬的 session 當初用的預先共享金鑰的名稱；沒有接受早期資料時是 `None`。常數時間。

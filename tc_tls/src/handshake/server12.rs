@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use super::certificates::verify_signed;
 use super::channel::Channel;
+use super::dtls_extensions::answer_dtls_extensions;
 use super::extensions::Extensions;
 use super::messages::{
     DOWNGRADE_TO_TLS12, ServerHello, ServerKeyExchange, SignedData, decode_certificates,
@@ -16,6 +17,7 @@ use crate::crypto::{
     CipherSuiteInfo, EphemeralKey, Secret, SuiteAuthentication, is_tls12_group, master_secret,
     psk_pre_master_secret, sign,
 };
+use crate::identity::Identity;
 use crate::protocol::{
     ClientHelloExtension, ExtensionType, HandshakeType, NamedGroup, SignatureScheme,
 };
@@ -103,13 +105,30 @@ pub(super) async fn accept12(
     // 用戶端要求，選中的身分也有，才附上 OCSP 回應；ServerHello 裡先說一聲（RFC 6066 第 8 節）
     let ocsp_response = match &authentication {
         Some((Authentication::Certificate(credentials, _), _)) => credentials
-            .ocsp_response()
+            .stapled_response()
             .filter(|_| offer.wants_ocsp_response()),
         _ => None,
     };
     if ocsp_response.is_some() {
         extensions.push(ExtensionType::STATUS_REQUEST, Vec::new());
     }
+    // 以 PSK 驗證或恢復時都不交換憑證（RFC 4279 第 2 節）
+    let own_identity = match &authentication {
+        Some((Authentication::Certificate(credentials, _), _)) => Some(credentials.identity()),
+        _ => None,
+    };
+    let verifier = params.client_verifier().filter(|_| own_identity.is_some());
+    let client_type = match verifier {
+        Some(verifier) => offer
+            .select_client_certificate_type(verifier, params.is_client_certificate_required())?,
+        None => None,
+    };
+    offer.answer_certificate_types(
+        client_type,
+        own_identity.map(Identity::certificate_type),
+        &mut extensions,
+    );
+    let srtp_profile = answer_dtls_extensions(layer, settings, offer, &mut extensions)?;
     let answer = ServerHello {
         legacy_version: layer.version(),
         random: server_random,
@@ -133,7 +152,7 @@ pub(super) async fn accept12(
             server_random,
         };
         let keys = secrets.keys()?;
-        secrets.send_finished(layer, false, keys.server_write)?;
+        let first_finished = secrets.send_finished(layer, false, keys.server_write)?;
         secrets
             .read_finished(layer, true, keys.client_write)
             .await?;
@@ -145,7 +164,7 @@ pub(super) async fn accept12(
             protocol,
             server_name,
             peer: Peer {
-                certificates: session.peer_certificates.clone(),
+                identity: session.peer_identity.clone(),
                 psk_identity: session.psk_identity.clone(),
                 resumed: true,
                 ..Peer::default()
@@ -156,6 +175,9 @@ pub(super) async fn accept12(
             cached: params.sessions().map(cached),
             post_handshake: None,
             early_data_accepted: false,
+            own_certificate: session.own_certificate.clone(),
+            first_finished: Some(first_finished),
+            srtp_profile,
             is_client: false,
         });
     };
@@ -166,7 +188,7 @@ pub(super) async fn accept12(
     let mut body = Vec::new();
     match authentication {
         Authentication::Certificate(credentials, scheme) => {
-            let chain = encode_certificates(credentials.chain())?;
+            let chain = encode_certificates(credentials.identity())?;
             layer.queue_message(HandshakeType::CERTIFICATE, &chain)?;
             if let Some(response) = ocsp_response {
                 let status = encode_ocsp_response(response)?;
@@ -183,12 +205,7 @@ pub(super) async fn accept12(
         }
     }
     layer.queue_message(HandshakeType::SERVER_KEY_EXCHANGE, &body)?;
-    // 以 PSK 驗證時不要求憑證（RFC 4279 第 2 節）
-    let verifier = match authentication {
-        Authentication::Certificate(..) => params.client_verifier(),
-        Authentication::PreSharedKey(_) => None,
-    };
-    if verifier.is_some() {
+    if client_type.is_some() {
         let mut body = CLIENT_CERTIFICATE_TYPES.to_vec();
         body.extend(encode_schemes(&settings.tls12_signature_schemes())?);
         put_vec16(&mut body, &[])?;
@@ -199,11 +216,11 @@ pub(super) async fn accept12(
 
     // 用戶端的憑證與金鑰交換
     let mut peer = Peer::default();
-    if let Some(verifier) = verifier {
+    if let (Some(verifier), Some(client_type)) = (verifier, client_type) {
         let message = layer.expect_message(HandshakeType::CERTIFICATE).await?;
-        peer.certificates = decode_certificates(message.body())?;
-        if !peer.certificates.is_empty() {
-            verifier.verify_client_certificate(&peer.certificates)?;
+        peer.identity = decode_certificates(message.body(), client_type)?;
+        if !peer.identity.is_empty() {
+            peer.identity.verify_client(verifier)?;
         } else if params.is_client_certificate_required() {
             return Err(TlsError::failure("the client sent no certificate"));
         }
@@ -245,20 +262,21 @@ pub(super) async fn accept12(
         client_random,
         server_random,
     };
-    if let Some(certificate) = peer.certificates.first() {
+    if let Some(public_key) = peer.identity.public_key() {
         let message = layer
             .expect_message(HandshakeType::CERTIFICATE_VERIFY)
             .await?;
         let signed = SignedData::decode(message.body())?;
-        verify_signed(settings, certificate, &signed, false, layer.transcript())?;
+        verify_signed(settings, public_key, &signed, false, layer.transcript())?;
         layer.record_message(&message);
     }
 
     // 換上金鑰，互換 Finished
     let keys = secrets.keys()?;
-    secrets
+    let first_finished = secrets
         .read_finished(layer, true, keys.client_write)
         .await?;
+    let own_certificate = own_identity.and_then(|identity| identity.chain().first().cloned());
     let sessions = params.sessions().filter(|_| !session_id.is_empty());
     // 用戶端一收到 Finished 就可能再連進來，所以先存
     if let Some(sessions) = sessions {
@@ -272,7 +290,8 @@ pub(super) async fn accept12(
             max_early_data: 0,
             protocol: None,
             server_name: server_name.clone(),
-            peer_certificates: peer.certificates.clone(),
+            peer_identity: peer.identity.clone(),
+            own_certificate: own_certificate.clone(),
             ocsp_response: None,
             psk_identity: peer.psk_identity.clone(),
             created: Instant::now(),
@@ -295,6 +314,9 @@ pub(super) async fn accept12(
         cached: sessions.map(cached),
         post_handshake: None,
         early_data_accepted: false,
+        own_certificate,
+        first_finished: Some(first_finished),
+        srtp_profile,
         is_client: false,
     })
 }
@@ -344,9 +366,7 @@ fn select_suite<'p>(
             };
             Some((suite, authentication))
         })
-        .ok_or(TlsError::failure(
-            "no common cipher suite and signature algorithm",
-        ))
+        .ok_or_else(|| offer.no_credentials(params))
 }
 
 // 用戶端以擴充或 SCSV 表示支援 RFC 5746；兩者皆無就拒絕，和 Bouncy Castle 的預設相同

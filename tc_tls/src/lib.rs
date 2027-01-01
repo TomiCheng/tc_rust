@@ -18,6 +18,11 @@
 //!
 //! 除了傳輸不同，設定、憑證、PSK 與 session 的恢復都和 TLS 1.2 相同；TLS 與 DTLS 的 session 不互通。
 //!
+//! 位址會變的對方可以用 connection ID（RFC 9146）辨認，以 [`TlsSettings::with_dtls_connection_id`] 開啟。
+//! 這裡只負責在記錄上加減與檢查它；依它找出連線、換掉送出的位址，是 [`DatagramTransport`] 的事。
+//! [`TlsSettings::with_srtp_protection_profiles`] 協商 SRTP（RFC 5764）的參數，金鑰以
+//! [`DtlsTransport::export_keying_material`] 取得；SRTP 封包本身不在這裡處理。
+//!
 //! # 支援範圍
 //!
 //! 只有以 AEAD 加密並有前向保密的 cipher suite：TLS 1.3 的五個，與 (D)TLS 1.2 以 ECDHE 搭配 ECDSA、
@@ -29,7 +34,8 @@
 //! 預設不提、要在 [`TlsSettings`] 自己列出來的有：Brainpool 的三條曲線（RFC 7027 與 8734）、國密的 SM2 與
 //! SM4（RFC 8998，只有 TLS 1.3），以及 SLH-DSA。
 //!
-//! 身分以憑證或 [`PreSharedKey`] 證明。[`TlsClientSessions`] 與 [`TlsServerSessions`] 讓之後的連線
+//! 身分以憑證、原始公鑰（RFC 7250）或 [`PreSharedKey`] 證明。原始公鑰沒有簽發者可以查，對方的以
+//! [`RawPublicKeyVerifier`] 列出，自己的以 [`TlsCredentials::from_raw_public_key`] 設定。[`TlsClientSessions`] 與 [`TlsServerSessions`] 讓之後的連線
 //! 恢復 session：TLS 1.3 用 ticket，TLS 1.2 用 session ID，用戶端另外支援 RFC 5077 的 ticket。
 //! TLS 1.3 恢復時一律再做一次 ECDHE；TLS 1.2 的恢復沿用原本的 master secret，沒有新的前向保密。
 //!
@@ -43,23 +49,26 @@
 //! [`TlsStream::accept_early`] 讓伺服器在握手完成之前就處理。早期資料沒有前向保密，也可能被重複執行，
 //! 使用前先看 [`TlsEarlyStream`]。外部的預先共享金鑰本身不能帶早期資料，由它建立的 session 可以。
 //!
+//! 上層的驗證可以用 [`ChannelBinding`] 綁定到這條連線。
+//!
 //! 沒有 SSL 3.0 到 TLS 1.1、DTLS 1.0 與 1.3、CBC 與 RSA 金鑰傳輸、不含 ECDHE 的 PSK、SRP、
 //! 重新協商、`status_request_v2`、早期資料的 exporter、
-//! DTLS 的 connection ID、SRTP 金鑰協商（`use_srtp`）與 heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
+//! heartbeat，以及 ML-DSA 與傳統演算法合成的簽章。
 //!
 //! # 側通道
 //!
 //! 秘密的運算都交給 `tc_algo`，Finished、PSK 的 binder 與 DTLS 的 cookie 以常數時間比對。下面幾項攔不住：
 //!
 //! - 記錄的長度與時間點看得出應用資料的長度與節奏；送出的記錄不補零。
-//! - DTLS 的資料包看得出握手訊息的長度、分段與重送的時間；丟掉偽造資料包的時間看得出解密是否成功。
-//! - 收到 TLS 1.3 記錄時，去掉補零的時間隨補零的長度而變。
+//! - DTLS 的資料包看得出握手訊息的長度、分段與重送的時間，connection ID 則讓換了位址的連線仍認得出是同一條；丟掉偽造資料包的時間看得出解密是否成功。
+//! - 收到 TLS 1.3 或帶 connection ID 的記錄時，去掉補零的時間隨補零的長度而變。
 //! - 查 session 與預先共享金鑰的時間，看得出名稱是否存在；TLS 1.3 的警示也看得出來。
 //! - 伺服器是否接受早期資料，看得出 ticket 是否已經用過。
 //! - ML-DSA 的簽章要重試幾次隨秘密而變，簽章的時間看得出次數；每次簽章都混入新的亂數。
 //! - 協商、憑證與簽章驗證的時間隨公開的內容而變。
 //! - 演算法工廠取得的參數與輸出有些是一般的 `Vec`，不保證清除。
 
+mod channel_binding;
 mod cipher_suite;
 mod client_hello;
 mod codec;
@@ -67,6 +76,7 @@ mod crypto;
 mod dtls_records;
 mod error;
 mod handshake;
+mod identity;
 mod pre_shared_key;
 pub mod protocol;
 mod protocol_version;
@@ -80,6 +90,7 @@ mod traits;
 mod transport;
 mod verifier;
 
+pub use channel_binding::ChannelBinding;
 pub use cipher_suite::CipherSuite;
 pub use client_hello::ClientHello;
 pub use crypto::TlsCrypto;
@@ -96,4 +107,4 @@ pub use transport::{
     DatagramTransport, DtlsRequest, DtlsTransport, DtlsVerification, DtlsVerifier, TlsBuffer,
     TlsEarlyStream, TlsHandshake, TlsListener, TlsStream,
 };
-pub use verifier::{CertificateVerifier, PkixCertificateVerifier};
+pub use verifier::{CertificateVerifier, PkixCertificateVerifier, RawPublicKeyVerifier};

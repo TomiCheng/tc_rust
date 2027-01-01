@@ -12,6 +12,7 @@ chrono = { version = "0.4.38", default-features = false, features = ["clock"] }
 tc_algo = { version = "0.1.0", features = ["aes", "chacha-aead", "cfrg-curves", "ec-agreement", "ec-signer", "fp-curve", "fp-custom", "kdf", "macs", "ml-dsa", "ml-kem", "rsa", "sha", "slh-dsa", "sm2", "sm3", "sm4"] }
 tc_asn1 = { version = "0.3.0" }
 tc_asn1_ocsp = { version = "0.1.0", path = "../asn1/tc_asn1_ocsp" }
+tc_asn1_pkcs = "0.1.0"
 tc_asn1_x500 = { version = "0.3.0" }
 tc_asn1_x509 = { version = "0.3.0", features = ["chrono"] }
 tc_constant_time = "0.1.0"

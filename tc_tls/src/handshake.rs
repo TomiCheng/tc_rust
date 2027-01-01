@@ -1,8 +1,10 @@
+mod certificate_types;
 mod certificates;
 mod channel;
 mod client;
 mod client12;
 mod client13;
+mod dtls_extensions;
 mod dtls_layer;
 mod extensions;
 mod handshake_layer;

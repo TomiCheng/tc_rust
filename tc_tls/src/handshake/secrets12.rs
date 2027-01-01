@@ -38,31 +38,33 @@ impl Secrets12<'_> {
         )
     }
 
-    // 換上寫入金鑰並送出 Finished
+    // 換上寫入金鑰並送出 Finished，回傳它的內容
     pub(super) fn send_finished(
         &self,
         layer: &mut impl Channel,
         from_client: bool,
         cipher: RecordCipher,
-    ) -> Result<(), TlsError> {
+    ) -> Result<Secret, TlsError> {
         layer.start_writing(cipher)?;
         let verify_data = self.verify_data(layer, from_client)?;
         layer.queue_message(HandshakeType::FINISHED, &verify_data)?;
-        layer.flush()
+        layer.flush()?;
+        Ok(verify_data)
     }
 
-    // 換上讀取金鑰並驗證對方的 Finished
+    // 換上讀取金鑰並驗證對方的 Finished，回傳它的內容
     pub(super) async fn read_finished(
         &self,
         layer: &mut impl Channel,
         from_client: bool,
         cipher: RecordCipher,
-    ) -> Result<(), TlsError> {
+    ) -> Result<Secret, TlsError> {
         layer.start_reading(cipher).await?;
         let message = layer.expect_message(HandshakeType::FINISHED).await?;
-        check_finished(&message, &self.verify_data(layer, from_client)?)?;
+        let verify_data = self.verify_data(layer, from_client)?;
+        check_finished(&message, &verify_data)?;
         layer.record_message(&message);
-        Ok(())
+        Ok(verify_data)
     }
 
     // 存進快取用的複本

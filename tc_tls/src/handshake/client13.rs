@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
+use super::certificate_types::CertificateTypes;
 use super::certificates::{
     check_finished, queue_client_authentication_13, read_certificate_verify_13,
 };
@@ -16,8 +17,10 @@ use crate::codec::Reader;
 use crate::crypto::{
     CipherSuiteInfo, Exporter, KeySchedule, SignedBy, TlsHash, finished_verify_data, traffic_cipher,
 };
-use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, NamedGroup, ProtocolName};
-use crate::{ProtocolVersion, TlsClientParams, TlsError, TlsSettings};
+use crate::protocol::{
+    AlertDescription, CertificateType, ExtensionType, HandshakeType, NamedGroup, ProtocolName,
+};
+use crate::{ClientHello, ProtocolVersion, TlsClientParams, TlsError, TlsSettings};
 
 const UNEXPECTED_CONTEXT: TlsError = TlsError::illegal("unexpected certificate request context");
 
@@ -89,8 +92,8 @@ pub(super) async fn connect13<S: Read + Write>(
     let message = layer
         .expect_message(HandshakeType::ENCRYPTED_EXTENSIONS, true)
         .await?;
-    let (protocol, early_data_accepted) =
-        read_encrypted_extensions(message.body(), &offered, settings)?;
+    let (protocol, types, early_data_accepted) =
+        read_encrypted_extensions(message.body(), &offered, &state.hello, settings)?;
     layer.record_message(&message);
     // 接受時，以早期的金鑰寫到 EndOfEarlyData 為止；否則那些資料作廢，現在就換
     if early_data_accepted {
@@ -122,14 +125,17 @@ pub(super) async fn connect13<S: Read + Write>(
         ),
         Some(ClientPsk::Ticket(session)) => (
             Peer {
-                certificates: session.peer_certificates.clone(),
+                identity: session.peer_identity.clone(),
                 ocsp_response: session.ocsp_response.clone(),
                 psk_identity: session.psk_identity.clone(),
                 resumed: true,
             },
             None,
         ),
-        None => read_server_authentication(layer, state.params, hash, ocsp_requested).await?,
+        None => {
+            let kind = types.server;
+            read_server_authentication(layer, state.params, hash, kind, ocsp_requested).await?
+        }
     };
 
     let message = layer.expect_message(HandshakeType::FINISHED, true).await?;
@@ -153,7 +159,7 @@ pub(super) async fn connect13<S: Read + Write>(
         layer.records_mut().set_write_cipher(cipher);
     }
     if let Some(request) = requested {
-        let credentials = state.params.credentials();
+        let credentials = state.params.credentials_of(types.client);
         queue_client_authentication_13(layer, settings, hash, credentials, &request)?;
     }
     let transcript_hash = layer.transcript_hash(crypto, hash)?;
@@ -179,7 +185,7 @@ pub(super) async fn connect13<S: Read + Write>(
         .then(|| {
             PostHandshake::Client(ClientAuthentication {
                 settings: settings.clone(),
-                credentials: state.params.credentials().cloned(),
+                credentials: state.params.credentials_of(types.client).cloned(),
                 transcript,
             })
         });
@@ -197,6 +203,9 @@ pub(super) async fn connect13<S: Read + Write>(
         cached: None,
         post_handshake,
         early_data_accepted,
+        own_certificate: None,
+        first_finished: None,
+        srtp_profile: None,
         is_client: true,
     })
 }
@@ -226,6 +235,7 @@ async fn read_server_authentication<S: Read>(
     layer: &mut HandshakeLayer<S>,
     params: &TlsClientParams,
     hash: TlsHash,
+    certificate_type: CertificateType,
     ocsp_requested: bool,
 ) -> Result<(Peer, Option<CertificateRequest13>), TlsError> {
     let verifier = params
@@ -244,17 +254,17 @@ async fn read_server_authentication<S: Read>(
         message = layer.next_message(true).await?;
     }
     expect(&message, HandshakeType::CERTIFICATE)?;
-    let certificates = Certificates13::decode(message.body(), ocsp_requested)?;
+    let certificates = Certificates13::decode(message.body(), certificate_type, ocsp_requested)?;
     if !certificates.context.is_empty() {
         return Err(UNEXPECTED_CONTEXT);
     }
     // 伺服器的憑證鏈不可以是空的（RFC 8446 第 4.4.2.4 節）
-    let certificate = certificates
-        .chain
-        .first()
+    let identity = certificates.identity;
+    let public_key = identity
+        .public_key()
         .ok_or(TlsError::decode("the server sent no certificate"))?;
-    verifier.verify_server_certificate(
-        &certificates.chain,
+    identity.verify_server(
+        verifier,
         params.server_name(),
         certificates.ocsp_response.as_deref(),
     )?;
@@ -269,11 +279,11 @@ async fn read_server_authentication<S: Read>(
         settings,
         hash,
         SignedBy::Server,
-        certificate,
+        public_key,
         &message,
     )?;
     let peer = Peer {
-        certificates: certificates.chain,
+        identity,
         ocsp_response: certificates.ocsp_response,
         ..Peer::default()
     };
@@ -288,12 +298,13 @@ pub(super) fn expect(message: &Message, kind: HandshakeType) -> Result<(), TlsEr
     }
 }
 
-// 回傳選定的應用協定，與伺服器是否接受早期資料
+// 回傳選定的應用協定與憑證種類，與伺服器是否接受早期資料
 fn read_encrypted_extensions(
     body: &[u8],
     offered: &[ExtensionType],
+    hello: &ClientHello,
     settings: &TlsSettings,
-) -> Result<(Option<ProtocolName>, bool), TlsError> {
+) -> Result<(Option<ProtocolName>, CertificateTypes, bool), TlsError> {
     let mut reader = Reader::new(body);
     let extensions = Extensions::decode(&mut reader)?;
     reader.finish()?;
@@ -304,13 +315,17 @@ fn read_encrypted_extensions(
             ExtensionType::SUPPORTED_GROUPS,
             ExtensionType::APPLICATION_LAYER_PROTOCOL_NEGOTIATION,
             ExtensionType::EARLY_DATA,
+            ExtensionType::CLIENT_CERTIFICATE_TYPE,
+            ExtensionType::SERVER_CERTIFICATE_TYPE,
         ],
     )?;
     let early_data = extensions.get(ExtensionType::EARLY_DATA);
     if early_data.is_some_and(|data| !data.is_empty()) {
         return Err(TlsError::decode("early_data is not empty"));
     }
-    Ok((read_protocol(&extensions, settings)?, early_data.is_some()))
+    let protocol = read_protocol(&extensions, settings)?;
+    let types = CertificateTypes::read(&extensions, hello)?;
+    Ok((protocol, types, early_data.is_some()))
 }
 
 // 兩個版本共用：伺服器選的協定必須是提過的

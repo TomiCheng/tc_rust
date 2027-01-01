@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::protocol::CertificateType;
 use crate::{CertificateVerifier, PreSharedKey, TlsClientSessions, TlsCredentials, TlsSettings};
 
 /// 用戶端握手的參數。
@@ -90,6 +91,12 @@ impl TlsClientParams {
 
     pub(crate) fn credentials(&self) -> Option<&TlsCredentials> {
         self.credentials.as_ref()
+    }
+
+    // 協商出來的種類才能出示（RFC 7250）
+    pub(crate) fn credentials_of(&self, kind: CertificateType) -> Option<&TlsCredentials> {
+        self.credentials()
+            .filter(|credentials| credentials.identity().certificate_type() == kind)
     }
 
     pub(crate) fn pre_shared_keys(&self) -> &[PreSharedKey] {

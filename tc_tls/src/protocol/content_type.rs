@@ -9,6 +9,8 @@ impl ContentType {
     pub const ALERT: Self = Self(21);
     pub const HANDSHAKE: Self = Self(22);
     pub const APPLICATION_DATA: Self = Self(23);
+    /// 帶有 connection ID 的 DTLS 1.2 記錄；真正的類型加密在裡面（RFC 9146）。
+    pub const TLS12_CID: Self = Self(25);
 
     /// 由線上的位元組建立。常數時間。
     pub const fn from_u8(id: u8) -> Self {

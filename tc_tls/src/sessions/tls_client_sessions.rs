@@ -8,10 +8,10 @@ const TICKETS_PER_SERVER: usize = 4;
 
 /// 用戶端記住的 session，讓下次連到同一個伺服器時不必重新驗證憑證。
 ///
-/// 放在記憶體裡，以伺服器名稱與用戶端自己的憑證區分，可以由許多連線共用。名稱不含連接埠：同一個名稱上
+/// 放在記憶體裡，以伺服器名稱與用戶端自己的憑證或公鑰區分，可以由許多連線共用。名稱不含連接埠：同一個名稱上
 /// 有不同的服務時，各用一份。
 ///
-/// 恢復時會以當時的設定再驗證一次記下的憑證鏈，因此過期或不再受信任的憑證不能靠恢復繼續使用。
+/// 恢復時會以當時的設定再驗證一次記下的憑證鏈或公鑰，因此過期或不再受信任的不能靠恢復繼續使用。
 /// TLS 1.3 的 ticket 只用一次，避免旁觀者把兩條連線連在一起；TLS 1.2 的 session 會重複使用，
 /// 看得出是同一個用戶端。
 pub struct TlsClientSessions {
@@ -36,7 +36,7 @@ struct Entry {
 pub(crate) struct ClientSessionKey {
     pub(crate) server_name: String,
     // 恢復的連線沿用當初的用戶端身分，換了身分就不能用
-    pub(crate) client_certificate: Option<Vec<u8>>,
+    pub(crate) client_identity: Option<Vec<u8>>,
     // TLS 與 DTLS 的 session 不能互通
     pub(crate) dtls: bool,
 }

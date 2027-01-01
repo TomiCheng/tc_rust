@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tc_x509::cert::X509Certificate;
-
+use super::certificate_types::CertificateTypes;
 use super::certificates::{encode_certificate_verify, select_scheme, verify_signed};
 use super::channel::Channel;
 use super::client::ClientState;
 use super::client13::{expect, read_protocol};
+use super::dtls_extensions::read_dtls_extensions;
 use super::handshake_layer::Message;
 use super::messages::{
     ServerHello, ServerKeyExchange, decode_certificates, decode_ocsp_response, decode_schemes,
@@ -19,7 +19,10 @@ use crate::crypto::{
     CipherSuiteInfo, EphemeralKey, KeyKind, Secret, SuiteAuthentication, is_tls12_group,
     master_secret, psk_pre_master_secret,
 };
-use crate::protocol::{AlertDescription, ExtensionType, HandshakeType, SignatureScheme};
+use crate::identity::Identity;
+use crate::protocol::{
+    AlertDescription, CertificateType, ExtensionType, HandshakeType, SignatureScheme,
+};
 use crate::sessions::{CachedSession, StoredSession};
 use crate::{PreSharedKey, TlsClientParams, TlsError};
 
@@ -40,6 +43,8 @@ pub(super) async fn connect12(
     let server_random = hello.random;
     let extended_master_secret = read_extensions(&state, hello)?;
     let protocol = read_protocol(&hello.extensions, settings)?;
+    let types = CertificateTypes::read(&hello.extensions, &state.hello)?;
+    let srtp_profile = read_dtls_extensions(layer, &state, &hello.extensions)?;
     // TLS 1.2 沒有辦法提出好幾把，只用第一把
     let psk = match suite.authentication {
         SuiteAuthentication::Psk => Some(state.params.pre_shared_keys().first().ok_or(
@@ -49,20 +54,20 @@ pub(super) async fn connect12(
     };
 
     // 伺服器的憑證與金鑰交換；PSK 的 suite 沒有憑證，參數也不簽章
-    let (chain, ocsp_response, message) = match psk {
-        Some(_) => (Vec::new(), None, layer.next_message().await?),
-        None => read_server_certificate(layer, state.params, hello, suite).await?,
+    let (identity, ocsp_response, message) = match psk {
+        Some(_) => (Identity::default(), None, layer.next_message().await?),
+        None => read_server_certificate(layer, state.params, hello, suite, types.server).await?,
     };
     expect(&message, HandshakeType::SERVER_KEY_EXCHANGE)?;
     let exchange = ServerKeyExchange::decode(message.body(), psk.is_some())?;
-    if let (Some(signed), Some(certificate)) = (&exchange.signed, chain.first()) {
+    if let (Some(signed), Some(public_key)) = (&exchange.signed, identity.public_key()) {
         let content = [
             &client_random[..],
             &server_random[..],
             exchange.params.as_slice(),
         ]
         .concat();
-        verify_signed(settings, certificate, signed, false, &content)?;
+        verify_signed(settings, public_key, signed, false, &content)?;
     }
     if !is_tls12_group(exchange.group) || !settings.groups().contains(&exchange.group) {
         return Err(TlsError::illegal(
@@ -87,12 +92,14 @@ pub(super) async fn connect12(
     // 用戶端的憑證與金鑰交換
     let mut signer = None;
     if let Some(accepted) = requested {
-        signer = state.params.credentials().and_then(|credentials| {
+        let credentials = state.params.credentials_of(types.client);
+        signer = credentials.and_then(|credentials| {
             select_scheme(credentials, settings, &accepted, false)
                 .map(|scheme| (credentials, scheme))
         });
-        let chain = signer.map_or(&[][..], |(credentials, _)| credentials.chain());
-        let body = encode_certificates(chain)?;
+        let none = Identity::default();
+        let identity = signer.map_or(&none, |(credentials, _)| credentials.identity());
+        let body = encode_certificates(identity)?;
         layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
     }
     let key = EphemeralKey::generate(crypto, exchange.group)?;
@@ -128,7 +135,7 @@ pub(super) async fn connect12(
 
     // 換上金鑰，互換 Finished
     let keys = secrets.keys()?;
-    secrets.send_finished(layer, true, keys.client_write)?;
+    let first_finished = secrets.send_finished(layer, true, keys.client_write)?;
     let ticket = read_ticket(layer, hello).await?;
     secrets
         .read_finished(layer, false, keys.server_write)
@@ -136,7 +143,7 @@ pub(super) async fn connect12(
     layer.clear_transcript();
 
     let peer = Peer {
-        certificates: chain,
+        identity,
         ocsp_response,
         psk_identity: psk.map(|psk: &PreSharedKey| psk.identity().to_vec()),
         resumed: false,
@@ -159,7 +166,8 @@ pub(super) async fn connect12(
                 max_early_data: 0,
                 protocol: None,
                 server_name: None,
-                peer_certificates: peer.certificates.clone(),
+                peer_identity: peer.identity.clone(),
+                own_certificate: None,
                 ocsp_response: peer.ocsp_response.clone(),
                 psk_identity: peer.psk_identity.clone(),
                 created: Instant::now(),
@@ -182,6 +190,9 @@ pub(super) async fn connect12(
         cached,
         post_handshake: None,
         early_data_accepted: false,
+        own_certificate: None,
+        first_finished: Some(first_finished),
+        srtp_profile,
         is_client: true,
     })
 }
@@ -209,6 +220,7 @@ pub(super) async fn resume12(
         ));
     }
     let protocol = read_protocol(&hello.extensions, settings)?;
+    let srtp_profile = read_dtls_extensions(layer, &state, &hello.extensions)?;
 
     let secrets = Secrets12 {
         crypto: settings.crypto(),
@@ -219,7 +231,7 @@ pub(super) async fn resume12(
     };
     let keys = secrets.keys()?;
     let ticket = read_ticket(layer, hello).await?;
-    secrets
+    let first_finished = secrets
         .read_finished(layer, false, keys.server_write)
         .await?;
     secrets.send_finished(layer, true, keys.client_write)?;
@@ -227,7 +239,7 @@ pub(super) async fn resume12(
 
     // 伺服器可以順便換一張 ticket；沒有換就繼續用原來的
     let peer = Peer {
-        certificates: session.peer_certificates.clone(),
+        identity: session.peer_identity.clone(),
         ocsp_response: session.ocsp_response.clone(),
         psk_identity: session.psk_identity.clone(),
         resumed: true,
@@ -243,7 +255,8 @@ pub(super) async fn resume12(
             max_early_data: 0,
             protocol: None,
             server_name: None,
-            peer_certificates: peer.certificates.clone(),
+            peer_identity: peer.identity.clone(),
+            own_certificate: None,
             ocsp_response: peer.ocsp_response.clone(),
             psk_identity: peer.psk_identity.clone(),
             created: Instant::now(),
@@ -269,25 +282,29 @@ pub(super) async fn resume12(
         cached,
         post_handshake: None,
         early_data_accepted: false,
+        own_certificate: None,
+        first_finished: Some(first_finished),
+        srtp_profile,
         is_client: true,
     })
 }
 
-// 伺服器的憑證鏈與 OCSP 回應，以及緊接在後的 ServerKeyExchange
-type ServerCertificate = (Vec<X509Certificate>, Option<Vec<u8>>, Message);
+// 伺服器的身分與 OCSP 回應，以及緊接在後的 ServerKeyExchange
+type ServerCertificate = (Identity, Option<Vec<u8>>, Message);
 
 async fn read_server_certificate(
     layer: &mut impl Channel,
     params: &TlsClientParams,
     hello: &ServerHello,
     suite: &CipherSuiteInfo,
+    certificate_type: CertificateType,
 ) -> Result<ServerCertificate, TlsError> {
     let message = layer.expect_message(HandshakeType::CERTIFICATE).await?;
-    let chain = decode_certificates(message.body())?;
-    let certificate = chain
-        .first()
+    let identity = decode_certificates(message.body(), certificate_type)?;
+    let public_key = identity
+        .public_key()
         .ok_or(TlsError::decode("the server sent no certificate"))?;
-    let kind = KeyKind::of(certificate.subject_public_key_info());
+    let kind = KeyKind::of(public_key);
     if !kind.is_some_and(|kind| suits(kind, suite.authentication)) {
         return Err(TlsError::fatal(
             AlertDescription::UNSUPPORTED_CERTIFICATE,
@@ -304,11 +321,11 @@ async fn read_server_certificate(
         layer.record_message(&message);
         message = layer.next_message().await?;
     }
-    params
+    let verifier = params
         .verifier()
-        .ok_or(TlsError::internal("no certificate verifier"))?
-        .verify_server_certificate(&chain, params.server_name(), ocsp_response.as_deref())?;
-    Ok((chain, ocsp_response, message))
+        .ok_or(TlsError::internal("no certificate verifier"))?;
+    identity.verify_server(verifier, params.server_name(), ocsp_response.as_deref())?;
+    Ok((identity, ocsp_response, message))
 }
 
 // 伺服器在 ServerHello 說會給 ticket 時，它在 change_cipher_spec 之前；空的表示改變主意
@@ -359,6 +376,10 @@ fn read_extensions(state: &ClientState<'_>, hello: &ServerHello) -> Result<bool,
             ExtensionType::RENEGOTIATION_INFO,
             ExtensionType::SESSION_TICKET,
             ExtensionType::STATUS_REQUEST,
+            ExtensionType::CLIENT_CERTIFICATE_TYPE,
+            ExtensionType::SERVER_CERTIFICATE_TYPE,
+            ExtensionType::USE_SRTP,
+            ExtensionType::CONNECTION_ID,
         ],
     )?;
     let status_request = hello.extensions.get(ExtensionType::STATUS_REQUEST);

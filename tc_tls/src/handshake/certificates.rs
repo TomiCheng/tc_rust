@@ -1,12 +1,13 @@
 use std::io::Write;
 
-use tc_x509::cert::X509Certificate;
+use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 
 use super::handshake_layer::{HandshakeLayer, Message};
 use super::messages::{CertificateRequest13, SignedData, encode_certificates_13};
 use crate::crypto::{
     KeyKind, SignedBy, TlsCrypto, TlsHash, certificate_verify_content, sign, verify,
 };
+use crate::identity::Identity;
 use crate::protocol::{AlertDescription, HandshakeType, SignatureScheme};
 use crate::{TlsCredentials, TlsError, TlsSettings};
 
@@ -24,13 +25,13 @@ pub(super) fn select_scheme(
 }
 
 pub(super) fn key_kind(credentials: &TlsCredentials) -> Option<KeyKind> {
-    KeyKind::of(credentials.chain().first()?.subject_public_key_info())
+    KeyKind::of(credentials.identity().public_key()?)
 }
 
 // 對方簽章用的演算法必須是自己提過的
 pub(super) fn verify_signed(
     settings: &TlsSettings,
-    certificate: &X509Certificate,
+    public_key: &SubjectPublicKeyInfo,
     signed: &SignedData,
     tls13: bool,
     content: &[u8],
@@ -43,7 +44,7 @@ pub(super) fn verify_signed(
     verify(
         settings.crypto(),
         signed.scheme,
-        certificate.subject_public_key_info(),
+        public_key,
         tls13,
         content,
         &signed.signature,
@@ -64,7 +65,7 @@ pub(super) fn queue_certificate_verify_13<S: Write>(
     layer.queue_message(HandshakeType::CERTIFICATE_VERIFY, &body)
 }
 
-// 用戶端回應 TLS 1.3 的 CertificateRequest；沒有合用的身分就給空的憑證鏈，不必簽章
+// 用戶端回應 TLS 1.3 的 CertificateRequest；沒有合用的身分就給空的清單，不必簽章
 pub(super) fn queue_client_authentication_13<S: Write>(
     layer: &mut HandshakeLayer<S>,
     settings: &TlsSettings,
@@ -76,8 +77,9 @@ pub(super) fn queue_client_authentication_13<S: Write>(
         select_scheme(credentials, settings, &request.schemes, true)
             .map(|scheme| (credentials, scheme))
     });
-    let chain = usable.map_or(&[][..], |(credentials, _)| credentials.chain());
-    let body = encode_certificates_13(&request.context, chain, None)?;
+    let none = Identity::default();
+    let identity = usable.map_or(&none, |(credentials, _)| credentials.identity());
+    let body = encode_certificates_13(&request.context, identity, None)?;
     layer.queue_message(HandshakeType::CERTIFICATE, &body)?;
     match usable {
         Some((credentials, scheme)) => queue_certificate_verify_13(
@@ -98,13 +100,13 @@ pub(super) fn read_certificate_verify_13<S>(
     settings: &TlsSettings,
     hash: TlsHash,
     signer: SignedBy,
-    certificate: &X509Certificate,
+    public_key: &SubjectPublicKeyInfo,
     message: &Message,
 ) -> Result<(), TlsError> {
     let transcript_hash = layer.transcript_hash(settings.crypto(), hash)?;
     let content = certificate_verify_content(signer, &transcript_hash);
     let signed = SignedData::decode(message.body())?;
-    verify_signed(settings, certificate, &signed, true, &content)?;
+    verify_signed(settings, public_key, &signed, true, &content)?;
     layer.record_message(message);
     Ok(())
 }

@@ -1,8 +1,13 @@
+use std::io;
+
 use tc_x509::cert::X509Certificate;
 
 use super::extensions::Extensions;
 use crate::codec::{Reader, put_vec8, put_vec16, put_vec24};
-use crate::protocol::{AlertDescription, ExtensionType, NamedGroup, ProtocolName, SignatureScheme};
+use crate::identity::Identity;
+use crate::protocol::{
+    AlertDescription, CertificateType, ExtensionType, NamedGroup, ProtocolName, SignatureScheme,
+};
 use crate::{CipherSuite, ProtocolVersion, TlsError, TlsRead};
 
 const NAMED_CURVE: u8 = 3;
@@ -124,14 +129,24 @@ fn decode_certificate(der: &[u8]) -> Result<X509Certificate, TlsError> {
     })
 }
 
-fn certificate_der(certificate: &X509Certificate) -> Result<Vec<u8>, TlsError> {
-    certificate.encode().map_err(|error| {
-        TlsError::fatal_with_source(
-            AlertDescription::INTERNAL_ERROR,
-            "a certificate cannot be encoded",
-            error,
-        )
-    })
+fn cannot_encode(error: io::Error) -> TlsError {
+    TlsError::fatal_with_source(
+        AlertDescription::INTERNAL_ERROR,
+        "a certificate cannot be encoded",
+        error,
+    )
+}
+
+// 依序是每張憑證，或僅有的公鑰
+fn encoded_entries(identity: &Identity) -> Result<Vec<Vec<u8>>, TlsError> {
+    if identity.raw_public_key().is_some() {
+        let key = identity.encode().map_err(cannot_encode)?;
+        return Ok(key.into_iter().collect());
+    }
+    let chain = identity.chain().iter();
+    chain
+        .map(|certificate| certificate.encode().map_err(cannot_encode))
+        .collect()
 }
 
 // 只有 OCSP 這一種憑證狀態（RFC 6066 第 8 節）
@@ -159,22 +174,33 @@ pub(super) fn encode_ocsp_response(response: &[u8]) -> Result<Vec<u8>, TlsError>
     Ok(data)
 }
 
-// TLS 1.2 的 Certificate
-pub(super) fn decode_certificates(body: &[u8]) -> Result<Vec<X509Certificate>, TlsError> {
+// TLS 1.2 的 Certificate；原始公鑰不是清單，直接就是內容（RFC 7250 第 3 節）
+pub(super) fn decode_certificates(
+    body: &[u8],
+    certificate_type: CertificateType,
+) -> Result<Identity, TlsError> {
     let mut reader = Reader::new(body);
-    let mut list = Reader::new(reader.vec24()?);
+    let content = reader.vec24()?;
     reader.finish()?;
+    if certificate_type == CertificateType::RAW_PUBLIC_KEY && !content.is_empty() {
+        return Identity::decode_raw_public_key(content);
+    }
+    let mut list = Reader::new(content);
     let mut chain = Vec::new();
     while !list.is_empty() {
         chain.push(decode_certificate(list.vec24()?)?);
     }
-    Ok(chain)
+    Ok(Identity::from_chain(chain))
 }
 
-pub(super) fn encode_certificates(chain: &[X509Certificate]) -> Result<Vec<u8>, TlsError> {
+pub(super) fn encode_certificates(identity: &Identity) -> Result<Vec<u8>, TlsError> {
     let mut list = Vec::new();
-    for certificate in chain {
-        put_vec24(&mut list, &certificate_der(certificate)?)?;
+    for entry in encoded_entries(identity)? {
+        if identity.raw_public_key().is_some() {
+            list = entry;
+        } else {
+            put_vec24(&mut list, &entry)?;
+        }
     }
     let mut body = Vec::new();
     put_vec24(&mut body, &list)?;
@@ -185,24 +211,26 @@ pub(super) fn encode_certificates(chain: &[X509Certificate]) -> Result<Vec<u8>, 
 pub(super) struct Certificates13 {
     // 握手中一定是空的，握手後的驗證則和要求裡的相同
     pub(super) context: Vec<u8>,
-    pub(super) chain: Vec<X509Certificate>,
+    pub(super) identity: Identity,
     // 對方自己那張憑證的；中繼憑證的回應只檢查格式，不使用
     pub(super) ocsp_response: Option<Vec<u8>>,
 }
 
 impl Certificates13 {
     // OCSP 是唯一要求過的憑證擴充，沒有要求過的一律拒絕
-    pub(super) fn decode(body: &[u8], ocsp_requested: bool) -> Result<Self, TlsError> {
+    pub(super) fn decode(
+        body: &[u8],
+        certificate_type: CertificateType,
+        ocsp_requested: bool,
+    ) -> Result<Self, TlsError> {
         let mut reader = Reader::new(body);
-        let mut certificates = Self {
-            context: reader.vec8()?.to_vec(),
-            chain: Vec::new(),
-            ocsp_response: None,
-        };
+        let context = reader.vec8()?.to_vec();
+        let mut entries = Vec::new();
+        let mut ocsp_response = None;
         let mut list = Reader::new(reader.vec24()?);
         reader.finish()?;
         while !list.is_empty() {
-            let certificate = decode_certificate(list.vec24()?)?;
+            let entry = list.vec24()?;
             let extensions = Extensions::decode(&mut list)?;
             if !extensions.contains_only(ocsp_requested.then_some(ExtensionType::STATUS_REQUEST)) {
                 return Err(TlsError::fatal(
@@ -214,24 +242,40 @@ impl Certificates13 {
                 .get(ExtensionType::STATUS_REQUEST)
                 .map(decode_ocsp_response)
                 .transpose()?;
-            if certificates.chain.is_empty() {
-                certificates.ocsp_response = response;
+            if entries.is_empty() {
+                ocsp_response = response;
             }
-            certificates.chain.push(certificate);
+            entries.push(entry);
         }
-        Ok(certificates)
+        let identity = match entries[..] {
+            [key] if certificate_type == CertificateType::RAW_PUBLIC_KEY => {
+                Identity::decode_raw_public_key(key)?
+            }
+            [_, ..] if certificate_type == CertificateType::RAW_PUBLIC_KEY => {
+                return Err(TlsError::decode("several raw public keys"));
+            }
+            _ => {
+                let chain = entries.into_iter().map(decode_certificate);
+                Identity::from_chain(chain.collect::<Result<_, _>>()?)
+            }
+        };
+        Ok(Self {
+            context,
+            identity,
+            ocsp_response,
+        })
     }
 }
 
 pub(super) fn encode_certificates_13(
     context: &[u8],
-    chain: &[X509Certificate],
+    identity: &Identity,
     ocsp_response: Option<&[u8]>,
 ) -> Result<Vec<u8>, TlsError> {
     let mut list = Vec::new();
     let mut ocsp_response = ocsp_response;
-    for certificate in chain {
-        put_vec24(&mut list, &certificate_der(certificate)?)?;
+    for entry in encoded_entries(identity)? {
+        put_vec24(&mut list, &entry)?;
         let mut extensions = Extensions::default();
         // 只有第一張，也就是自己的憑證才有
         if let Some(response) = ocsp_response.take() {

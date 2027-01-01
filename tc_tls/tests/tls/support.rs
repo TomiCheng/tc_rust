@@ -10,6 +10,7 @@ use tc_algo::params::generate::{
     EcKeyGenParams, MlDsaParameters, RsaKeyGenParams, SlhDsaParameters,
 };
 use tc_asn1::Asn1OctetString;
+use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_asn1_x509::ext::{BasicConstraints, ExtendedKeyUsage, Extension, KeyPurposeId};
 use tc_asn1_x509::name::{GeneralName, GeneralNames};
 use tc_pkix::TrustAnchor;
@@ -249,6 +250,15 @@ impl Ca {
         let anchor = TrustAnchor::from_certificate(self.certificate.clone());
         PkixCertificateVerifier::new(self.crypto.clone(), vec![anchor])
     }
+}
+
+// 只有公鑰的身分，與對方要信任的那把公鑰
+pub fn raw(key: Key) -> (TlsCredentials, SubjectPublicKeyInfo) {
+    let crypto = TlsCrypto::default();
+    let (public, private) = generate(&crypto, key).into_parts();
+    let spki = crypto.x509().spki().encode(public.as_ref()).unwrap();
+    let credentials = TlsCredentials::from_raw_public_key(spki.clone(), private.into());
+    (credentials, spki)
 }
 
 pub fn client_params() -> TlsClientParams {

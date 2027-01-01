@@ -2,8 +2,6 @@ use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use tc_x509::cert::X509Certificate;
-
 use super::channel::Channel;
 use super::client12::{connect12, resume12};
 use super::client13::{connect13, expect};
@@ -19,8 +17,9 @@ use crate::crypto::{
     is_tls12_group, is_tls13_group, psk_binder, traffic_cipher,
 };
 use crate::protocol::{
-    AlertDescription, ClientHelloExtension, ExtensionType, HandshakeType, KeyShareEntry,
-    NamedGroup, OcspStatusRequest, OfferedPsks, PskIdentity, ServerName, ServerNameList,
+    AlertDescription, CertificateType, ClientHelloExtension, ExtensionType, HandshakeType,
+    KeyShareEntry, NamedGroup, OcspStatusRequest, OfferedPsks, PskIdentity, ServerName,
+    ServerNameList,
 };
 use crate::sessions::{ClientSessionKey, StoredSession};
 use crate::tls_settings::invalid_settings;
@@ -256,6 +255,12 @@ pub(crate) async fn connect_dtls<T: DatagramTransport>(
     params: &TlsClientParams,
 ) -> Result<Session, TlsError> {
     let mut state = start(params, &[], true)?;
+    // 伺服器加密的記錄可能比它的 ServerHello 先到，所以現在就要會拆
+    for extension in state.hello.extensions.iter().flatten() {
+        if let ClientHelloExtension::ConnectionId(id) = extension {
+            layer.records_mut().set_offered_connection_id(id.clone());
+        }
+    }
     let mut requests = 0;
     let message = loop {
         let body = state.encode_hello(&[])?;
@@ -327,6 +332,14 @@ fn start<'a>(
     if params.verifier().is_none() && external.is_empty() {
         return Err(invalid_settings(
             "the client has no way to authenticate the server",
+        ));
+    }
+    let server_types = params
+        .verifier()
+        .map(|verifier| verifier.certificate_types());
+    if server_types.is_some_and(<[_]>::is_empty) {
+        return Err(invalid_settings(
+            "the certificate verifier accepts no certificate type",
         ));
     }
     let cipher_suites = settings.usable_cipher_suites(
@@ -407,6 +420,25 @@ fn start<'a>(
         .is_some_and(CertificateVerifier::requests_ocsp_response)
     {
         extensions.push(E::StatusRequest(OcspStatusRequest::default()));
+    }
+    // 只有 X.509 時不必說（RFC 7250 第 4.1 節）
+    let only_x509 = [CertificateType::X509];
+    if let Some(types) = server_types.filter(|types| *types != only_x509) {
+        extensions.push(E::ServerCertificateTypes(types.to_vec()));
+    }
+    let client_type = params
+        .credentials()
+        .map(|credentials| credentials.identity().certificate_type());
+    if let Some(client_type) = client_type.filter(|&kind| kind != CertificateType::X509) {
+        extensions.push(E::ClientCertificateTypes(vec![client_type]));
+    }
+    if dtls {
+        let profiles = settings.srtp_profiles().to_vec();
+        if !profiles.is_empty() {
+            let mki = Vec::new();
+            extensions.push(E::UseSrtp { profiles, mki });
+        }
+        extensions.extend(settings.new_connection_id()?.map(E::ConnectionId));
     }
     if let Some(protocols) = settings.protocols() {
         extensions.push(E::Alpn(protocols.clone()));
@@ -502,15 +534,15 @@ fn carries_early_data(
 }
 
 fn session_key(params: &TlsClientParams, dtls: bool) -> Result<ClientSessionKey, TlsError> {
-    let certificate = params
+    let identity = params
         .credentials()
-        .and_then(|credentials| credentials.chain().first());
+        .map(|credentials| credentials.identity().encode());
     Ok(ClientSessionKey {
         server_name: params.server_name().to_ascii_lowercase(),
-        client_certificate: certificate
-            .map(X509Certificate::encode)
+        client_identity: identity
             .transpose()
-            .map_err(|_| invalid_settings("the client's certificate cannot be encoded"))?,
+            .map_err(|_| invalid_settings("the client's certificate cannot be encoded"))?
+            .flatten(),
         dtls,
     })
 }
@@ -523,11 +555,12 @@ fn still_trusted(params: &TlsClientParams, session: &StoredSession) -> bool {
             .iter()
             .any(|key| key.identity() == identity),
         None => {
-            !session.peer_certificates.is_empty()
+            !session.peer_identity.is_empty()
                 && params.verifier().is_some_and(|verifier| {
-                    verifier
-                        .verify_server_certificate(
-                            &session.peer_certificates,
+                    session
+                        .peer_identity
+                        .verify_server(
+                            verifier,
                             params.server_name(),
                             session.ocsp_response.as_deref(),
                         )

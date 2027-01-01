@@ -240,7 +240,7 @@ impl<'a> Offer<'a> {
             ))
     }
 
-    // 用戶端驗得了的身分，憑證名稱符合 SNI 的優先
+    // 用戶端驗得了的身分，憑證名稱符合 SNI 的優先；原始公鑰沒有名稱，一律算符合
     pub(super) fn select_credentials<'p>(
         self,
         params: &'p TlsServerParams,
@@ -248,7 +248,11 @@ impl<'a> Offer<'a> {
         suite: &CipherSuiteInfo,
     ) -> Option<(&'p TlsCredentials, SignatureScheme)> {
         let accepted = self.schemes()?;
+        let types = self.server_certificate_types();
         let mut usable = params.credentials().iter().filter_map(|credentials| {
+            if !types.contains(&credentials.identity().certificate_type()) {
+                return None;
+            }
             let kind = key_kind(credentials)?;
             if !suits(kind, suite.authentication) || !self.takes_curve(kind, suite) {
                 return None;
@@ -258,7 +262,10 @@ impl<'a> Offer<'a> {
         });
         let first = usable.next()?;
         let matches = |credentials: &TlsCredentials| {
-            server_name.is_none_or(|name| matches_host(&credentials.chain()[0], name))
+            let certificate = credentials.chain().first();
+            server_name.is_none_or(|name| {
+                certificate.is_none_or(|certificate| matches_host(certificate, name))
+            })
         };
         if matches(first.0) {
             return Some(first);
@@ -267,6 +274,21 @@ impl<'a> Offer<'a> {
             usable
                 .find(|(credentials, _)| matches(credentials))
                 .unwrap_or(first),
+        )
+    }
+
+    // 選不出身分的原因
+    pub(super) fn no_credentials(self, params: &TlsServerParams) -> TlsError {
+        let types = self.server_certificate_types();
+        let mut credentials = params.credentials().iter();
+        if params.credentials().is_empty()
+            || credentials.any(|one| types.contains(&one.identity().certificate_type()))
+        {
+            return TlsError::failure("no common cipher suite and way to authenticate");
+        }
+        TlsError::fatal(
+            AlertDescription::UNSUPPORTED_CERTIFICATE,
+            "the client takes no certificate type that the server has",
         )
     }
 
@@ -322,12 +344,10 @@ pub(super) fn still_trusted(params: &TlsServerParams, session: &StoredSession) -
             .pre_shared_keys()
             .is_some_and(|keys| keys.find(identity).is_some());
     }
-    if session.peer_certificates.is_empty() {
+    if session.peer_identity.is_empty() {
         return !params.is_client_certificate_required();
     }
-    params.client_verifier().is_some_and(|verifier| {
-        verifier
-            .verify_client_certificate(&session.peer_certificates)
-            .is_ok()
-    })
+    params
+        .client_verifier()
+        .is_some_and(|verifier| session.peer_identity.verify_client(verifier).is_ok())
 }

@@ -1,6 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use tc_asn1_x509::cert::SubjectPublicKeyInfo;
 use tc_x509::cert::X509Certificate;
 use tc_zeroize::Zeroizing;
 
@@ -8,9 +9,10 @@ use super::DtlsRequest;
 use crate::crypto::{Secret, TlsCrypto};
 use crate::dtls_records::Epoch;
 use crate::handshake::{self, DtlsEvent, DtlsLayer, Session};
-use crate::protocol::{AlertDescription, NamedGroup, ProtocolName};
+use crate::protocol::{AlertDescription, NamedGroup, ProtocolName, SrtpProtectionProfile};
 use crate::{
-    CipherSuite, DatagramTransport, ProtocolVersion, TlsClientParams, TlsError, TlsServerParams,
+    ChannelBinding, CipherSuite, DatagramTransport, ProtocolVersion, TlsClientParams, TlsError,
+    TlsServerParams,
 };
 
 /// 架在資料包傳輸上的 DTLS 1.2 連線（RFC 6347），握手完成後才存在；對應 Bouncy Castle 的
@@ -251,11 +253,16 @@ impl<T> DtlsTransport<T> {
         self.session.server_name.as_deref()
     }
 
-    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證就是空的。
+    /// 對方的憑證鏈，已經通過驗證；對方沒有出示憑證，或只給原始公鑰時是空的。
     ///
     /// 恢復的連線沿用當初的憑證鏈，恢復時重新驗證過。常數時間。
     pub fn peer_certificates(&self) -> &[X509Certificate] {
-        &self.session.peer.certificates
+        self.session.peer.identity.chain()
+    }
+
+    /// 對方用來證明身分的原始公鑰（RFC 7250），已經通過驗證；以憑證或預先共享金鑰驗證時是 `None`。常數時間。
+    pub fn peer_raw_public_key(&self) -> Option<&SubjectPublicKeyInfo> {
+        self.session.peer.identity.raw_public_key()
     }
 
     /// 雙方用來互相驗證的預先共享金鑰的名稱；以憑證驗證時是 `None`。常數時間。
@@ -266,6 +273,25 @@ impl<T> DtlsTransport<T> {
     /// 這條連線是否恢復自先前的 session。常數時間。
     pub fn is_resumed(&self) -> bool {
         self.session.peer.resumed
+    }
+
+    /// 協商出來的 SRTP 保護方式（RFC 5764）；沒有協商，或沒有共同的就是 `None`。常數時間。
+    ///
+    /// 主金鑰由 [`export_keying_material`](Self::export_keying_material) 匯出，標籤是 `EXTRACTOR-dtls_srtp`，
+    /// 沒有 context，長度是金鑰與 salt 的兩倍；內容依序是用戶端的金鑰、伺服器的金鑰、用戶端的 salt、伺服器的
+    /// salt，各自用來加密那一方送出的媒體。SRTP 的封包由應用程式與 DTLS 的分開：RFC 7983 以第一個位元組
+    /// 區分，20 到 63 是 DTLS。
+    pub fn srtp_protection_profile(&self) -> Option<SrtpProtectionProfile> {
+        self.session.srtp_profile
+    }
+
+    /// 對方加密的記錄帶著的編號（RFC 9146）；沒有協商，或自己給的長度是零，就是 `None`。常數時間。
+    ///
+    /// 資料包的第一個位元組是 25 時，由第 12 個位元組起就是這個編號，所以服務很多用戶端的傳輸可以用它找出
+    /// 連線，即使來源位址換了。位址可以偽造：[`receive`](Self::receive) 收下那個資料包，也就是驗證過之後，
+    /// 才把之後的資料送到新的位址。
+    pub fn connection_id(&self) -> Option<&[u8]> {
+        self.layer.records().local_connection_id()
     }
 
     /// 匯出綁定這條連線的金鑰材料（RFC 5705）。
@@ -281,6 +307,14 @@ impl<T> DtlsTransport<T> {
         self.session
             .exporter
             .export(&self.crypto, hash, label, context, len)
+    }
+
+    /// 把上層的驗證綁定到這條連線的值；這條連線沒有這一種時是 `None`，原因見 [`ChannelBinding`]。
+    ///
+    /// 沒有協商 extended master secret 的連線只有 [`ChannelBinding::TlsServerEndPoint`]，因為其餘兩種不足以
+    /// 區分兩條連線。秘密以常數時間處理；整體時間隨公開的憑證而變。
+    pub fn channel_binding(&self, binding: ChannelBinding) -> Result<Option<Vec<u8>>, TlsError> {
+        self.session.channel_binding(&self.crypto, binding)
     }
 
     /// 底層的傳輸。常數時間。

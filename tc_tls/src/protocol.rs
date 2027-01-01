@@ -1,4 +1,5 @@
 mod alert_description;
+mod certificate_type;
 mod client_hello_extension;
 mod content_type;
 mod extension_type;
@@ -16,9 +17,11 @@ mod psk_identity;
 mod server_name;
 mod server_name_list;
 mod signature_scheme;
+mod srtp_protection_profile;
 mod trusted_authority;
 
 pub use alert_description::AlertDescription;
+pub use certificate_type::CertificateType;
 pub use client_hello_extension::ClientHelloExtension;
 pub use content_type::ContentType;
 pub use extension_type::ExtensionType;
@@ -36,4 +39,5 @@ pub use psk_identity::PskIdentity;
 pub use server_name::ServerName;
 pub use server_name_list::ServerNameList;
 pub use signature_scheme::SignatureScheme;
+pub use srtp_protection_profile::SrtpProtectionProfile;
 pub use trusted_authority::TrustedAuthority;
